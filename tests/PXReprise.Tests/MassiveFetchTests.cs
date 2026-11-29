@@ -257,6 +257,80 @@ public class MassiveFetchTests
         public Task<string> DownloadAsync(MassiveFile file, string dir, CancellationToken ct) => _inner.DownloadAsync(file, dir, ct);
     }
 
+    [TestCase(null, "pride")]
+    [TestCase("PRIDE", "pride")]
+    [TestCase("massive", "massive")]
+    [TestCase("MassIVE", "massive")]
+    public void FetchsRepositoryIsPrideByDefaultOrMassive(string? option, string repository) =>
+        Assert.That(Program.FetchRepository(option), Is.EqualTo(repository));
+
+    [Test]
+    public async Task AnotherRepositoryIsAUsageErrorBeforeTheMachineFileIsRead()
+    {
+        string root = TestSupport.TempDir();
+        var output = new StringWriter();
+        int exit = await Program.RunAsync(new[] { "fetch", "PXD063780", "--out", Path.Combine(root, "fetch"), "--machine", Path.Combine(root, "none.toml"),
+            "--repository", "iprox" }, output, CancellationToken.None);
+        Assert.Multiple(() =>
+        {
+            Assert.That(exit, Is.EqualTo(2));
+            Assert.That(output.ToString(), Does.Contain("--repository is pride (the default) or massive, not 'iprox'").And.Not.Contain("none.toml"));
+        });
+    }
+
+    private static string MachineFile(string root) => TestSupport.WriteFile(root, "machine.toml",
+        $"work_root = '{root}'\n[metamorpheus]\n\"1.1.16\" = 'C:/nowhere/CMD.exe'\n");
+
+    /// <summary>The verb end to end: <c>fetch --repository massive</c> runs the MassIVE fetch into <c>--out</c>, and its
+    /// envelope names the repository, the files fetched and the manifest.</summary>
+    [Test]
+    public async Task FetchRepositoryMassiveRunsTheMassiveFetchIntoOut()
+    {
+        string root = TestSupport.TempDir();
+        string outDir = Path.Combine(root, "run", "PXD057243", "02_fetch");
+        var massive = new FakeMassive(F("raw/A/a.raw", 100), F("raw/B/b.raw", 200), F("metadata/PXD057243.sdrf.tsv", 10));
+        var output = new StringWriter();
+        int exit = await Program.RunAsync(new[] { "fetch", "PXD057243", "--repository", "massive", "--out", outDir, "--machine", MachineFile(root) },
+            output, CancellationToken.None, massiveFiles: () => massive);
+        var data = JsonNode.Parse(output.ToString())?["data"];
+        string manifest = Path.GetFullPath(Path.Combine(outDir, "fetch_manifest.json"));
+        Assert.Multiple(() =>
+        {
+            Assert.That(exit, Is.EqualTo(0), output.ToString());
+            Assert.That((string?)data?["accession"], Is.EqualTo("PXD057243"));
+            Assert.That((string?)data?["repository"], Is.EqualTo(MassiveFetch.Repository));
+            Assert.That((int?)data?["files"], Is.EqualTo(2));
+            Assert.That((string?)data?["manifest"], Is.EqualTo(manifest));
+            Assert.That(File.Exists(manifest));
+            Assert.That(Directory.GetFiles(Path.Combine(outDir, "spectra")).Select(Path.GetFileName), Is.EquivalentTo(new[] { "a.raw", "b.raw" }));
+        });
+    }
+
+    /// <summary>Which files each repository is fetched through, stopped before any request by a token cancelled first. The
+    /// default is PRIDE's fetch, and never asks for MassIVE's files. <c>massive</c> with no files given is mzLib's
+    /// <c>MassiveClient</c>, which checks the token before its first request.</summary>
+    [TestCase(null)]
+    [TestCase("massive")]
+    public async Task EachRepositoryIsFetchedThroughItsOwnClient(string? repository)
+    {
+        string root = TestSupport.TempDir();
+        var argv = new List<string> { "fetch", "PXD057243", "--out", Path.Combine(root, "02_fetch"), "--machine", MachineFile(root) };
+        if (repository is not null) argv.AddRange(new[] { "--repository", repository });
+        bool askedForMassive = false;
+        Func<IMassiveFiles>? massiveFiles = repository is null ? () => { askedForMassive = true; return new FakeMassive(); } : null;
+        using var cancelled = new CancellationTokenSource();
+        cancelled.Cancel();
+        var output = new StringWriter();
+        int exit = await Program.RunAsync(argv.ToArray(), output, cancelled.Token, massiveFiles: massiveFiles);
+        Assert.Multiple(() =>
+        {
+            Assert.That(exit, Is.EqualTo(1), output.ToString());
+            Assert.That(output.ToString(), Does.Contain("cancel").IgnoreCase);
+            Assert.That(askedForMassive, Is.False, "the default repository is PRIDE");
+            Assert.That(Directory.Exists(Path.Combine(root, "02_fetch", "spectra")), Is.False, "nothing was downloaded");
+        });
+    }
+
     // The listing only: MassIVE's raw files are hundreds of MB. PXD057243 (aging, ubiquitylation) is the trial's first deposit.
     [Test, Category("ExternalService")]
     public async Task LiveMassiveListsPxd057243sRawRuns() =>
