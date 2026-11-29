@@ -38,6 +38,13 @@ step.
   - The result is kept in `state.json` (`differential_register_rc`, `_artefact`, `_bundle`, `_out`, `_log`) and in
     batch.log (`DIFFERENTIAL registered`). A failure never fails a delivery or a publish, and a recorded result is not
     retried: a refusal says why, for an operator to decide.
+- **`pxreprise fetch --repository massive`** fetches a deposit that MassIVE hosts, by its PXD or MSV accession.
+  - Its files land in the same folders, with the same manifest and provenance as a PRIDE fetch, so `qc`, `search` and
+    datarepo's ingest read them unchanged. Its single-file Thermo `.raw` runs are fetched; other runs are counted and
+    flagged.
+  - MassIVE gives no checksum, so each file is checked by size, and the fetch records its own SHA-256.
+  - The batch does not fetch from MassIVE yet. Until it does, a deposit hosted there still waits as
+    `waiting_other_repository`.
 
 ## 1.0.3 (2026-11-28)
 

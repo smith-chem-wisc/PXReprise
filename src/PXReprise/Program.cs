@@ -21,13 +21,13 @@ public static class Program
     public static async Task<int> Main(string[] argv) => await RunAsync(argv, Console.Out, CancellationToken.None);
 
     public static async Task<int> RunAsync(string[] argv, TextWriter stdout, CancellationToken ct,
-        Func<IProjectSearch>? searchFactory = null, Func<Census.IRankSource>? rankSource = null)
+        Func<IProjectSearch>? searchFactory = null, Func<Census.IRankSource>? rankSource = null, Func<Fetch.IMassiveFiles>? massiveFiles = null)
     {
         try
         {
             var args = new Arguments(argv, new HashSet<string>(StringComparer.Ordinal) { "queue", "write" });
             if (args.Words.Count == 0) throw new UsageException($"a verb is required: {string.Join(", ", Verbs)}");
-            object? data = await Dispatch(args, ct, searchFactory, rankSource).ConfigureAwait(false);
+            object? data = await Dispatch(args, ct, searchFactory, rankSource, massiveFiles).ConfigureAwait(false);
             return Envelope.Ok(stdout, data);
         }
         catch (Exception e)
@@ -37,7 +37,8 @@ public static class Program
         }
     }
 
-    private static async Task<object?> Dispatch(Arguments args, CancellationToken ct, Func<IProjectSearch>? searchFactory, Func<Census.IRankSource>? rankSource = null)
+    private static async Task<object?> Dispatch(Arguments args, CancellationToken ct, Func<IProjectSearch>? searchFactory, Func<Census.IRankSource>? rankSource = null,
+        Func<Fetch.IMassiveFiles>? massiveFiles = null)
     {
         switch (args.Words[0])
         {
@@ -292,7 +293,8 @@ public static class Program
             case "fetch":
             {
                 string accession = Positional(args, 1)[0];
-                args.AllowOnly("out", "machine", "pick", "max-files", "max-file-mb", "parallel", "attempts", "include", "exclude");
+                args.AllowOnly("out", "machine", "pick", "max-files", "max-file-mb", "parallel", "attempts", "include", "exclude", "repository");
+                string repository = FetchRepository(args.Option("repository"));
                 var select = FileSelection(args.Option("include"), args.Option("exclude"));
                 var machine = Machine.Load(args.Required("machine"));
                 var pick = ProfileLoader.ParseEnum<Fetch.Pick>("--pick", "pick", args.Option("pick") ?? "all");
@@ -305,6 +307,14 @@ public static class Program
                     Aspera: machine.AsperaAscp is { } ascp ? new Fetch.AsperaClient(ascp, machine.AsperaKey!, machine.AsperaAttempts, StartGap: TimeSpan.FromSeconds(10),
                         Stall: TimeSpan.FromMinutes(machine.FetchStallMinutes)) : null,
                     Https: Fetch.PrideHosts.Parse(machine.PrideHttps));
+                if (repository == "massive")
+                {
+                    // The MassIVE source (4b): a deposit MassIVE hosts, into the same folders and records. PRIDE's SHA-1s,
+                    // Aspera and Globus above are PRIDE's, and MassiveFetch does not use them.
+                    var fetched = await Fetch.MassiveFetch.RunAsync(request, massiveFiles?.Invoke() ?? new Fetch.MassiveFiles(), ct).ConfigureAwait(false);
+                    return new { accession, repository = Fetch.MassiveFetch.Repository, files = fetched["files"]!.AsArray().Count,
+                        manifest = Path.GetFullPath(Path.Combine(request.OutDir, "fetch_manifest.json")) };
+                }
                 using var client = new PrideArchiveClient();
                 var manifest = await Fetch.FetchStage.RunAsync(request, new Fetch.PrideFiles(client), ct).ConfigureAwait(false);
                 return new { accession, files = manifest["files"]!.AsArray().Count, manifest = Path.GetFullPath(Path.Combine(request.OutDir, "fetch_manifest.json")) };
@@ -616,6 +626,15 @@ public static class Program
         }
         return offsets;
     }
+
+    /// <summary><c>fetch --repository</c>: where the deposit is hosted, <c>pride</c> (the default) or <c>massive</c>
+    /// (the MassIVE source, 4b). Anything else is a usage error, raised before the machine file is read.</summary>
+    internal static string FetchRepository(string? option) => (option ?? "pride").ToLowerInvariant() switch
+    {
+        "pride" => "pride",
+        "massive" => "massive",
+        _ => throw new UsageException($"--repository is pride (the default) or massive, not '{option}'"),
+    };
 
     /// <summary>
     /// <c>fetch --include / --exclude</c>: the raw files to download, as a question's <c>include_files</c> and
