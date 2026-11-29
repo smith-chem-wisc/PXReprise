@@ -162,6 +162,7 @@ public static class SearchStage
         if (missing.Count > 0) throw new UsageException($"--exclude names {string.Join(", ", missing)}, which are not in {r.SpectraDir}");
         files = files.Where(f => !r.ExcludeFiles.Contains(Path.GetFileName(f))).ToList();
         if (files.Count == 0) throw new UsageException("every file is excluded");
+        if (dia) DiaSearch.RefuseDuplicateRunNames(files);   // one spectra folder, but a case-sensitive one can hold A.raw and a.raw
         foreach (string x in r.ExcludeFiles) standIns.Remove(x);
         var toCalibrate = files.Where(f => !standIns.ContainsKey(Path.GetFileName(f))).ToList();
         var failed = files.Where(f => qc[Path.GetFileName(f)]?["pass"]?.GetValue<bool>() != true).Select(Path.GetFileName).ToList();

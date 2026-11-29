@@ -22,7 +22,11 @@ public sealed record DiaContamination(bool Assessed, int ContaminantPrecursors, 
         ? SearchMetrics.PyRound((double)ContaminantPrecursors / TargetPlusContaminantPrecursors, 4) : null;
 }
 
-/// <summary>A spectral library's entries: targets, decoys, and distinct target (full sequence, charge) precursors.</summary>
+/// <summary>
+/// A spectral library's entries: targets, decoys, and distinct target (full sequence, charge) precursors. A target is every
+/// non-decoy entry, the contaminant library's included: an .msl marks no contaminants (MetaMorpheus labels C from the
+/// protein databases), so the target counts cover the same entries as results.txt's target counts, C rows included.
+/// </summary>
 public sealed record DiaLibraryCounts(int TargetEntries, int DecoyEntries, int DistinctTargetPrecursors);
 
 /// <summary>
@@ -64,10 +68,32 @@ public static partial class DiaSearch
     /// <summary>A folder name of the DIA task (<c>Task{N}DiaLibrarySearchTask</c>), which DDA's <c>Task*SearchTask</c> also matches.</summary>
     public static bool IsDiaFolder(string folder) => Path.GetFileName(folder).Contains(TaskType, StringComparison.Ordinal);
 
-    /// <summary>The DIA search's task folder under <paramref name="mm"/>: the last <c>Task*DiaLibrarySearch*</c>, or null.</summary>
-    public static string? TaskFolder(string mm) => Directory.Exists(mm)
-        ? Directory.EnumerateDirectories(mm, $"Task*{TaskType}*").Order(StringComparer.Ordinal).LastOrDefault()
-        : null;
+    /// <summary>
+    /// The DIA search's task folder under <paramref name="mm"/>: its one <c>Task*DiaLibrarySearch*</c>, or null. A DIA profile
+    /// runs one DiaLibrarySearch task, so more than one such folder is refused: folder names sort <c>Task10</c> before
+    /// <c>Task2</c>, so no order among them would say which is the search's (dia's review of PR-D1).
+    /// </summary>
+    /// <exception cref="InvalidDataException">More than one DIA task folder.</exception>
+    public static string? TaskFolder(string mm)
+    {
+        var found = Directory.Exists(mm) ? Directory.EnumerateDirectories(mm, $"Task*{TaskType}*").Order(StringComparer.Ordinal).ToList() : new List<string>();
+        if (found.Count > 1)
+            throw new InvalidDataException($"{mm} holds {found.Count} DIA task folders ({string.Join(", ", found.Select(Path.GetFileName))}), and a DIA search runs one {TaskType} task: which one is the search's is not known");
+        return found.SingleOrDefault();
+    }
+
+    /// <summary>
+    /// MetaMorpheus 1.1.16's DIA task keys a run by its file name alone, in its tables and in results.txt, so two spectra
+    /// files of one name would be one run, silently (dia's review of PR-D1). Refused before the search starts; names are
+    /// compared without case, as Windows compares them.
+    /// </summary>
+    /// <exception cref="SearchSetupException">Two of <paramref name="spectra"/> share a file name.</exception>
+    public static void RefuseDuplicateRunNames(IEnumerable<string> spectra)
+    {
+        var shared = spectra.GroupBy(f => Path.GetFileName(f), StringComparer.OrdinalIgnoreCase).Where(g => g.Count() > 1).ToList();
+        if (shared.Count > 0)
+            throw new SearchSetupException($"{shared.Count} file name(s) are given more than once ({string.Join("; ", shared.Select(g => string.Join(" and ", g)))}): MetaMorpheus's DIA task keys a run by its file name alone, so they would be searched as one run");
+    }
 
     /// <summary>A DDA search's <c>Task*SearchTask</c> folders, unordered, never a DIA task's folder.</summary>
     public static IEnumerable<string> DdaTaskFolders(string mm) => Directory.Exists(mm)
@@ -101,7 +127,8 @@ public static partial class DiaSearch
     }
 
     /// <summary>The library's entry counts, read with mzLib's index-only load: dataRepo's three (PLAN_dia-1, its 6). The
-    /// headline counts entries, so a precursor the library holds twice counts twice there (dia 026).</summary>
+    /// headline counts entries, so a precursor the library holds twice counts twice there (dia 026). The target counts are
+    /// every non-decoy entry, the contaminant library's included (<see cref="DiaLibraryCounts"/>).</summary>
     public static DiaLibraryCounts Count(string msl)
     {
         using var library = MslLibrary.LoadIndexOnly(msl, 0);   // each entry is read once: no cache
@@ -112,7 +139,8 @@ public static partial class DiaSearch
     }
 
     /// <summary>
-    /// Records the library as an input with role <see cref="LibraryRole"/> (path, sha256, the three counts), and its build
+    /// Records the library as an input with role <see cref="LibraryRole"/> (path, sha256, the three counts; the targets are
+    /// every non-decoy entry, the contaminant library's included, as results.txt's target counts include C rows), and its build
     /// record, the <c>&lt;library&gt;.json</c> beside it that gives the chain version, organism, fragmentation type and RT
     /// models (PXR-R88), by reference: an input of its own, whose path and sha256 the library's entry repeats. A library
     /// with no build record is still searched; the entry's <c>build_record</c> is null and a note says so.

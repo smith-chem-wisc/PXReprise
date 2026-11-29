@@ -52,12 +52,15 @@ step. And the engine has a DIA search mode: the `dia@1` profile, on MetaMorpheus
   - **The library:** `pxreprise search --profile dia@1 --dia-library <prepared .msl>`. A path holding "contaminant" or
     "crap" is refused: MetaMorpheus would flag it as a contaminant database. `04_search/provenance.json` lists it as an
     input with role `spectral_library`: its sha256, its target and decoy entries, its distinct target precursors, and its
-    build record (the `.json` beside it) by path and sha256. The design step's `ExperimentalDesign.tsv` is listed with
+    build record (the `.json` beside it) by path and sha256. The target counts are every non-decoy entry, the contaminant
+    library's included (an `.msl` marks no contaminants; MetaMorpheus labels `C` from the protein databases), so they
+    cover the same entries as `results.txt`'s target counts. The design step's `ExperimentalDesign.tsv` is listed with
     role `experimental_design`.
   - **The checks:** `AllDiaPrecursors.tsv`, `AllDiaPeptides.tsv` and `results.txt` are required. A missing
     `AllDiaProteinGroups.tsv` is a flag (`dia_protein_groups_missing`): 1.1.16 writes none when no decoy peptide names a
     decoy protein. A run MetaMorpheus skipped is a flag (`dia_runs_skipped`); a run `results.txt` does not name fails
-    the search.
+    the search. MetaMorpheus keys a DIA run by its file name alone, so two spectra files of one name (in any case) are
+    refused before the search, and a search folder with more than one DIA task folder is refused where it is read.
   - **The numbers:** the headline `All target precursors with q-value <= t: N`, parsed with its threshold, in
     `dia_precursors` with each run's count (`pxreprise:DEF-DIA-PRECURSOR-1PCT`, `-RUN`); the contaminant share of the
     precursor rows in `dia_contamination` (`pxreprise:DEF-DIA-CONTAM-PRECURSOR`), only under the table's

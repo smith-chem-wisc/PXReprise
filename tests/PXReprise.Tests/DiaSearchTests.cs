@@ -120,6 +120,21 @@ public class DiaSearchTests
         });
         var e = Assert.Throws<InvalidDataException>(() => Differential.DifferentialStage.Run(Path.Combine(run, "04_search"), Path.Combine(run, "06_differential")));
         Assert.That(e!.Message, Does.Contain("is a DIA search's: its differential statistics are not built yet"));
+
+        // Ordinal order puts Task10 before Task2, so "the last folder" would be wrong: a second DIA folder is refused.
+        Directory.CreateDirectory(Path.Combine(mm, "Task10DiaLibrarySearchTask"));
+        var two = Assert.Throws<InvalidDataException>(() => DiaSearch.TaskFolder(mm));
+        Assert.That(two!.Message, Does.Contain("holds 2 DIA task folders (Task10DiaLibrarySearchTask, Task1DiaLibrarySearchTask)"));
+    }
+
+    // MetaMorpheus 1.1.16 keys a DIA run by its file name alone (dia's review): two spectra of one name, in any case, are refused.
+    [Test]
+    public void TwoSpectraOfOneFileNameAreRefusedBeforeADiaSearch()
+    {
+        DiaSearch.RefuseDuplicateRunNames(new[] { Path.Combine("a", "run1.raw"), Path.Combine("a", "run2.raw") });
+        var e = Assert.Throws<SearchSetupException>(() => DiaSearch.RefuseDuplicateRunNames(new[] { Path.Combine("a", "run1.raw"), Path.Combine("b", "RUN1.raw"), Path.Combine("a", "run2.raw") }));
+        Assert.That(e!.Message, Does.StartWith($"1 file name(s) are given more than once ({Path.Combine("a", "run1.raw")} and {Path.Combine("b", "RUN1.raw")})")
+            .And.Contain("keys a run by its file name alone"));
     }
 
     // ---------------------------------------------------------------- results.txt
@@ -181,14 +196,15 @@ public class DiaSearchTests
     // ---------------------------------------------------------------- the library
 
     /// <summary>A tiny .msl: three target entries holding two distinct (full sequence, charge) precursors, and two decoys.</summary>
+    private static MslLibraryEntry Entry(string seq, int z, bool decoy, string? accession = null) => new()
+    {
+        FullSequence = seq, BaseSequence = seq, PrecursorMz = 500 + seq.Length, ChargeState = z, RetentionTime = 30, IsDecoy = decoy,
+        ProteinAccession = accession ?? (decoy ? "DECOY_P1" : "P1"), DissociationType = DissociationType.HCD, Nce = 27,
+        MatchedFragmentIons = new() { new MslFragmentIon { Mz = 300, Intensity = 1, ProductType = ProductType.y, FragmentNumber = 3, Charge = 1 } },
+    };
+
     private static string WriteLibrary(string dir, string name, bool buildRecord = true)
     {
-        static MslLibraryEntry Entry(string seq, int z, bool decoy) => new()
-        {
-            FullSequence = seq, BaseSequence = seq, PrecursorMz = 500 + seq.Length, ChargeState = z, RetentionTime = 30, IsDecoy = decoy,
-            ProteinAccession = decoy ? "DECOY_P1" : "P1", DissociationType = DissociationType.HCD, Nce = 27,
-            MatchedFragmentIons = new() { new MslFragmentIon { Mz = 300, Intensity = 1, ProductType = ProductType.y, FragmentNumber = 3, Charge = 1 } },
-        };
         string path = Path.Combine(Directory.CreateDirectory(dir).FullName, name);
         MslLibrary.Save(path, new List<MslLibraryEntry>
         {
@@ -196,6 +212,19 @@ public class DiaSearchTests
         });
         if (buildRecord) File.WriteAllText(path + ".json", """{"chain":"human v108","fragmentation":"HCD"}""");
         return path;
+    }
+
+    // dataRepo reconciles the headline against these counts, and results.txt's DIA target counts include C rows (dia 013).
+    // An .msl marks no contaminants, so the contaminant library's entries (serum albumin here) are targets like the rest.
+    [Test]
+    public void TheContaminantLibrarysEntriesCountAsTargets()
+    {
+        string path = Path.Combine(TestSupport.TempDir(), "human-cont.msl");
+        MslLibrary.Save(path, new List<MslLibraryEntry>
+        {
+            Entry("PEPTIDEK", 2, false), Entry("LVNELTEFAK", 2, false, "P02769"), Entry("KEDITPEP", 2, true), Entry("KAFETLENVL", 2, true, "DECOY_P02769"),
+        });
+        Assert.That(DiaSearch.Count(path), Is.EqualTo(new DiaLibraryCounts(2, 2, 2)));
     }
 
     [Test]
