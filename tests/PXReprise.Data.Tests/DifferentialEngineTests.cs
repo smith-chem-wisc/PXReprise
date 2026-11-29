@@ -80,6 +80,12 @@ public class DifferentialEngineTests
     private RunResult Register(BundleRef bundle, string stage) =>
         DifferentialEngine.Run(Store, [bundle], new Dictionary<string, string> { ["stage"] = stage }, StandInInstall);
 
+    /// <summary>Registers into a store of its own, for a test that registers more than one stage of the bundle (a store
+    /// takes one per bundle).</summary>
+    private RunResult RegisterElsewhere(BundleRef bundle, string stage) =>
+        DifferentialEngine.Run(Path.Combine(_root, "store-" + Guid.NewGuid().ToString("N")[..8]), [bundle],
+            new Dictionary<string, string> { ["stage"] = stage }, StandInInstall);
+
     private static void EditJson(string path, Action<JsonNode> edit)
     {
         var node = JsonNode.Parse(File.ReadAllText(path, Encoding.UTF8))!;
@@ -345,7 +351,7 @@ public class DifferentialEngineTests
             {
                 ["sample"] = "not available_1", ["condition"] = "not available", ["channels"] = new JsonArray("fraction_01 126", "fraction_02 126"),
             })));
-        var isobaric = ArrowTables.ReadParquet(Register(bundle, tmt).Written.Single().TablePath("differential_exclusions")!).Rows.Single();
+        var isobaric = ArrowTables.ReadParquet(RegisterElsewhere(bundle, tmt).Written.Single().TablePath("differential_exclusions")!).Rows.Single();
         Assert.That((IEnumerable<object?>)isobaric["channels"]!, Is.EqualTo(new[] { "fraction_01 126", "fraction_02 126" }));
         Assert.That(isobaric["files"], Is.Null, "an isobaric sample is recorded by channel");
 
@@ -370,7 +376,7 @@ public class DifferentialEngineTests
         var printed = new StringWriter();
         var registered = Register(bundle, stage);
         RunCommand.ReportRegistered(registered, printed);
-        RunCommand.ReportRegistered(Register(bundle, nothing), printed);
+        RunCommand.ReportRegistered(RegisterElsewhere(bundle, nothing), printed);
         var aid = registered.Written.Single().ArtefactId;
         Assert.That(printed.ToString(), Does.Contain($"written  differential.register artefact {aid}")
             .And.Contain($"  bound    PXD999999 bundle {bundle.BundleId}")
@@ -438,8 +444,35 @@ public class DifferentialEngineTests
         var folder = Build(Path.Combine(_root, "folder"));
         Assert.That(Rows(folder.Path, "SELECT count(*) FROM differential_results").Single(), Is.EqualTo("12"), "the folder layout's view reads the artefact's file");
 
-        Register(bundle, Stage(bundle, "one_condition"));
+        // Registering a second stage is refused (ASecondStageForABundleIsRefusedAtRegistration), but the build still refuses
+        // two it finds: here one registered into another store and copied in by hand.
+        var copied = RegisterElsewhere(bundle, Stage(bundle, "one_condition")).Written.Single();
+        CopyTree(copied.Path, Path.Combine(Path.GetDirectoryName(artefact.Path)!, copied.ArtefactId));
         Assert.That(() => Build(Path.Combine(_root, "two.duckdb")), Throws.TypeOf<CatalogException>().With.Message.Contains("the stage was registered more than once"));
+    }
+
+    [Test]
+    public void ASecondStageForABundleIsRefusedAtRegistration()
+    {
+        var bundle = Ingest();
+        var firstStage = Stage(bundle);
+        var first = Register(bundle, firstStage).Written.Single();
+        var second = Stage(bundle, "one_condition");
+        Assert.That(() => Register(bundle, second), Throws.TypeOf<RunnerException>().With.Message.EqualTo(
+            $"PXD999999's bundle {bundle.BundleId} already has a registered stage: {first.ArtefactId} (from {BundleWriter.PathText(Path.GetFullPath(firstStage))}). "
+            + "A catalog serves one stage per bundle, so this one is not registered. To serve it instead, the operator first moves the "
+            + $"registered artefact out of {BundleWriter.PathText(Path.Combine(Store, "_engine", "differential.register"))}."),
+            "the refusal names the stage already registered, and where to move it from");
+        Assert.That(PXReprise.Catalog.Runner.DiscoverArtefacts(Store, DifferentialEngine.Engine).Select(a => a.ArtefactId), Is.EqualTo(new[] { first.ArtefactId }),
+            "nothing written");
+
+        // An artefact of another schema version does not count, as the build skips it.
+        EditJson(Path.Combine(first.Path, PXReprise.Catalog.Runner.RunRecord), r => r["schema_version"] = "0.0.16");
+        var registered = Register(bundle, second).Written.Single();
+        var built = Build(Path.Combine(_root, "catalog.duckdb"));
+        Assert.That(Rows(built.Path, "SELECT DISTINCT artefact_id FROM differential_stages"), Is.EqualTo(new[] { registered.ArtefactId }));
+        Assert.That(built.Checks.Single(c => c.Name.StartsWith("differential.register coverage", StringComparison.Ordinal)).Detail,
+            Is.EqualTo($"skipped, other schema: {first.ArtefactId} (schema 0.0.16)"));
     }
 
     [Test]

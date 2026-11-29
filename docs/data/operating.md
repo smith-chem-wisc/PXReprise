@@ -340,8 +340,10 @@ and any dataset the census does not include, in `catalog_checks` (kind `census`)
     does belong to when the store holds one: pin that one with `--bundle`. A stage that analysed nothing (one condition,
     for example) is registered too, so a catalog says why there is no analysis. The artefact keeps every file of the
     stage, so it outlives a superseded run folder. `build` serves it in seven `differential_*` tables
-    ([build.md](build.md#the-differential-layer)). One stage per bundle: after re-running the stage over the same search,
-    move the old artefact out of `<store>/_engine/differential.register/`, or `build` refuses both. No re-ingest is ever
+    ([build.md](build.md#the-differential-layer)). One stage per bundle: a stage re-run over the same search is refused
+    at registration, and the refusal names the artefact already registered and its stage folder. To serve the new one,
+    move the old artefact out of `<store>/_engine/differential.register/` first. `build` also refuses two that it finds,
+    such as one copied in by hand. No re-ingest is ever
     needed: a re-ingest that writes a new bundle needs the stage registered again for it. For example:
 
     ```bash
