@@ -188,9 +188,9 @@ public static partial class CatalogBuilder
         // An artefact of another schema is named only when it would have served these bundles, as SelectArtefacts does.
         List<ArtefactRef> Current(string engine, Func<ArtefactRef, bool> relevant)
         {
-            var all = Runner.DiscoverArtefacts(store, engine).Where(relevant).ToList();
-            stale.AddRange(all.Where(r => r.SchemaVersion != SchemaContract.Version).Select(r => $"{engine}/{r.ArtefactId} (schema {r.SchemaVersion})"));
-            return all.Where(r => r.SchemaVersion == SchemaContract.Version).ToList();
+            var (served, skipped) = Runner.ServedArtefacts(Runner.DiscoverArtefacts(store, engine).Where(relevant));
+            stale.AddRange(skipped.Select(r => $"{engine}/{r.ArtefactId} (schema {r.SchemaVersion})"));
+            return served;
         }
         static string Short(string sha) => sha[..Math.Min(12, sha.Length)];
 
