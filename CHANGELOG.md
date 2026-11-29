@@ -45,6 +45,16 @@ step.
   - MassIVE gives no checksum, so each file is checked by size, and the fetch records its own SHA-256.
   - The batch does not fetch from MassIVE yet. Until it does, a deposit hosted there still waits as
     `waiting_other_repository`.
+- **`datarepo build` can serve bundles of an older schema, under the minor rule** (dataRepo's D75, built for the DIA
+  ingest). Nothing changes until a schema version is listed as served, and none is yet.
+  - Only a version whose changes since are all additions (a table, a column that may be NULL, an enum value) can be
+    listed. A test diffs its frozen copy against the working schema and fails on anything else.
+  - A bundle of a listed version is served with no re-ingest. A column it lacks reads NULL, a table it lacks holds none
+    of its rows, and `catalog_bundles.schema_version` keeps its version. A passing `catalog_checks` row of kind `schema`
+    names each such bundle.
+  - Engine artefacts of a listed version are served under the same rule when every core table they wrote is unchanged
+    since. A re-run of the same engine on the same inputs under a newer schema replaces the older artefact.
+  - The ptmQtl engines read a bundle of a listed version too.
 
 ## 1.0.3 (2026-11-28)
 

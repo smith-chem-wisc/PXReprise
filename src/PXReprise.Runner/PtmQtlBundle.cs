@@ -173,9 +173,11 @@ public static class PtmQtlBundle
     public static (PtmQtlDataset Dataset, Dictionary<string, long> Counts, Dictionary<string, object?> Rules) Read(BundleRef bundle, PtmQtlDeposit deposit)
     {
         var where = $"{bundle.DatasetId} bundle {bundle.BundleId}";
-        if (bundle.SchemaVersion != SchemaContract.Version)
+        // An older schema the build serves (SchemaContract.ServedOlder) lacks only what was added since, and nothing read here
+        // was added after 0.0.17.
+        if (!SchemaContract.Serves(bundle.SchemaVersion))
             throw new RunnerException($"{where} was written against schema {bundle.SchemaVersion}; the ptmQtl engines read schema "
-                + $"{SchemaContract.Version} bundles (sequence windows, pooled samples). Re-ingest it first.");
+                + $"{SchemaContract.ServedText} bundles (sequence windows, pooled samples). Re-ingest it first.");
         var counts = new Dictionary<string, long>(StringComparer.Ordinal);
         using var con = new DuckDBConnection("DataSource=:memory:");
         con.Open();

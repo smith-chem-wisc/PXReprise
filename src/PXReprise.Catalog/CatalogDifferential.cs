@@ -318,11 +318,11 @@ public static partial class CatalogBuilder
     private static void SelectDifferential(string store, IReadOnlyList<BundleRef> bundles, List<ArtefactRef> chosen, List<CatalogCheck> checks)
     {
         var byBundle = bundles.ToDictionary(b => b.BundleId, StringComparer.Ordinal);
-        var all = Runner.DiscoverArtefacts(store, Runner.DifferentialEngine)
-            .Where(a => byBundle.ContainsKey(a.Inputs.GetValueOrDefault("bundle") ?? "")).ToList();
-        var stale = all.Where(a => a.SchemaVersion != SchemaContract.Version).Select(a => $"{a.ArtefactId} (schema {a.SchemaVersion})").ToList();
+        var (current, skipped) = Runner.ServedArtefacts(Runner.DiscoverArtefacts(store, Runner.DifferentialEngine)
+            .Where(a => byBundle.ContainsKey(a.Inputs.GetValueOrDefault("bundle") ?? "")));
+        var stale = skipped.Select(a => $"{a.ArtefactId} (schema {a.SchemaVersion})").ToList();
         var served = new List<ArtefactRef>();
-        foreach (var group in all.Where(a => a.SchemaVersion == SchemaContract.Version).GroupBy(a => a.Inputs["bundle"])
+        foreach (var group in current.GroupBy(a => a.Inputs["bundle"])
                      .OrderBy(g => byBundle[g.Key].DatasetId, SourcesPy.CodePointOrder))
         {
             if (group.Count() > 1)
