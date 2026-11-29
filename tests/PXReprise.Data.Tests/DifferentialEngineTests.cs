@@ -466,13 +466,30 @@ public class DifferentialEngineTests
         Assert.That(PXReprise.Catalog.Runner.DiscoverArtefacts(Store, DifferentialEngine.Engine).Select(a => a.ArtefactId), Is.EqualTo(new[] { first.ArtefactId }),
             "nothing written");
 
+        // A registered artefact whose record names no stage folder (one made by hand) is named by its id alone.
+        var runRecord = Path.Combine(first.Path, PXReprise.Catalog.Runner.RunRecord);
+        EditJson(runRecord, r => r.AsObject().Remove("input_files"));
+        Assert.That(() => Register(bundle, second), Throws.TypeOf<RunnerException>().With.Message.Contains(
+            $"already has a registered stage: {first.ArtefactId}. A catalog serves one stage per bundle"));
+
         // An artefact of another schema version does not count, as the build skips it.
-        EditJson(Path.Combine(first.Path, PXReprise.Catalog.Runner.RunRecord), r => r["schema_version"] = "0.0.16");
+        EditJson(runRecord, r => r["schema_version"] = "0.0.16");
         var registered = Register(bundle, second).Written.Single();
         var built = Build(Path.Combine(_root, "catalog.duckdb"));
         Assert.That(Rows(built.Path, "SELECT DISTINCT artefact_id FROM differential_stages"), Is.EqualTo(new[] { registered.ArtefactId }));
         Assert.That(built.Checks.Single(c => c.Name.StartsWith("differential.register coverage", StringComparison.Ordinal)).Detail,
             Is.EqualTo($"skipped, other schema: {first.ArtefactId} (schema 0.0.16)"));
+    }
+
+    [Test]
+    public void AStageRegisteredForAnotherBundleDoesNotCount()
+    {
+        var bundle = Ingest();
+        var first = Register(bundle, Stage(bundle)).Written.Single();
+        // The same store's artefact, as if registered for the deposit's other (older) bundle.
+        EditJson(Path.Combine(first.Path, PXReprise.Catalog.Runner.RunRecord), r => r["inputs"]!["bundle"] = "0123456789abcdef");
+        var second = Register(bundle, Stage(bundle, "one_condition"));
+        Assert.That(second.Written.Single().Inputs["bundle"], Is.EqualTo(bundle.BundleId), "one stage per bundle, not per deposit");
     }
 
     [Test]
