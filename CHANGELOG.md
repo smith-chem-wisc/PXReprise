@@ -13,6 +13,16 @@ One release holds the engine (`pxreprise`) and `datarepo`, under one version, fo
 A new version of the engine never changes a finished result. Methods live in versioned profiles
 (`label-free-dda@2`), and every result's `provenance.json` records the PXReprise version that made it.
 
+## Unreleased
+
+- **`pxreprise fetch --repository massive`** fetches a deposit that MassIVE hosts, by its PXD or MSV accession.
+  - Its files land in the same folders, with the same manifest and provenance as a PRIDE fetch, so `qc`, `search` and
+    datarepo's ingest read them unchanged. Its single-file Thermo `.raw` runs are fetched; other runs are counted and
+    flagged.
+  - MassIVE gives no checksum, so each file is checked by size, and the fetch records its own SHA-256.
+  - The batch does not fetch from MassIVE yet. Until it does, a deposit hosted there still waits as
+    `waiting_other_repository`.
+
 ## 1.0.3 (2026-11-28)
 
 datarepo's differential layer: `datarepo run differential.register` registers a deposit's `06_differential` stage

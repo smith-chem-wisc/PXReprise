@@ -257,6 +257,27 @@ public class MassiveFetchTests
         public Task<string> DownloadAsync(MassiveFile file, string dir, CancellationToken ct) => _inner.DownloadAsync(file, dir, ct);
     }
 
+    [TestCase(null, "pride")]
+    [TestCase("PRIDE", "pride")]
+    [TestCase("massive", "massive")]
+    [TestCase("MassIVE", "massive")]
+    public void FetchsRepositoryIsPrideByDefaultOrMassive(string? option, string repository) =>
+        Assert.That(Program.FetchRepository(option), Is.EqualTo(repository));
+
+    [Test]
+    public async Task AnotherRepositoryIsAUsageErrorBeforeTheMachineFileIsRead()
+    {
+        string root = TestSupport.TempDir();
+        var output = new StringWriter();
+        int exit = await Program.RunAsync(new[] { "fetch", "PXD063780", "--out", Path.Combine(root, "fetch"), "--machine", Path.Combine(root, "none.toml"),
+            "--repository", "iprox" }, output, CancellationToken.None);
+        Assert.Multiple(() =>
+        {
+            Assert.That(exit, Is.EqualTo(2));
+            Assert.That(output.ToString(), Does.Contain("--repository is pride (the default) or massive, not 'iprox'").And.Not.Contain("none.toml"));
+        });
+    }
+
     // The listing only: MassIVE's raw files are hundreds of MB. PXD057243 (aging, ubiquitylation) is the trial's first deposit.
     [Test, Category("ExternalService")]
     public async Task LiveMassiveListsPxd057243sRawRuns() =>
