@@ -26,7 +26,8 @@ public sealed record SearchRequest(
     Discovery.DepositChemistry? Chemistry = null,   // G19: required by a profile with [engine] chemistry = "deposit"
     IReadOnlyDictionary<string, double>? ProbePrecursorOffsets = null,   // [engine] precursor_window = "probe": each probe run's offset, ppm
     IReadOnlyList<string>? LibraryRouteClasses = null,   // v0.4.38: PTM classes the deposit enriches; their spectra go to class chains (LibraryRouting)
-    IReadOnlyCollection<string>? LibraryChainsOff = null);   // v0.4.45: library chains the batch switched off (G46); the others stay on
+    IReadOnlyCollection<string>? LibraryChainsOff = null,   // v0.4.45: library chains the batch switched off (G46); the others stay on
+    string? DiaLibrary = null);   // decision 0072: the prepared .msl a DIA profile searches (search --dia-library); refused for DDA
 
 public sealed record SearchOutcome(bool Success, int ExitCode, bool TimedOut, int? Psms1Pct, IReadOnlyList<string> Flags, string ProvenanceFile);
 
@@ -34,6 +35,8 @@ public sealed record SearchOutcome(bool Success, int ExitCode, bool TimedOut, in
 /// One dataset's MetaMorpheus search under a profile: the QC gate, the pinned engine's default task files edited with
 /// only the profile's settings, one CMD process, the success checks, the derived measurements and an
 /// <c>aging-provenance/3</c> record. It reproduces aging's search_mm.py; the pieces are proven against the aging corpus.
+/// A profile whose task is MetaMorpheus's DiaLibrarySearch takes the DIA mode (decision 0072, <see cref="DiaSearch"/>): one
+/// spectral library as a further database, the DIA task's own tables, and none of DDA's.
 /// </summary>
 public static class SearchStage
 {
@@ -134,6 +137,11 @@ public static class SearchStage
             throw new UsageException($"{p.Key} names contaminant exclusions {p.ListPath(p.ContaminantExclude)}, which is missing");
         if (!p.Databases.TryGetValue(r.Organism, out var db))
             throw new UsageException($"{p.Key} has no database for '{r.Organism}' (has: {string.Join(", ", p.Databases.Keys)})");
+        // Decision 0072: a DIA profile searches one spectral library, given with the search; a DDA profile takes none.
+        bool dia = DiaSearch.IsDia(p);
+        if (!dia && r.DiaLibrary is not null)
+            throw new UsageException($"--dia-library is for a profile whose task is {DiaSearch.TaskType}, and {p.Key} is not one");
+        string? diaLibrary = dia ? DiaSearch.CheckLibrary(p, r.DiaLibrary) : null;
         Directory.CreateDirectory(outDir);
 
         var (proteome, retrieval) = await ProteomeCache.ResolveAsync(db, m.DatabaseDir, ct).ConfigureAwait(false);
@@ -215,6 +223,7 @@ public static class SearchStage
         if (p.GptmdFilters is { Count: > 0 } gf) search["gptmd_filters"] = new JsonArray(gf.Select(x => (JsonNode?)x).ToArray());
         if (p.GptmdDropMods is { Count: > 0 } gd) search["gptmd_drop_mods"] = new JsonArray(gd.Select(x => (JsonNode?)x).ToArray());
         if (r.ExcludeFiles.Count > 0) search["exclude_files"] = new JsonArray(r.ExcludeFiles.Select(x => (JsonNode?)x).ToArray());
+        if (diaLibrary is not null) search["dia_library"] = diaLibrary;
         string paramsFile = Path.Combine(outDir, "params.json");
         File.WriteAllText(paramsFile, new JsonObject
         {
@@ -466,6 +475,18 @@ public static class SearchStage
         prov.Input(qcReport);
         foreach (string f in toCalibrate) prov.Input(f);   // a stand-in is recorded where it is searched (JoinCalibrations)
         foreach (string d in dbs) prov.Input(d);
+        // Decision 0072 (dia 026): C labels come only from a protein database MetaMorpheus flags as contaminant by its path;
+        // without one, DiaSearch.Check measures no contamination.
+        bool contaminantsGiven = dbs.Any(DiaSearch.MarksContaminant);
+        if (diaLibrary is not null)
+        {
+            // A -d of its own, after the protein databases: the DIA task finds the one spectral library by its type. The
+            // spectra stay a list of files (Args): MetaMorpheus expands a folder recursively and takes every format in it.
+            dbs.Add(diaLibrary);
+            DiaSearch.RecordLibrary(prov, diaLibrary);
+            // dataRepo PXR-R88 (its 9): the design the design step wrote is listed, though the DIA task reads none.
+            if (File.Exists(designTsv)) prov.Input(designTsv, DiaSearch.DesignRole);
+        }
         string mmDir = Path.Combine(outDir, "mm");
         List<string> Args(IEnumerable<string> taskFiles, IEnumerable<string> spectra)
         {
@@ -560,13 +581,15 @@ public static class SearchStage
 
         // 3. success checks
         string mm = Path.Combine(outDir, "mm");
-        string? sd = Directory.Exists(mm) ? Directory.EnumerateDirectories(mm, "Task*SearchTask").OrderBy(d => d).LastOrDefault() : null;
+        // Decision 0072: each mode reads its own task folder and its own tables; DDA's Task*SearchTask never means a DIA folder.
+        string? sd = dia ? DiaSearch.TaskFolder(mm) : DiaSearch.DdaTaskFolders(mm).OrderBy(d => d).LastOrDefault();
         // An isobaric search writes reporter tables instead of FlashLFQ's (the TMT trial's Task2SearchTask).
-        var keyNames = kit is null
+        var keyNames = dia ? DiaSearch.OutputFiles
+            : kit is null
             ? new[] { "AllPSMs.psmtsv", "AllPeptides.psmtsv", "AllQuantifiedProteinGroups.tsv", "AllQuantifiedPeptides.tsv" }
             : new[] { "AllPSMs.psmtsv", "AllPeptides.psmtsv", "ProteinGroupQuantification.tsv", "PeptideQuantification.tsv" };
         var key = keyNames.ToDictionary(n => n, n => sd is not null && File.Exists(Path.Combine(sd, n)) ? Path.Combine(sd, n) : null);
-        bool ok = run.ExitCode == 0 && key.Values.All(v => v is not null);
+        bool ok = run.ExitCode == 0 && (dia ? DiaSearch.RequiredFiles : keyNames).All(n => key[n] is not null);
         // v0.4.45: a search with calibrated stand-ins logs its calibration run apart; MetaMorpheus's warnings count in both.
         var logFiles = new[] { CalibrationLogName, "metamorpheus.log" }.Select(n => Path.Combine(outDir, n)).Where(File.Exists).ToList();
         string log = string.Concat(logFiles.Select(File.ReadAllText));
@@ -600,6 +623,13 @@ public static class SearchStage
             ok = false;
             prov.Note($"FAILED: the run carries TmtDesign.txt but its reporter quantification did not use it: {tmtWhy}");
         }
+        // Decision 0072: the DIA task's headline, its runs, its contamination and its design check, from its own tables.
+        var diaFlags = new List<string>();
+        if (dia && sd is not null)
+        {
+            (bool diaOk, diaFlags) = DiaSearch.Check(key, files, contaminantsGiven, log, prov);
+            ok &= diaOk;
+        }
         // v0.4.34 (reader fixes R3, R4): what MetaMorpheus 1.1.13 states about its own run. R4: every database a task loaded,
         // and every GPTMD database's parents, must be the bytes this search was given (MetaMorpheus #2898).
         // R3: the identification filter its count lines state, any PEP-not-done sentence (#2919), and the design gaps it
@@ -626,7 +656,8 @@ public static class SearchStage
                     prov.Note($"FAILED (R4): MetaMorpheus searched other bytes than it was given: {bad}");
                 }
             }
-            if (sd is not null && File.Exists(Path.Combine(sd, "results.txt")))
+            // A DIA search filters by its q-value at FilterThreshold, never by IdentificationFilter (dataRepo's check of PLAN_dia-1).
+            if (!dia && sd is not null && File.Exists(Path.Combine(sd, "results.txt")))
             {
                 var resultsLines = File.ReadAllLines(Path.Combine(sd, "results.txt"));
                 var (counts, notes) = MetaMorpheusResults.Filter(resultsLines);
@@ -644,7 +675,7 @@ public static class SearchStage
             if (gaps.Count > 0) prov.Set("design_gaps", new JsonArray(gaps.Select(g => (JsonNode?)g).ToArray()));
         }
         prov.Set("success", (JsonNode)ok);
-        if (run.ExitCode == 0 && kit is null && key.GetValueOrDefault("AllQuantifiedProteinGroups.tsv") is null)
+        if (run.ExitCode == 0 && kit is null && !dia && key.GetValueOrDefault("AllQuantifiedProteinGroups.tsv") is null)
             prov.Note("exit 0 but no AllQuantifiedProteinGroups.tsv: FlashLFQ failed silently (pyMM 003 Q4)");
         foreach (string? v in key.Values) if (v is not null) prov.Output(v);
         // Every database GPTMD wrote, each with its sha256 (G33): the search task loads these, not the inputs. Taking only
@@ -655,7 +686,7 @@ public static class SearchStage
         foreach (string a in new[] { "allResults.calibration.txt", "allResults.txt" }.Select(n => Path.Combine(mm, n)).Where(File.Exists)) prov.Output(a);
 
         // 4. derived measurements and automatic flags (they never fail the stage by themselves)
-        var flags = new List<string>();
+        var flags = new List<string>(diaFlags);
 
         // Register the library only when the search succeeded: a failed run's partial library must not become the
         // parent of the next one. A registration problem never fails a search that otherwise succeeded.
@@ -722,8 +753,9 @@ public static class SearchStage
         if (log.Contains("Calibration failure")) flags.Add("calibration_failed: GPTMD/search ran on uncalibrated spectra (S7)");
         if (skipped.Count > 0)
             flags.Add("quantification_skipped: MetaMorpheus could not use an experimental design and quantified without it (fails the stage when the run carries ExperimentalDesign.tsv, D48)");
+        // A DIA search's precursors are not PSMs: its headline is dia_precursors (above), never an identification rate.
         int? psms = null;
-        if (sd is not null && File.Exists(Path.Combine(sd, "results.txt")))
+        if (!dia && sd is not null && File.Exists(Path.Combine(sd, "results.txt")))
         {
             // PXR-R80: the release as the provenance records it (none for a commit pin) decides what a bare "q-value" means
             // only where results.txt lacks the FDR engine's line.
@@ -734,7 +766,7 @@ public static class SearchStage
             prov.Set("id_rate", block);
             if (flag is not null) flags.Add(flag);
         }
-        if (sd is not null && File.Exists(Path.Combine(sd, "AllQuantifiedPeaks.tsv")))
+        if (!dia && sd is not null && File.Exists(Path.Combine(sd, "AllQuantifiedPeaks.tsv")))
         {
             var mb = SearchMetrics.Mbr(Path.Combine(sd, "AllQuantifiedPeaks.tsv"), p.MbrFdrThreshold);
             prov.Set("mbr", new JsonObject
@@ -745,7 +777,7 @@ public static class SearchStage
             if (mb.MsmsPeaks > 0 && mb.MbrKept > mb.MsmsPeaks)
                 flags.Add($"mbr_kept_exceeds_msms: kept MBR {mb.MbrKept} > MSMS {mb.MsmsPeaks} (DEF-MBR-KEPT v1)");
         }
-        if (key["AllPSMs.psmtsv"] is { } allPsms)
+        if (key.GetValueOrDefault("AllPSMs.psmtsv") is { } allPsms)
         {
             var (shared, sha) = SearchMetrics.SharedAccessions(contaminants, new[] { proteome }.Concat(extras));
             var c = SearchMetrics.Contamination(allPsms, key.GetValueOrDefault("AllQuantifiedProteinGroups.tsv"), shared, sha);
@@ -765,7 +797,7 @@ public static class SearchStage
         }
         // An isobaric search's design is TmtDesign.txt, always from an SDRF that states it (stage 6; v0.4.46, G69: no
         // default), so it has no design flag. Until v0.4.45 a default gave `no_channel_design` here.
-        if (kit is null && !hasDesign)
+        if (kit is null && !dia && !hasDesign)
             flags.Add("no_design_file: FlashLFQ treated each file as its own biorep under one blank condition; no normalization; not usable for condition comparisons (owner: QuantProject projection)");
         // MetaMorpheus #2816: a failed SDRF write never fails the search; it leaves SdrfWriter_crash.txt.
         string? sdrfCrash = Directory.Exists(mm) ? Directory.EnumerateFiles(mm, "SdrfWriter_crash.txt", SearchOption.AllDirectories).FirstOrDefault() : null;
@@ -795,7 +827,7 @@ public static class SearchStage
         // A whole proteome runs 12-26% cysteine-containing target peptides at 1%; every chemistry
         // mismatch found so far (NEM, MMTS searched as carbamidomethyl) sat below 5%. A measurement and a flag, never a gate:
         // an enrichment is cysteine-poor by design, so the manifest keeps the flag only for non-enriched deposits.
-        if (key["AllPeptides.psmtsv"] is { } peptides && CysteineShare(peptides) is double cys)
+        if (key.GetValueOrDefault("AllPeptides.psmtsv") is { } peptides && CysteineShare(peptides) is double cys)
         {
             prov.Set("cysteine_peptide_share", (JsonNode)cys);
             if (cys < CysteinePoorBelow)

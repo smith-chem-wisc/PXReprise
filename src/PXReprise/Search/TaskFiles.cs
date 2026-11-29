@@ -6,8 +6,10 @@ namespace PXReprise.Search;
 /// <summary>A search cannot be set up as asked: the pinned MetaMorpheus does not have a setting, or a value is invalid.</summary>
 public class SearchSetupException(string message) : Exception(message);
 
-/// <summary>The task kinds the engine drives, and the file name MetaMorpheus's <c>CMD -g</c> writes for each.</summary>
-public enum TaskKind { Calibration, Gptmd, Search }
+/// <summary>The task kinds the engine drives, and the file name MetaMorpheus's <c>CMD -g</c> writes for each.
+/// <see cref="DiaLibrarySearch"/> (MetaMorpheus 1.1.16, decision 0072) runs alone, on its own default settings but the
+/// thread count.</summary>
+public enum TaskKind { Calibration, Gptmd, Search, DiaLibrarySearch }
 
 /// <summary>
 /// What the engine changes in MetaMorpheus's default task files. Everything else keeps the pinned engine's default:
@@ -45,6 +47,7 @@ public static class TaskFiles
         TaskKind.Calibration => "CalibrationTask.toml",
         TaskKind.Gptmd => "GptmdTask.toml",
         TaskKind.Search => "SearchTask.toml",
+        TaskKind.DiaLibrarySearch => "DiaLibrarySearchTask.toml",
         _ => throw new ArgumentOutOfRangeException(nameof(kind)),
     };
 

@@ -267,6 +267,28 @@ public static class ProfileLoader
             mms.RefuseUnknownKeys();
         }
 
+        // Decision 0072: a DIA profile runs MetaMorpheus's DiaLibrarySearch alone (first released in 1.1.16), on the pinned
+        // release's own DIA settings but the thread count, against the one spectral library each search is given. The keys that
+        // shape the DDA tasks have nothing there to act on, so a profile that sets one is refused, never silently ignored.
+        bool dia = tasks.Contains(Search.DiaSearch.TaskType);
+        if (dia != (method == Search.DiaSearch.QuantMethod))
+            throw new ConfigException(file, $"[quant] method = \"{Search.DiaSearch.QuantMethod}\" goes with engine.tasks = [\"{Search.DiaSearch.TaskType}\"], and only with it");
+        if (dia)
+        {
+            if (tasks.Count != 1) throw new ConfigException(file, $"the {Search.DiaSearch.TaskType} task runs alone");
+            if (accepts.Modes is not [AcquisitionMode.Dia]) throw new ConfigException(file, $"a {Search.DiaSearch.TaskType} profile accepts acquisition = [\"dia\"] only");
+            if (Version.TryParse(mm, out var diaRelease) && diaRelease < new Version(1, 1, 16))
+                throw new ConfigException(file, $"the {Search.DiaSearch.TaskType} task needs MetaMorpheus 1.1.16 or later; this profile names {mm}");
+            var ddaOnly = new (bool Set, string Key)[]
+            {
+                (library, "engine.spectral_library"), (probeSearch, "engine.probe_search"), (chemistry != "fixed", "engine.chemistry"),
+                (writeSdrf, "engine.write_sdrf"), (fragmentation != "fixed", "engine.fragmentation"), (precursorWindow != "default", "engine.precursor_window"),
+                (enrichedVariable, "engine.enriched_variable"), (mbr, "[quant] mbr"), (mmSettings.Count > 0, "[metamorpheus_settings]"),
+            };
+            if (ddaOnly.FirstOrDefault(k => k.Set) is { Set: true } set)
+                throw new ConfigException(file, $"{set.Key} shapes the DDA tasks; a {Search.DiaSearch.TaskType} profile takes MetaMorpheus's own DIA settings");
+        }
+
         root.RefuseUnknownKeys();
         return new Profile(id, version, status, description, accepts, mm, tasks, extraMods, library, timeout, dbs,
             panel ?? Path.GetFileName(shipped!), exclude,
