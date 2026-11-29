@@ -31,8 +31,10 @@ namespace PXReprise.Runner;
 /// (<see cref="CatalogBuilder.DifferentialResultColumns"/>): a blank cell is NULL, anything else unreadable is refused.</item>
 /// </list>
 /// <para><b>The artefact id</b> hashes the bundle id and every file of the stage by its path and sha256, so registering the
-/// same folder again is "already done", and a re-run of the stage is another artefact (a catalog then refuses two for one
-/// bundle until the operator moves one out).</para>
+/// same folder again is "already done". A re-run of the stage would be another artefact for the same bundle, and a catalog
+/// serves one per bundle. So it is refused here, naming the artefact already registered, while one of this schema
+/// version is (our 177, for smith #85). An operator's mistake then stops one registration, not the publish's build, which
+/// still refuses two it finds (an artefact copied in by hand, or written by an earlier datarepo).</para>
 /// </remarks>
 public static class DifferentialEngine
 {
@@ -141,10 +143,28 @@ public static class DifferentialEngine
             },
             ["acceptance"] = "passed",
         };
+        // Last of the refusals, so a stage that is not this bundle's, or that does not read, is refused for that first.
+        RefuseASecondStage(store, bundle);
         result.Written.Add(EngineRunner.WriteArtefact(store, Engine, aid, record, tables,
             files.ToDictionary(f => $"{FilesDir}/{f.Path}", f => f.Source),
             CatalogBuilder.DifferentialColumns.ToDictionary(kv => kv.Key, kv => kv.Value)));
         return result;
+    }
+
+    /// <summary>Refuses a stage for a bundle that already has one registered, as the build would refuse the two
+    /// (<c>CatalogDifferential.SelectDifferential</c>: artefacts of this schema version, grouped by bundle).</summary>
+    private static void RefuseASecondStage(string store, BundleRef bundle)
+    {
+        var registered = PXReprise.Catalog.Runner.DiscoverArtefacts(store, Engine)
+            .Where(a => a.Inputs.GetValueOrDefault("bundle") == bundle.BundleId && a.SchemaVersion == SchemaContract.Version)
+            .OrderBy(a => a.ArtefactId, StringComparer.Ordinal).ToList();
+        if (registered.Count == 0) return;
+        var from = registered.Select(a => Map(a.Record.GetValueOrDefault("input_files")).GetValueOrDefault(StageRole) is string path
+            ? $"{a.ArtefactId} (from {path})" : a.ArtefactId);
+        throw new RunnerException(
+            $"{bundle.DatasetId}'s bundle {bundle.BundleId} already has a registered stage: {string.Join(", ", from)}. A catalog serves "
+            + "one stage per bundle, so this one is not registered. To serve it instead, the operator first moves the registered "
+            + $"artefact out of {BundleWriter.PathText(Path.Combine(store, PXReprise.Catalog.Runner.EngineDir, Engine))}.");
     }
 
     /// <summary>The stage's record is one this reads.</summary>
