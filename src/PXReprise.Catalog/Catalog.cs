@@ -2353,11 +2353,13 @@ public static partial class CatalogBuilder
     /// <para>A bundle of an older schema the build serves (<see cref="SchemaContract.ServedOlder"/>) lacks only the columns
     /// added since. So its columns are named, in this schema's order, and each one it lacks reads NULL. A column it lacks is
     /// never filled from anything else: NULL there means the bundle's schema did not have it, which
-    /// <c>catalog_bundles.schema_version</c> says.</para></remarks>
+    /// <c>catalog_bundles.schema_version</c> says. Any other bundle is read as it is: <c>build</c> refuses one of a version it
+    /// does not serve before reading it, and a reader of one bundle's own files (its reconciliation terms) takes what is
+    /// there.</para></remarks>
     private static string SelectFromParquet(BundleRef r, string table, string path)
     {
         string body;
-        if (r.SchemaVersion == SchemaContract.Version)
+        if (r.SchemaVersion == SchemaContract.Version || !SchemaContract.Serves(r.SchemaVersion))
             body = Tables.ByName[table].Columns.Any(c => c.Name == "dataset_id") ? "* EXCLUDE (dataset_id)" : "*";
         else
         {
