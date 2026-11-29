@@ -178,17 +178,24 @@ public static class QuestionLoader
                 foreach (string g in groups)
                 {
                     var t = s.RequiredTable(g);
-                    var split = new SplitGroup(acc, g, by, reason, keys);
+                    // 2026-11-29 (aging G162): a group may give its own `by`, its own split_reason. PXD070000's two regions
+                    // differ by tissue and its DIA cohort by acquisition.
+                    string groupBy = t.OptionalString("by") ?? by;
+                    if (!SplitGroup.Reasons.Contains(groupBy))
+                        throw new ConfigException(file, $"splits.{acc}.{g}.by must be one of {string.Join(", ", SplitGroup.Reasons)} (got '{groupBy}')");
+                    var split = new SplitGroup(acc, g, groupBy, reason, keys);
                     var e = ParseException(file, dir, t, $"splits.{acc}.{g}", SearchKey.Of(acc, g), t.OptionalString("reason") ?? reason, split);
                     t.RefuseUnknownKeys();
                     // The groups are files, not samples (plan rule 1): each group says which raw files are its own.
                     if (!e.SelectsFiles)
                         throw new ConfigException(file, $"splits.{acc}.{g} selects no files: give include_files or exclude_files, so each raw file is in one group");
-                    if (by == "species" && e.Species is null)
+                    if (groupBy == "species" && e.Species is null)
                         throw new ConfigException(file, $"splits.{acc}.{g}: a split by species names each group's species (species = \"mouse\")");
                     exceptions[split.Key] = e;
                 }
-                if (by == "species" && keys.Select(k => exceptions[k].Species).Distinct(StringComparer.Ordinal).Count() < keys.Count)
+                // The species rules hold for the groups split off by species.
+                var bySpecies = keys.Where(k => exceptions[k].Split!.By == "species").ToList();
+                if (bySpecies.Select(k => exceptions[k].Species).Distinct(StringComparer.Ordinal).Count() < bySpecies.Count)
                     throw new ConfigException(file, $"splits.{acc}: two groups name the same species; a split by species searches each species once");
                 s.RefuseUnknownKeys();
                 splits[acc] = keys;

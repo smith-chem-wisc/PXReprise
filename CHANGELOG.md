@@ -16,13 +16,15 @@ A new version of the engine never changes a finished result. Methods live in ver
 ## Unreleased
 
 The batch registers each deposit's differential stage in the store itself, so the catalog serves it with no operator's
-step.
+step. And a question can split a deposit by acquisition, and give a split group its own `by`.
 
 **MetaMorpheus:** unchanged.
 
 **Machine file:** no new key.
 
-**Safe mid-batch?** Yes: swap the pin and its datarepo together, as usual. No search, ingest or bundle changes.
+**Safe mid-batch?** Yes: swap the pin and its datarepo together, as usual. No search, ingest or bundle changes. A
+question that splits by `acquisition`, or gives a group its own `by`, loads only on this release and ingests only with
+its datarepo: write such a block once both are live, since a question the running pin cannot read stops the driver.
 
 **Adopting:** a swap only. The publishes after the swap register every delivered deposit's stage not yet registered,
 50 a publish, so no one-time `differential.register` pass is needed. No bundle id moves.
@@ -51,6 +53,15 @@ step.
   search is the usual way to meet it. An artefact of another schema version does not count, as the build skips it.
   `build` still refuses two that it finds, such as one copied in by hand. A registration that is "already done" (the
   same folder again) is unchanged. No artefact or row changes.
+- **A split by `acquisition`, and a group's own `by`** (`[splits]`; aging's G162, for two MassIVE deposits).
+  - `by = "acquisition"`: the deposit's runs differ in acquisition (DDA and DIA, or MS2 and SPS-MS3 reporter scans), each
+    group searched on its own. PXD052072 acquired each TMT fraction twice, with SPS-MS3 and with MS2 reporter scans, which
+    must never be quantified together. datarepo takes the same word as a manifest entry's `split_reason`; until now it
+    refused it, and one unknown reason refuses the whole manifest.
+  - A group may give its own `by`, one of the same words: it is that group's `split_reason`, so one deposit can give two.
+    PXD070000 splits its DDA runs by region (`tissue`, the deposit's `by`) and its DIA runs off by `acquisition`. A
+    group whose `by` is `species` names its own `species`, whatever the deposit's `by` is.
+  - The catalog's descriptions of `split_reason` name the new word, as they read datarepo's list.
 
 ## 1.0.3 (2026-11-28)
 

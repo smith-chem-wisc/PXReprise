@@ -216,8 +216,9 @@ public sealed record FileReplacement(string Path, string PrideSha1, string Sha25
 /// <summary>
 /// v0.4.43 (D33): one group of a split deposit, <c>[splits.&lt;accession&gt;.&lt;group&gt;]</c>.
 /// <paramref name="By"/> is what the split separates (<see cref="Reasons"/>; written to the manifest as dataRepo's
-/// <c>split_reason</c>, their 093); <paramref name="Keys"/> are every group's search key, this one's included, in the
-/// question's order.
+/// <c>split_reason</c>, their 093): the group's own <c>by</c> when it gives one, else the deposit's, so one deposit's groups
+/// can give two (PXD070000: two regions, and a DIA cohort). <paramref name="Keys"/> are every group's search key, this one's
+/// included, in the question's order.
 /// </summary>
 public sealed record SplitGroup(string Accession, string Group, string By, string Reason, IReadOnlyList<string> Keys)
 {
@@ -226,10 +227,12 @@ public sealed record SplitGroup(string Accession, string Group, string By, strin
     /// sisters), searched apart so that protein inference and site localisation stay within a tissue. <c>plex</c>
     /// (2026-11-20, aging PXR-A214): a deposit of many isobaric plexes of one design (PXD011967: twenty TMT6 sets of five age
     /// groups, 1.9 TB), searched one plex or set of plexes at a time because it is too large to search whole. Calling such a
-    /// split <c>tissue</c> would write an untrue <c>split_reason</c>. Only <c>species</c> changes what a group must state; the
+    /// split <c>tissue</c> would write an untrue <c>split_reason</c>. <c>acquisition</c> (2026-11-29, aging G162): runs that
+    /// differ in how they were acquired, DDA and DIA (PXD070000) or MS2 and SPS-MS3 reporter scans of the same fractions
+    /// (PXD052072), which are never quantified together. Only <c>species</c> changes what a group must state; the
     /// others are reasons, written to the manifest's <c>split_reason</c>, whose list datarepo keeps too
     /// (<c>DatasetEntry.SplitReasons</c>).</remarks>
-    public static readonly IReadOnlyList<string> Reasons = new[] { "species", "enrichment", "label", "chemistry", "tissue", "plex" };
+    public static readonly IReadOnlyList<string> Reasons = new[] { "species", "enrichment", "label", "chemistry", "tissue", "plex", "acquisition" };
 
     public string Key => SearchKey.Of(Accession, Group);
 
