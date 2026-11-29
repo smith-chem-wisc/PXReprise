@@ -21,13 +21,13 @@ public static class Program
     public static async Task<int> Main(string[] argv) => await RunAsync(argv, Console.Out, CancellationToken.None);
 
     public static async Task<int> RunAsync(string[] argv, TextWriter stdout, CancellationToken ct,
-        Func<IProjectSearch>? searchFactory = null, Func<Census.IRankSource>? rankSource = null)
+        Func<IProjectSearch>? searchFactory = null, Func<Census.IRankSource>? rankSource = null, Func<Fetch.IMassiveFiles>? massiveFiles = null)
     {
         try
         {
             var args = new Arguments(argv, new HashSet<string>(StringComparer.Ordinal) { "queue", "write" });
             if (args.Words.Count == 0) throw new UsageException($"a verb is required: {string.Join(", ", Verbs)}");
-            object? data = await Dispatch(args, ct, searchFactory, rankSource).ConfigureAwait(false);
+            object? data = await Dispatch(args, ct, searchFactory, rankSource, massiveFiles).ConfigureAwait(false);
             return Envelope.Ok(stdout, data);
         }
         catch (Exception e)
@@ -37,7 +37,8 @@ public static class Program
         }
     }
 
-    private static async Task<object?> Dispatch(Arguments args, CancellationToken ct, Func<IProjectSearch>? searchFactory, Func<Census.IRankSource>? rankSource = null)
+    private static async Task<object?> Dispatch(Arguments args, CancellationToken ct, Func<IProjectSearch>? searchFactory, Func<Census.IRankSource>? rankSource = null,
+        Func<Fetch.IMassiveFiles>? massiveFiles = null)
     {
         switch (args.Words[0])
         {
@@ -310,7 +311,7 @@ public static class Program
                 {
                     // The MassIVE source (4b): a deposit MassIVE hosts, into the same folders and records. PRIDE's SHA-1s,
                     // Aspera and Globus above are PRIDE's, and MassiveFetch does not use them.
-                    var fetched = await Fetch.MassiveFetch.RunAsync(request, new Fetch.MassiveFiles(), ct).ConfigureAwait(false);
+                    var fetched = await Fetch.MassiveFetch.RunAsync(request, massiveFiles?.Invoke() ?? new Fetch.MassiveFiles(), ct).ConfigureAwait(false);
                     return new { accession, repository = Fetch.MassiveFetch.Repository, files = fetched["files"]!.AsArray().Count,
                         manifest = Path.GetFullPath(Path.Combine(request.OutDir, "fetch_manifest.json")) };
                 }
