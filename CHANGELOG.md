@@ -48,7 +48,8 @@ step.
 - **`datarepo run differential.register` refuses a second stage for a bundle.** Up to 1.0.3 it wrote one, and then
   every `build` over that bundle refused until the operator moved one out. Now the second registration is refused, and
   the refusal names the artefact already registered and the stage folder it came from. A stage re-run over the same
-  search is the usual way to meet it. An artefact of another schema version does not count, as the build skips it.
+  search is the usual way to meet it. An artefact the build would skip does not count: one of a schema version it does
+  not serve, or one of an older served version registered from the same inputs, which the new registration replaces.
   `build` still refuses two that it finds, such as one copied in by hand. A registration that is "already done" (the
   same folder again) is unchanged. No artefact or row changes.
 - **`datarepo build` can serve bundles of an older schema, under the minor rule** (dataRepo's D75, built for the DIA

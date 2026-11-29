@@ -144,7 +144,7 @@ public static class DifferentialEngine
             ["acceptance"] = "passed",
         };
         // Last of the refusals, so a stage that is not this bundle's, or that does not read, is refused for that first.
-        RefuseASecondStage(store, bundle);
+        RefuseASecondStage(store, bundle, aid, record["inputs"]);
         result.Written.Add(EngineRunner.WriteArtefact(store, Engine, aid, record, tables,
             files.ToDictionary(f => $"{FilesDir}/{f.Path}", f => f.Source),
             CatalogBuilder.DifferentialColumns.ToDictionary(kv => kv.Key, kv => kv.Value)));
@@ -152,11 +152,23 @@ public static class DifferentialEngine
     }
 
     /// <summary>Refuses a stage for a bundle that already has one registered, as the build would refuse the two
-    /// (<c>CatalogDifferential.SelectDifferential</c>: artefacts of this schema version, grouped by bundle).</summary>
-    private static void RefuseASecondStage(string store, BundleRef bundle)
+    /// (<c>CatalogDifferential.SelectDifferential</c>: the artefacts it serves, grouped by bundle).</summary>
+    /// <remarks>A registered artefact counts when the build would serve it beside this one
+    /// (<see cref="PXReprise.Catalog.Runner.ServedArtefacts"/>). One of a schema the build does not serve is skipped there,
+    /// and so is one of an older served schema registered from the same inputs, which this registration replaces.</remarks>
+    private static void RefuseASecondStage(string store, BundleRef bundle, string artefactId, object? inputs)
     {
-        var registered = PXReprise.Catalog.Runner.DiscoverArtefacts(store, Engine)
-            .Where(a => a.Inputs.GetValueOrDefault("bundle") == bundle.BundleId && a.SchemaVersion == SchemaContract.Version)
+        var candidate = new ArtefactRef("", new Dictionary<string, object?>
+        {
+            ["engine"] = Engine,
+            ["artefact_id"] = artefactId,
+            ["schema_version"] = SchemaContract.Version,
+            ["inputs"] = inputs,
+        });
+        var mine = PXReprise.Catalog.Runner.DiscoverArtefacts(store, Engine)
+            .Where(a => a.Inputs.GetValueOrDefault("bundle") == bundle.BundleId).Append(candidate);
+        var registered = PXReprise.Catalog.Runner.ServedArtefacts(mine).Served
+            .Where(a => !ReferenceEquals(a, candidate))
             .OrderBy(a => a.ArtefactId, StringComparer.Ordinal).ToList();
         if (registered.Count == 0) return;
         var from = registered.Select(a => Map(a.Record.GetValueOrDefault("input_files")).GetValueOrDefault(StageRole) is string path

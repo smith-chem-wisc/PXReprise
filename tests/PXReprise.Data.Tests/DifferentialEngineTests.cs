@@ -492,6 +492,39 @@ public class DifferentialEngineTests
         Assert.That(second.Written.Single().Inputs["bundle"], Is.EqualTo(bundle.BundleId), "one stage per bundle, not per deposit");
     }
 
+    /// <summary>Under the minor rule (D75), a stage registered under an older schema the build serves counts when it was
+    /// registered from other inputs, because the build would serve the two. One registered from the same inputs does not:
+    /// the new registration replaces it, and the build serves the new one alone.</summary>
+    [Test]
+    public void AStageOfAnOlderServedSchemaCountsUnlessItIsTheSameStage()
+    {
+        var bundle = Ingest();
+        var firstStage = Stage(bundle);
+        var first = Register(bundle, firstStage).Written.Single();
+        // As an older schema writes it: its own version, and so an id of its own (the id hashes the schema version).
+        var olderId = new string(first.ArtefactId.Reverse().ToArray());
+        var olderDir = Path.Combine(Path.GetDirectoryName(first.Path)!, olderId);
+        Directory.Move(first.Path, olderDir);
+        EditJson(Path.Combine(olderDir, PXReprise.Catalog.Runner.RunRecord), r =>
+        {
+            r["schema_version"] = "0.0.16";
+            r["artefact_id"] = olderId;
+        });
+
+        using (SchemaContract.ServingOlder("0.0.16"))
+        {
+            Assert.That(() => Register(bundle, Stage(bundle, "one_condition")), Throws.TypeOf<RunnerException>().With.Message.Contains(
+                $"already has a registered stage: {olderId} (from {BundleWriter.PathText(Path.GetFullPath(firstStage))})"),
+                "a stage from other inputs would be served beside it");
+            var again = Register(bundle, firstStage).Written.Single();
+            Assert.That(again.ArtefactId, Is.EqualTo(first.ArtefactId), "the same stage, registered under the schema in force");
+            var built = Build(Path.Combine(_root, "catalog.duckdb"));
+            Assert.That(Rows(built.Path, "SELECT DISTINCT artefact_id FROM differential_stages"), Is.EqualTo(new[] { again.ArtefactId }));
+            Assert.That(built.Checks.Single(c => c.Name.StartsWith("differential.register coverage", StringComparison.Ordinal)).Detail,
+                Is.EqualTo($"skipped, other schema: {olderId} (schema 0.0.16)"), "replaced by the new registration");
+        }
+    }
+
     [Test]
     public void EveryDifferentialColumnIsDocumented()
     {
