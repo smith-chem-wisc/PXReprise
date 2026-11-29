@@ -421,7 +421,7 @@ The changelog for each release says which of these it changes. Only the first tw
 
 | What changed | Effect on your instance |
 |---|---|
-| core schema version | **re-ingest every dataset.** `build` refuses a bundle written against another schema version, and names it |
+| core schema version | **re-ingest every dataset,** unless the release lists the old version as served. `build` refuses a bundle written against a schema version it does not serve, and names it. A version whose changes since are all additions can be listed (`SchemaContract.ServedOlder`, the minor rule). Its bundles then load as they are: a column added since reads NULL, and the `catalog_checks` row of kind `schema` names them. The changelog says when a version is listed |
 | the ingest path (`cs-1.0.0`, `BundleWriter.IngesterVersion`) | **re-ingest to pick up the change.** Old bundles still load, so a catalog can mix them, but a fixed defect stays in the old ones |
 | a study layer's version | re-deliver that layer; a stored delivery of another layer version is refused |
 | the catalog version, or the program only | rebuild the catalog (`publish` does it); no re-ingest |

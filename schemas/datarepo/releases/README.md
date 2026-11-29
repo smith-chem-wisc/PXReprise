@@ -11,6 +11,11 @@ their `schema_version`. This is where to read the schema text behind a version, 
 The working schema, `../datarepo.yaml`, is always the next version. When a version is released, copy the core and study
 files here under the new version, with their `SHA256SUMS`, and add the version to `FrozenSchemaTests.Released`.
 
+A build serves bundles of an older version only when that version is listed in `SchemaContract.ServedOlder` (the minor
+rule: every change since is an addition). A listed version is frozen here first, because `OlderSchemaTests` diffs its
+`datarepo.yaml` against the working schema and fails on any change that is not an addition. So the change that moves the
+working schema to a new version freezes the version it leaves, and lists it when that change only adds.
+
 ## Which versions are here, and why
 
 A version is here when a datarepo release carried it:
