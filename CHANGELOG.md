@@ -94,9 +94,31 @@ since a question the running pin cannot read stops the driver.
   - Engine artefacts of a listed version are served under the same rule when every core table they wrote is unchanged
     since. A re-run of the same engine on the same inputs under a newer schema replaces the older artefact.
   - The ptmQtl engines read a bundle of a listed version too.
-- **Schema 0.0.18** (the DIA ingest, dataRepo's G158). Every change from 0.0.17 is an addition, so 0.0.17 is frozen in
-  `schemas/datarepo/releases/` and its bundles are served (above). A bundle written now hashes 0.0.18, so its id is not
-  the id 1.0.3 wrote for the same inputs.
+- **Schema 0.0.18 and ingest path `cs-1.6.0`** (the DIA ingest, dataRepo's G158 (b)). Every change from 0.0.17 is an
+  addition, so 0.0.17 is frozen in `schemas/datarepo/releases/` and its bundles are served (above). A bundle written
+  now hashes 0.0.18 and `cs-1.6.0`, so its id is not the id 1.0.3 wrote for the same inputs.
+  - **`datarepo ingest` reads a DIA library search** (`acquisition: DIA`, MetaMorpheus 1.1.16's `AllDia*` tables).
+    The bundle has LFQ's shape:
+    - a new `precursors` table, one row per run and precursor, with its run and global q-values and its retention
+      times;
+    - each filled `Precursor Quantity` in `quant_values` (`feature_type = precursor`, QuantProject's `DEF-DIA-PREC`
+      v3.38), with `detection_type` NULL;
+    - peptidoforms from both tables, with the new `peptide_q_value`;
+    - protein groups and proteins as for DDA, and sites from the passing precursors, as the library placed them;
+    - the library's name and sha256 on `datasets`, the search's rule `dia_q_value`, and the build record, calibration
+      tables and design copied as sources.
+  - **No PSMs, fragment ions or occupancy in a DIA bundle.** The search writes no PSMs, and occupancy comes only from
+    MetaMorpheus's DIA writer.
+  - **Refused:**
+    - a DIA search cut at another threshold than 0.01;
+    - a library build record that describes another file than the one searched;
+    - a filled `Quantity State`, `Quantity Floor` or `MS1 Quantity` cell, since they have no column yet;
+    - a run with rows that the provenance lists as skipped, or a run with none that it does not list;
+    - a folder that disagrees with the entry's `acquisition`.
+  - **A DDA PSM places sites when it passes the search's own rule** (PXR-R86), not the plain q-value: a PEP search's
+    accepted PSMs gain their sites.
+  - **`runs.source_repository`** (PXR-R87) names the archive the files came from (PRIDE when the fetch manifest names
+    none). A searched file's checksums are found by its name whatever PRIDE's category for it.
 - **A split by `acquisition`, and a group's own `by`** (`[splits]`; aging's G162, for two MassIVE deposits).
   - `by = "acquisition"`: the deposit's runs differ in acquisition (DDA and DIA, or MS2 and SPS-MS3 reporter scans), each
     group searched on its own. PXD052072 acquired each TMT fraction twice, with SPS-MS3 and with MS2 reporter scans, which

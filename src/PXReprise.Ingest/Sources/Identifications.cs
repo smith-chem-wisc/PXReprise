@@ -448,9 +448,14 @@ public static class Identifications
     /// aging 028; 958 of the 1,220 protein N-termini sit at position 2 after initiator-Met excision).</para>
     /// </remarks>
     /// <param name="unplaced">Filled with <c>{reason: count}</c> of (PSM, accession) pairs that could not be placed.</param>
+    /// <param name="rule">The search's own 1% rule (<c>datasets.confidence_rule</c>): a PSM places sites when it passes it
+    /// (<see cref="PassesRule(string?, double?, double?, double?, double)"/>), as the search accepted it (PXR-R86, schema
+    /// 0.0.18). Null keeps the plain q-value at or below <paramref name="qThreshold"/>, which every bundle before 0.0.18 used
+    /// and a PEP search's accepted PSMs can fail.</param>
     public static List<Row> PtmSiteRows(
         IReadOnlyDictionary<string, List<object?>> columns, string datasetId, ProformaCache proforma,
-        ProteinSequences? sequences = null, OrderedDictionary<string, long>? unplaced = null, double qThreshold = 0.01)
+        ProteinSequences? sequences = null, OrderedDictionary<string, long>? unplaced = null, double qThreshold = 0.01,
+        string? rule = null)
     {
         var n = Length(columns, "full_sequence");
         var full = columns.TryGetValue("full_sequence", out var f) ? f : [];
@@ -458,6 +463,8 @@ public static class Identifications
         var ranges = Get(columns, "start_and_end_residues_in_parent_sequence", n, "");
         var levels = Get(columns, "ambiguity_level", n, "");
         var qs = Get(columns, "q_value", n);
+        var notches = Get(columns, "q_value_notch", n);
+        var pepQs = Get(columns, "pep_q_value", n);
         var status = Get(columns, "decoy_contam_target", n, "");
         // The residue before the peptide, which is how the producer says an initiator methionine was excised;
         // read only for a single-accession PSM with no sequence, otherwise the sequence itself says.
@@ -468,7 +475,8 @@ public static class Identifications
         for (var i = 0; i < n; i++)
         {
             var q = Float(qs[i]);
-            if (q is null || q > qThreshold) continue;
+            if (rule is null ? q is null || q > qThreshold : !PassesRule(rule, q, Float(notches[i]), Float(pepQs[i])))
+                continue;
             var state = TargetDecoy(status[i]);
             if (state == "decoy") continue;
             var levelText = (IsFalsy(levels[i]) ? "" : PyFormat.Str(levels[i]!)).Trim();

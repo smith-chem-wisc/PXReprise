@@ -330,6 +330,17 @@ public class McpParityTests
             "Free-text condition, e.g. HGPS, caloric restriction (B7, I4).",
             "The disease's name as the SDRF's `characteristics[disease]` gives it, without its ontology term (that is `disease`). Nothing else is read into this column: a treatment, diet or other intervention is never here, whatever the column's name suggests. Look for those in `sample_characteristics` (e.g. `name = 'characteristics[treatment]'`). NULL when the SDRF read gives no disease (B7, I4; G127).",
         }.Select(text => (new Regex(Regex.Escape(text), RegexOptions.CultureInvariant), "<condition: rewritten for G127>")),
+        // Schema 0.0.18 (the DIA ingest, G158 (b)) says what three DDA texts mean in a DIA dataset. Each new text holds the old
+        // one, so it is masked first; old and new mask to one placeholder, and the line around them is still compared.
+        .. new[]
+        {
+            (SchemaTable("ptm_sites"), "ptm_sites"),
+            ("One modified residue on one protein in one dataset, from PSM evidence.", "ptm_sites"),
+            (SchemaColumn("peptidoforms", "n_psms"), "n_psms"),
+            ("Number of PSMs supporting this row.", "n_psms"),
+            (SchemaColumn("quant_values", "detection_type"), "detection_type"),
+            ("How the value was obtained: MS/MS or match-between-runs.", "detection_type"),
+        }.Select(d => (new Regex(Regex.Escape(d.Item1), RegexOptions.CultureInvariant), $"<{d.Item2}: rewritten in schema 0.0.18>")),
         // 1.5.0 also adds sdrf's word `community sdrf` to sample_characteristics.source and runs.fraction_source. Both
         // descriptions are already masked whole since schema 0.0.16 (above), so no mask is added for it.
         // 1.4.5 (PXR-R32, catalog format 16): the indexes count DEPOSITS, so their dataset columns are reworded; old and new
@@ -393,6 +404,8 @@ public class McpParityTests
         SchemaDocs.StudyTables[layer][table].Columns.Single(c => c.Name == column).Description;
 
     private static string CatalogDescription(string table) => CatalogBuilder.DerivedDocs[table].Description;
+
+    private static string SchemaTable(string table) => SchemaDocs.Tables[table].Description!;
 
     private static string SchemaColumn(string table, string column) =>
         SchemaDocs.Tables[table].Columns.Single(c => c.Name == column).Description;

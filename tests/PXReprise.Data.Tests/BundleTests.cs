@@ -194,9 +194,14 @@ public class BundleTests
         try
         {
             // A real, complete dataset row: the one Python wrote for the fixture, with schema 0.0.17's required
-            // confidence_rule, which Python never wrote.
+            // confidence_rule, which Python never wrote, and 0.0.18's library columns, NULL for a DDA search.
             var (_, datasetRows) = ArrowTables.ReadParquet(Path.Combine(FixtureBundle, "datasets.parquet"));
-            foreach (var row in datasetRows) row["confidence_rule"] = "pep_q_value";
+            foreach (var row in datasetRows)
+            {
+                row["confidence_rule"] = "pep_q_value";
+                row["spectral_library"] = null;
+                row["spectral_library_sha256"] = null;
+            }
             var writer = new BundleWriter(store, "PXD999999");
             writer.AddDeclaration("manifest_entry", new Dictionary<string, object?> { ["accession"] = "PXD999999" });
             writer.Add("datasets", datasetRows);

@@ -98,11 +98,13 @@ public static class Runs
         excluded ??= new HashSet<string>();
         var qcReport = Truthy(qc) ? qc! : EmptyDict;
         var files = new List<IReadOnlyDictionary<string, object?>>();
+        var everyFile = new List<IReadOnlyDictionary<string, object?>>();
         if (Truthy(fetch))
         {
             foreach (var f in ListOrEmpty(Get(fetch!, "files", new List<object?>()), "fetch_manifest files"))
             {
                 var file = f as IReadOnlyDictionary<string, object?> ?? throw new InvalidOperationException("a fetch manifest file entry is not a mapping");
+                everyFile.Add(file);
                 if (Str(Get(file, "category", "RAW")).ToUpperInvariant() == "RAW") files.Add(file);
             }
         }
@@ -112,7 +114,13 @@ public static class Runs
         var excludedStems = excluded.Select(PathStem).ToHashSet(StringComparer.Ordinal);
         names.RemoveWhere(n => excluded.Contains(n) || excludedStems.Contains(PathStem(n)));
         var byName = new Dictionary<string, IReadOnlyDictionary<string, object?>>(StringComparer.Ordinal);
+        // Schema 0.0.18 (G158 (b)): a searched file's checksums are taken by its name whatever PRIDE's category for it, so
+        // a raw file PRIDE files under SEARCH (PXD028799's m02706_HAQ4-12.raw) keeps its sha256. A RAW entry still wins.
+        if (rules == IngestRules.Current)
+            foreach (var f in everyFile.Where(f => !files.Contains(f))) byName[PathName(Str(Get(f, "name", "")))] = f;
         foreach (var f in files) byName[PathName(Str(Get(f, "name", "")))] = f;  // later wins, as the dict comprehension
+        // PXR-R87: the archive the files came from, the fetch manifest's own word; none named is PRIDE, the producer's rule.
+        var repository = Truthy(fetch) ? (Get(fetch!, "repository") is { } r && Str(r).Length > 0 ? Str(r) : "PRIDE") : null;
         var aliases = rules == IngestRules.Current ? OneNamePerRun(names, byName.Keys, datasetId) : [];
 
         var ms2Definition = Definitions.Cite(Definitions.Ms2Count, ns);
@@ -151,7 +159,11 @@ public static class Runs
                 ["enrichment"] = null,
                 ["enrichment_source"] = null,
             };
-            if (rules == IngestRules.Current) ApplyRunHeader(run, qcEntry, facts, fileName);
+            if (rules == IngestRules.Current)
+            {
+                ApplyRunHeader(run, qcEntry, facts, fileName);
+                run["source_repository"] = repository;
+            }
             runs.Add(run);
             foreach (var (name, value, definition) in new[]
             {

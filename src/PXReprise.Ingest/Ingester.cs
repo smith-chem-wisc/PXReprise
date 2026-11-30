@@ -36,7 +36,7 @@ public sealed record IngestResult(
 /// the provenance decides how its numbers are read; only then are the result files parsed. Nothing is inferred
 /// from directory names, and nothing the producer marked unfit is loaded. Ported from <c>ingest.py</c>.
 /// </remarks>
-public static class Ingester
+public static partial class Ingester
 {
     /// <summary>The ingest path a <see cref="IngestRules.Python0320"/> run hashes into its ids: marked, never a release.</summary>
     public const string Python0320ParityPath = "parity-python-0.32.0";
@@ -479,6 +479,21 @@ public static class Ingester
                 + "be answered for this dataset until it is curated."));
         }
 
+        // --- a DIA library search: its own tables and its own rule (schema 0.0.18, G158 (b)) ------------------
+        // The ingest routes on the entry's acquisition, and refuses a folder that disagrees with it.
+        if (rules == IngestRules.Current)
+        {
+            var declaredDia = string.Equals(DatasetEntry.Text(entry.Acquisition), "DIA", StringComparison.Ordinal);
+            if (declaredDia != Dia.Wrote(resultsDir))
+                throw new IngestException(declaredDia
+                    ? $"{datasetId}: the manifest says acquisition DIA, and {resultsDir} holds no {Dia.PrecursorFile}. Name the DIA task's folder as the entry's search_results."
+                    : $"{datasetId}: {resultsDir} holds a DIA library search's {Dia.PrecursorFile}, and the manifest says acquisition {S(entry.Acquisition)}. A DIA search is read only as DIA.");
+            if (declaredDia)
+                return IngestDia(new DiaContext(manifest, entry, writer, log, datasetId, runDir, searchDir, resultsDir, searchProvenance,
+                    searchProvenanceSha256, searchNamespace, provenanceRows, findings, metrics, registry, settings, proforma, runRows,
+                    samples, characteristics, assays, sdrfStatus, sdrf, runNames, engineVersion, enrichmentMixed, overwrite));
+        }
+
         // --- identifications ------------------------------------------------------------------------------
         var allPsmsPath = Join(resultsDir, "AllPSMs.psmtsv");
         var allPeptidesPath = Join(resultsDir, "AllPeptides.psmtsv");
@@ -555,7 +570,8 @@ public static class Ingester
         var tc = SearchParams.TcAmbiguity(taskFiles, rules);
         if (rules == IngestRules.Current) sequences.KeepSearched(tc);
         var unplaced = new OrderedDictionary<string, long>(StringComparer.Ordinal);
-        var ptmSites = Identifications.PtmSiteRows(psmColumns, datasetId, proforma, sequences, unplaced);
+        // PXR-R86 (schema 0.0.18): a PSM places sites when it passes the search's own rule, as the search accepted it.
+        var ptmSites = Identifications.PtmSiteRows(psmColumns, datasetId, proforma, sequences, unplaced, rule: rule);
         var siteCheck = Identifications.VerifySiteResidues(ptmSites, sequences);
         if (rules == IngestRules.Current) Identifications.AddSequenceWindows(ptmSites, sequences);
 

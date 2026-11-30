@@ -46,6 +46,10 @@ public static class SchemaContract
         ("0.0.17", "runs", "reporter_level"),
         ("0.0.17", "assays", "plex"),
         ("0.0.17", "assays", "design_sample_type"),
+        ("0.0.18", "datasets", "spectral_library"),
+        ("0.0.18", "datasets", "spectral_library_sha256"),
+        ("0.0.18", "runs", "source_repository"),
+        ("0.0.18", "peptidoforms", "peptide_q_value"),
     ];
 
     /// <summary>Every value added to an existing core enum after Python 0.32.0's schema 0.0.13, with the version that
@@ -57,6 +61,7 @@ public static class SchemaContract
     [
         ("0.0.14", "OccupancyState", "covered_zero"),
         ("0.0.17", "PairFlag", "depth_like"),
+        ("0.0.18", "FeatureType", "precursor"),
     ];
 
     /// <summary>Whether <paramref name="value"/> of <paramref name="enumName"/> exists in the schema in force here.</summary>
@@ -70,6 +75,7 @@ public static class SchemaContract
     [
         ("0.0.16", "assay_runs"),
         ("0.0.17", "peptidoform_ions"),
+        ("0.0.18", "precursors"),
     ];
 
     /// <summary>False for a core table added after the schema version in force here; true for any other name.</summary>

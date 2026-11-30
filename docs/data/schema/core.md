@@ -23,9 +23,10 @@ Generic core schema for an AI-ready repository of reanalyzed public proteomics d
 | [Psm](#psm) | One peptide-spectrum match. |
 | [Peptidoform](#peptidoform) | One peptidoform in one dataset (best evidence across runs). |
 | [PeptidoformIon](#peptidoformion) | The fragment ions matched by a peptidoform's best spectrum, as MetaMorpheus's AllPeptides.psmtsv writes them (schema 0.0.17; D53, PXR-R44). One row per AllPeptides.psmtsv row that is a target (`T` or `ET`) and passes the dataset's `confidence_rule`, at or below 0.01, so the peptidoforms here are those `peptidoforms_1pct` holds. Contaminant rows are left out, as `peptidoforms_1pct` leaves them out (the user, 2026-11-11). Two engine names can resolve to one ProForma, so one peptidoform can have several rows: the key is (`peptidoform_id`, `full_sequence`). An ambiguous row (`full_sequence` naming several options joined by `\|`, 138 rows on aging's store) is kept: MetaMorpheus writes the ions it matched to the first option (`SpectralMatch.cs`, "the ions matched to the best peptide option"), which is the one `peptidoform_id` names. The six `matched_ion_*` cells are VERBATIM, never parsed or reordered: one bracketed, `, `-separated list per product type, the lists joined by `;`. A dataset with no row passing its rule has no rows here, and that is not missing data; a bundle whose search left no AllPeptides.psmtsv has none either, and a `peptidoform_ions_not_read` finding says so. |
+| [Precursor](#precursor) | One precursor (a peptidoform at one charge) identified in one run of a DIA library search, as MetaMorpheus's AllDiaPrecursors.tsv writes it (schema 0.0.18). The search writes a row only for a target or contaminant whose run q-value and global q-value both pass its `dia_q_value` rule, so every row here passes; a precursor with no row in a run was not identified there (QuantProject DEF-DIA-PREC). The key is (`precursor_id`, `run_id`, `full_sequence`): two engine names can resolve to one ProForma. A DDA dataset has no rows here. The search's per-run quantity is in `quant_values` (`feature_type = precursor`). |
 | [ProteinGroup](#proteingroup) | One protein group in one dataset. |
 | [Protein](#protein) | One UniProt entry (isoforms are separate rows). |
-| [PtmSite](#ptmsite) | One modified residue on one protein in one dataset, from PSM evidence. |
+| [PtmSite](#ptmsite) | One modified residue on one protein in one dataset, from PSM evidence. In a DIA dataset (schema 0.0.18) the evidence is the passing precursors instead (`precursors`), and a site sits where the spectral library's entry put it: the search does not localize. There `n_psms` and `best_ambiguity_level` are NULL, and `best_q_value` is the lowest global precursor q-value. |
 | [PtmStoichiometry](#ptmstoichiometry) | PTM site occupancy -- the modified fraction of one site -- in one run or sample group, as MetaMorpheus computes and writes it (the `CountOccupancy_<label>` and `IntensityOccupancy_<label>` cells of the protein-group table, read with pyMzLib `read_occupancy`). Never computed here (D29): the ingester stores both bases MetaMorpheus writes, with everything behind each fraction, because this is one of the repository's central measurements. Definitions are QuantProject's (`DEF-OCC-*`, register v3-v3.5). One row per (site, run) where a MODIFIED form was seen; a site seen only unmodified has no row, and absence is NA, never 0 (DEF-OCC-ABSENT). The two bases are authoritative in OPPOSITE halves of the cell: for counts the integers are exact and the written fraction is rounded to 2 decimals; for intensity the written fraction (4 decimals) is exact and the pair is rounded to 4 significant figures (DEF-OCC-CELL v3.2). Occupancy is MS/MS-only (MBR transfers do not enter, DEF-OCC-INT) and excludes `Common Variable` and `Common Fixed` modification types, so a default search reports no oxidation or carbamidomethyl occupancy (DEF-OCC-PSMS). No minimum evidence is applied; QuantProject recommends reading only `n_covering_psms >= 5` (DEF-OCC-MINIMUM). Which group member a site belongs to is resolved against the searched sequence, never by the `\|` segment's position (DEF-OCC-ACCESSION). Not stored for TMT or SILAC datasets. |
 | [Glycopeptide](#glycopeptide) | One glycopeptide identification (R16). Glycans are stored as COMPOSITIONS, never structures (trap J9). Quant goes in QuantValue with feature_type glycopeptide. |
 | [ProteoformInference](#proteoforminference) | A proteoform INFERRED from bottom-up evidence (R7b; no top-down data). Sites on different peptides are not evidence of one molecule (trap J16): `sites_on_one_peptide` says whether any single peptide carries them all. |
@@ -68,6 +69,10 @@ erDiagram
     Peptidoform }o--|| Protein : "protein_accessions"
     PeptidoformIon }o--|| Dataset : "dataset_id"
     PeptidoformIon }o--|| Peptidoform : "peptidoform_id"
+    Precursor }o--|| Dataset : "dataset_id"
+    Precursor }o--|| Run : "run_id"
+    Precursor }o--|| Peptidoform : "peptidoform_id"
+    Precursor }o--|| Protein : "protein_accessions"
     ProteinGroup }o--|| Dataset : "dataset_id"
     ProteinGroup }o--|| Protein : "protein_accessions"
     Protein }o--|| Protein : "canonical_accession"
@@ -166,6 +171,8 @@ QPX view: `dataset` (table-level; column mapping not yet verified).
 | `search_engine_version` | `string` | yes | Exact search-engine version. |
 | `search_database` | `string` |  | Protein database name and release, e.g. UniProt human reviewed 2026_03 + isoforms (G10). |
 | `search_database_sha256` | `string` |  | SHA-256 of the protein database file searched. |
+| `spectral_library` | `string` |  | For a DIA library search, the spectral library's file name, as the search's provenance names it (its input of role `spectral_library`). NULL for a search that read no library: every DDA search. The library's build record, which names its chain, the searches behind it and the retention-time models, is a source of the bundle (`sources/`). Added in schema 0.0.18. |
+| `spectral_library_sha256` | `string` |  | SHA-256 of that spectral library, from the same provenance input. The build record in the bundle describes the file with this sha256, or the ingest refuses. NULL exactly when `spectral_library` is. Added in schema 0.0.18. |
 | `sdrf_status` | [SdrfStatus](#sdrfstatus) |  | Whether the SDRF was trusted, repaired or replaced. |
 | `pipeline_repo` | `string` |  | Repository of the pipeline that produced it. |
 | `pipeline_commit` | `string` |  | Git commit of the pipeline that produced it. |
@@ -225,6 +232,7 @@ QPX view: `run` (table-level; column mapping not yet verified).
 | `file_name` | `string` | yes | Raw file name as deposited. |
 | `sha256` | `string` |  | SHA-256 of the file that was searched. |
 | `pride_checksum_sha1` | `string` |  | Checksum published by the archive, for comparison with sha256 (F6). |
+| `source_repository` | `string` |  | The archive the raw file was fetched from, as the producer's fetch manifest names it (its top-level `repository`): `PRIDE` or `MassIVE`, verbatim. A fetch manifest that names none is PRIDE's, the producer's own rule (PXReprise PXR-R87). MassIVE publishes no checksum, so `pride_checksum_sha1` is NULL on its runs for that reason; `sha256` is the producer's own. NULL when no fetch manifest was read. Added in schema 0.0.18. |
 | `fraction` | `integer` |  | Fraction identifier from the SDRF. A drafted SDRF writes 1 when nothing established it; read `fraction_source` before treating 1 as 'not fractionated'. |
 | `fraction_source` | `string` |  | Where the SDRF's fraction came from (`comment[fraction identifier source]`, SDRF-DR10): sdrf's vocabulary, verbatim (D31 grain, sdrf 010-017): deposited, pride project record, massive dataset record (a MassIVE deposit's record, as `pride project record` is a PRIDE one's; sdrf 029, from schema 0.0.16), config, curated, inferred, default (a value nothing established, e.g. a replicate of 1), publication (read from the paper or a supplement), community sdrf (read from bigbio's `*_community_annotated.sdrf.tsv` on PRIDE: neither the paper nor the submitter stated it, and most of those files are agent-assisted; mzLib #1557, sdrf 035, from schema 0.0.17). Not an enum here: the words are sdrf's, and a new one must not fail an ingest. A reserved word is kept as written (G75). NULL only when the SDRF does not say, which is every deposited SDRF and every draft written before sdrf adds the column. |
 | `technical_replicate` | `integer` |  | Technical replicate number. |
@@ -321,8 +329,9 @@ QPX view: `feature` (table-level; column mapping not yet verified).
 | `best_q_value_notch` | `float` |  | Lowest notch q-value among the supporting PSMs. (range 0..1) |
 | `best_pep` | `float` |  | Lowest `pep` among the supporting PSMs. RUN-RELATIVE, like `Psm.pep`: rank or threshold within the dataset, never compare values across datasets or releases (definition pep:DEF-PEP). (range 0..1) |
 | `best_pep_q_value` | `float` |  | Lowest PEP q-value (`PEP_QValue`) among the supporting rows, as AllPeptides.psmtsv writes it (schema 0.0.17). `peptidoforms_1pct` reads it when the dataset's `confidence_rule` is `pep_q_value` or `pep_q_value_or_notch`. It moves whenever PEP does, so a count at a threshold compares within one MetaMorpheus release only (pep 002). It can exceed 1 because MetaMorpheus writes it so: 2 is its value for a row it computed none for, and some searches write real values just above 1 (PXD020462). Read it only under a PEP q-value rule. (range 0..None) |
+| `peptide_q_value` | `float` |  | A DIA search's peptide-level q-value (`QValue_Peptide_Global` in AllDiaPeptides.tsv), the value its `dia_q_value` rule cuts at 0.01. NULL for a DDA search, and for a DIA peptidoform that has passing precursors but no row in AllDiaPeptides.tsv: such a peptidoform failed the peptide-level cut, which is why a DIA `peptidoforms_1pct` reads this column. In a DIA dataset `best_q_value` is the lowest global precursor q-value among its precursors, and `best_q_value_notch`, `best_pep`, `best_pep_q_value` and `n_psms` are NULL: the search computes no notch and no PEP, and writes no PSMs. Added in schema 0.0.18. (range 0..1) |
 | `target_decoy` | [TargetDecoy](#targetdecoy) | yes | Target, decoy or contaminant. Decoy peptidoforms are kept so a caller can recompute FDR. |
-| `n_psms` | `integer` |  | Number of PSMs supporting this row. |
+| `n_psms` | `integer` |  | Number of PSMs supporting this row. NULL in a DIA dataset, which has no PSMs; count its `precursors` rows instead. |
 | `protein_group_id` | [ProteinGroup](#proteingroup) |  | Protein group the peptidoform was assigned to. |
 | `protein_accessions` | [Protein](#protein) [ ] |  | The accessions MetaMorpheus's PARSIMONY assigned the peptide to, NOT every protein whose sequence contains it. A peptide shared by a canonical and an isoform lists only the isoform when the dataset also holds a peptide unique to that isoform (aging 075, REQ-DATAREPO-5). |
 | `is_unique` | `boolean` |  | GENE-unique, from the SEARCHED sequences (G76, D40; mzLib `PeptideUniquenessClassifier`): every protein in the searched databases whose sequence contains the base sequence, anywhere and whatever the protease, belongs to ONE gene. I and L are one residue; decoys are ignored; contaminants count, as they are real sequences in the search space. `true` for mzLib's Unique and SharedWithinGene, `false` for SharedAcrossGenes, NULL when no searched sequence holds the peptide (NotInDatabase). Genes are grouped as mzLib groups them; a few within-gene groupings rest on a shared Ensembl id alone and can join paralogs (46 of 937 measured, pyMzLib DATAREPO-70). NOT the parsimony list: bundles written before datarepo 1.0.0 stored parsimony-uniqueness here (one accession in `protein_accessions`). (R11, mzLib REQ-MZLIB-1) |
@@ -347,6 +356,30 @@ The fragment ions matched by a peptidoform's best spectrum, as MetaMorpheus's Al
 | `matched_ion_mass_diff_ppm` | `string` |  | `Matched Ion Mass Diff (Ppm)`, verbatim: `name:error` per ion, in ppm. |
 | `matched_ion_intensities` | `string` |  | `Matched Ion Intensities`, verbatim: `name:intensity` per ion. |
 | `matched_ion_counts` | `string` |  | `Matched Ion Counts`, verbatim: the TOTAL number of matched ions on the row, one whole number (every passing row of aging's store, 2026-11-11), not one count per product type. |
+
+## Precursor
+
+One precursor (a peptidoform at one charge) identified in one run of a DIA library search, as MetaMorpheus's AllDiaPrecursors.tsv writes it (schema 0.0.18). The search writes a row only for a target or contaminant whose run q-value and global q-value both pass its `dia_q_value` rule, so every row here passes; a precursor with no row in a run was not identified there (QuantProject DEF-DIA-PREC). The key is (`precursor_id`, `run_id`, `full_sequence`): two engine names can resolve to one ProForma. A DDA dataset has no rows here. The search's per-run quantity is in `quant_values` (`feature_type = precursor`).
+
+| Column | Type | Req | Meaning |
+|---|---|---|---|
+| `precursor_id` | `string` | yes | `<dataset_id>:<ProForma>/<charge>`: one precursor, the same in every run, so it joins a run's row here to that run's `quant_values` (`feature_id`). |
+| `dataset_id` | [Dataset](#dataset) | yes | Dataset this row belongs to. |
+| `run_id` | [Run](#run) | yes | The run this precursor was identified in. |
+| `peptidoform_id` | [Peptidoform](#peptidoform) | yes | The peptidoform; joins to `peptidoforms`. |
+| `full_sequence` | `string` | yes | MetaMorpheus's `Full Sequence`, verbatim (engine modification names). |
+| `base_sequence` | `string` | yes | Unmodified amino-acid sequence. |
+| `precursor_charge` | `integer` | yes | Precursor charge state. |
+| `precursor_mz` | `float` |  | The precursor's m/z, from the library. |
+| `protein_accessions` | [Protein](#protein) [ ] |  | The accessions the search assigned (its `Protein Accession` column), in its order, which is alphabetical and so no rank. NULL when the search wrote none: the library entry had no accession. |
+| `target_decoy` | [TargetDecoy](#targetdecoy) | yes | Target or contaminant; the search writes no decoy rows. |
+| `score` | `float` |  | The search's score for this precursor in this run. |
+| `q_value_run` | `float` |  | `QValue_Precursor_Run`: the precursor's q-value within this run. (range 0..1) |
+| `q_value_global` | `float` |  | `QValue_Precursor_Global`: the precursor's q-value over the whole search, the same in every run. (range 0..1) |
+| `library_irt` | `float` |  | `LibraryIrt`: the precursor's indexed retention time in the library. |
+| `apex_irt` | `float` |  | `ApexIrt`: the apex of its elution peak in this run, on the iRT scale. |
+| `apex_rt_min` | `float` |  | `ApexRtMin`: the apex in this run, in minutes. |
+| `apex_scan` | `integer` |  | `ApexScanNumber`: the scan at the apex in this run. |
 
 ## ProteinGroup
 
@@ -384,7 +417,7 @@ One UniProt entry (isoforms are separate rows).
 
 ## PtmSite
 
-One modified residue on one protein in one dataset, from PSM evidence.
+One modified residue on one protein in one dataset, from PSM evidence. In a DIA dataset (schema 0.0.18) the evidence is the passing precursors instead (`precursors`), and a site sits where the spectral library's entry put it: the search does not localize. There `n_psms` and `best_ambiguity_level` are NULL, and `best_q_value` is the lowest global precursor q-value.
 
 | Column | Type | Req | Meaning |
 |---|---|---|---|
@@ -472,7 +505,7 @@ QPX view: `feature` (table-level; column mapping not yet verified).
 | `feature_type` | [FeatureType](#featuretype) | yes | Which table feature_id points into. |
 | `feature_id` | `string` | yes | ID in the table named by feature_type. |
 | `value` | `float` |  | The quantity, IN THE UNITS OF ITS `definition_id` AND IN NO OTHER. This column holds several incommensurable quantities at once -- on aging's catalog, FlashLFQ intensities (median 1.2e6) and spectral counts (median 3) sit in the same column, separable only by `definition_id`. Always group or filter by `definition_id`; a median, sum or ratio taken across the bare column mixes units and is meaningless. An agent that did exactly that reported a spurious million-fold protein difference between two of aging's datasets, which is the grain rule (U8) broken inside a single column rather than between tables. Absent row or NA when not measured, never 0. A stored 0 is a measured zero and appears only for a definition that says so -- a spectral count (QuantProject:DEF-PROT-SPC); an intensity is never stored as 0. Count detections with `value > 0`, not by counting rows. |
-| `detection_type` | [DetectionType](#detectiontype) |  | How the value was obtained: MS/MS or match-between-runs. |
+| `detection_type` | [DetectionType](#detectiontype) |  | How the value was obtained: MS/MS or match-between-runs. NULL for a DIA precursor quantity: a DIA search has no match-between-runs, and the kind QuantProject's DEF-DIA-KIND gives a DIA quantity (`Value`, `BelowFloor`, `NotLooked`) is not this vocabulary. MetaMorpheus 1.1.16 writes no kind, and the ingest refuses a file that does until the kinds have a column of their own (schema 0.0.18). |
 | `pip_q_value` | `float` |  | FlashLFQ MBR peak q (PIP Q-Value). (range 0..1) |
 | `mbr_kept` | `boolean` |  | Passes the producer's MBR filter (QuantProject DEF-MBR-KEPT). |
 | `definition_id` | [Definition](#definition) | yes | e.g. apex intensity (aging D13). |
@@ -872,6 +905,7 @@ A search's 1% rule: the identification filter the search applied, as its results
 | `q_value` | MetaMorpheus 1.1.15's `q-value` filter: the pooled q-value alone. |
 | `pep_q_value` | MetaMorpheus 1.1.15's `pep q-value` filter, with PEP trained for every target peptide: the PEP q-value, so a 2 (MetaMorpheus's "not computed") fails. |
 | `pep_q_value_or_notch` | MetaMorpheus 1.1.15's `pep q-value` filter, with PEP trained for some target peptides only, and no row saying which: the PEP q-value where it is in [0, 1], otherwise the notch q-value. A `confidence_rule_partly_trained` finding says so. |
+| `dia_q_value` | A DIA library search (MetaMorpheus 1.1.16's `DiaLibrarySearch`, schema 0.0.18): one threshold, its `FilterThreshold` of 0.01, on every q-value the search computes, which are a precursor's run and global q-values, a peptide's global q-value and a protein group's q-value. The search computes no PEP, so no PEP column is read. Its tables hold only the rows that pass, so every `precursors` row passes both precursor q-values, and a peptidoform passes when its `peptide_q_value` does. |
 
 ### XrefAgreement
 
@@ -907,6 +941,7 @@ What a QuantValue or effect row is about.
 | `glycopeptide` |  |
 | `proteoform` |  |
 | `protein` |  |
+| `precursor` | One DIA precursor (a peptidoform at one charge) in one dataset: `feature_id` is a `precursors.precursor_id`, and the assay is the run's. Its value is the search's per-run precursor quantity (schema 0.0.18). |
 
 ### ReporterLevel
 
