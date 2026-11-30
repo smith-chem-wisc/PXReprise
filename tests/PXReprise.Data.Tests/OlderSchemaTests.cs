@@ -111,8 +111,9 @@ public class OlderSchemaTests
     public void AVersionIsServedOnlyWhenItIsInForceOrListed()
     {
         Assert.That(SchemaContract.Serves(Tables.SchemaVersion), Is.True);
+        Assert.That(SchemaContract.Serves("0.0.17"), Is.True, "0.0.18 only adds to 0.0.17, so its bundles are served");
         Assert.That(SchemaContract.Serves("0.0.16"), Is.False);
-        Assert.That(SchemaContract.ServedText, Is.EqualTo(Tables.SchemaVersion));
+        Assert.That(SchemaContract.ServedText, Is.EqualTo($"{Tables.SchemaVersion}, 0.0.17"));
         using (SchemaContract.ServingOlder("0.0.16"))
         {
             Assert.That(SchemaContract.Serves("0.0.16"), Is.True);
@@ -242,7 +243,7 @@ public class OlderSchemaTests
         var refused = Assert.Throws<CatalogException>(() => Build(older, Path.Combine(_root, "refused.duckdb")))!;
         Assert.That(refused.Message, Is.EqualTo(
             $"PXD999999 bundle {older.BundleId} was written against schema 0.0.16, and this build serves schema "
-            + $"{Tables.SchemaVersion}. Re-ingest it, or build with the ingester that wrote it."));
+            + $"{SchemaContract.ServedText}. Re-ingest it, or build with the ingester that wrote it."));
 
         string Out(string name) => folder ? Path.Combine(_root, name) : Path.Combine(_root, name + ".duckdb");
         var baseline = Build(current, Out("current"));
@@ -342,7 +343,7 @@ public class OlderSchemaTests
         var bundle = IngestFixture();
         var genes = Artefact("a4", "logs.resolve_genes", "0.0.16", "z", "gene_resolutions");
         var message = Assert.Throws<CatalogException>(() => CatalogBuilder.BuildCatalog([bundle], Path.Combine(_root, "c.duckdb"), artefacts: [genes]))!.Message;
-        Assert.That(message, Is.EqualTo($"engine artefact a4 (logs.resolve_genes) was written against schema 0.0.16, and this build serves {Tables.SchemaVersion}. Re-run it."));
+        Assert.That(message, Is.EqualTo($"engine artefact a4 (logs.resolve_genes) was written against schema 0.0.16, and this build serves {SchemaContract.ServedText}. Re-run it."));
         using (SchemaContract.ServingOlder("0.0.16"))
         {
             message = Assert.Throws<CatalogException>(() => CatalogBuilder.BuildCatalog([bundle], Path.Combine(_root, "c.duckdb"), artefacts: [genes]))!.Message;

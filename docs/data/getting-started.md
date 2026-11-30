@@ -64,7 +64,7 @@ datarepo doctor
 ```
 
 ```
-datarepo 1.0.3  schema 0.0.17
+datarepo 1.0.3  schema 0.0.18
   runtime          .NET 10.0.10
   mzLib            1.0.601.0
   parquet          ParquetSharp 24.0.0.0
@@ -126,7 +126,7 @@ datarepo ingest manifest.yaml PXD999999
 
 ```
 PXD999999
-  bundle   …/store/PXD999999/65f1a260e95b20e1
+  bundle   …/store/PXD999999/7c98bbebc8a61a89
   tables   datasets 1, samples 2, sample_characteristics 8, runs 2, assays 2, psms 60, peptidoforms 40,
            peptidoform_ions 40, protein_groups 5, proteins 62, ptm_sites 36, ptm_stoichiometry 4,
            quant_values 37, definitions 14, provenance_records 3, findings 7, metrics 18,
@@ -148,7 +148,7 @@ Three things happened:
   with no biology in it, and so on. Two are informational. They travel with the data, so nobody
   reads a count without its caveats.
 
-The bundle's name, `65f1a260e95b20e1`, is a hash of its input files, the schema version and the
+The bundle's name, `7c98bbebc8a61a89`, is a hash of its input files, the schema version and the
 ingester version. Run the command again and it says the bundle is unchanged. Change one byte of
 input and you get a second bundle beside the first, so a result someone cited never changes under
 them.
@@ -179,13 +179,13 @@ datarepo publish manifest.yaml --site site --title "Example repository" --purpos
 
 ```
 catalog  …/example-instance/catalog.duckdb
-  id       874b90f3f027d8ab
-  dataset  PXD999999    bundle 65f1a260e95b20e1
+  id       30f0b9cee132100f
+  dataset  PXD999999    bundle 7c98bbebc8a61a89
   pride    0 of 1 deposit(s) have a fetched PRIDE record; `datarepo pride --store …/example-instance/store` fetches the rest
   note     logs.resolve_genes coverage (databases with an artefact): 0 of 1; no artefact for 89fb8c7a1140 (PXD999999)
   note     go.categorize_terms (ontology and category map served): 0 of 1; no artefact, so no GO is served
   note     go.annotate_databases coverage (target databases with an artefact): 0 of 1; none served without an ontology; no artefact for 89fb8c7a1140 (PXD999999)
-  note     go.resolve_members coverage (bundles served GO): 0 of 1; not served: PXD999999 (65f1a260e95b20e1): no go.resolve_members artefact
+  note     go.resolve_members coverage (bundles served GO): 0 of 1; not served: PXD999999 (7c98bbebc8a61a89): no go.resolve_members artefact
   note     logs.register_orthology (snapshots registered): 0 of 1; no snapshot registered
   note     ptmqtl.site_pairs coverage (bundles with an artefact): 0 of 1; no artefact for PXD999999
   note     differential.register coverage (bundles with a registered stage): 0 of 1; no stage registered for PXD999999
@@ -194,7 +194,7 @@ catalog  …/example-instance/catalog.duckdb
   checks   67 run, all passed
   timing   tables 0.4 s, derived: sample names 0.0 s, …
 site     site
-  catalog  874b90f3f027d8ab
+  catalog  30f0b9cee132100f
   wrote    36 files, 1 dataset page
   skipped  croissant.json: no --data-url: a Croissant file describes downloadable files, …
   skipped  robots.txt: no --base-url: both need the site's absolute address
@@ -282,7 +282,7 @@ datarepo mcp --catalog catalog.duckdb --check
 
 ```
 catalog  catalog.duckdb
-  id       874b90f3f027d8ab
+  id       30f0b9cee132100f
   built    … by datarepo 1.0.3
   dataset  PXD999999           58 PSMs at 1%
   tools    datarepo_describe, datarepo_search, datarepo_sql

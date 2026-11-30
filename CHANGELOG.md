@@ -84,7 +84,8 @@ since a question the running pin cannot read stops the driver.
   `build` still refuses two that it finds, such as one copied in by hand. A registration that is "already done" (the
   same folder again) is unchanged. No artefact or row changes.
 - **`datarepo build` can serve bundles of an older schema, under the minor rule** (dataRepo's D75, built for the DIA
-  ingest). Nothing changes until a schema version is listed as served, and none is yet.
+  ingest). Schema 0.0.17 is listed, so a build serves the 0.0.17 bundles that PXReprise 1.0.0 to 1.0.3 wrote beside
+  0.0.18's, with no re-ingest.
   - Only a version whose changes since are all additions (a table, a column that may be NULL, an enum value) can be
     listed. A test diffs its frozen copy against the working schema and fails on anything else.
   - A bundle of a listed version is served with no re-ingest. A column it lacks reads NULL, a table it lacks holds none
@@ -93,6 +94,9 @@ since a question the running pin cannot read stops the driver.
   - Engine artefacts of a listed version are served under the same rule when every core table they wrote is unchanged
     since. A re-run of the same engine on the same inputs under a newer schema replaces the older artefact.
   - The ptmQtl engines read a bundle of a listed version too.
+- **Schema 0.0.18** (the DIA ingest, dataRepo's G158). Every change from 0.0.17 is an addition, so 0.0.17 is frozen in
+  `schemas/datarepo/releases/` and its bundles are served (above). A bundle written now hashes 0.0.18, so its id is not
+  the id 1.0.3 wrote for the same inputs.
 - **A split by `acquisition`, and a group's own `by`** (`[splits]`; aging's G162, for two MassIVE deposits).
   - `by = "acquisition"`: the deposit's runs differ in acquisition (DDA and DIA, or MS2 and SPS-MS3 reporter scans), each
     group searched on its own. PXD052072 acquired each TMT fraction twice, with SPS-MS3 and with MS2 reporter scans, which

@@ -93,7 +93,7 @@ public static class SchemaContract
     }
 
     /// <summary>The older core schema versions whose bundles and engine artefacts a build serves beside its own (D75's minor
-    /// rule). None yet.</summary>
+    /// rule). 0.0.17, which PXReprise 1.0.0 to 1.0.3 wrote: 0.0.18 only adds to it (the DIA ingest).</summary>
     /// <remarks>
     /// <para>A version is listed only when every change from it to <see cref="Tables.SchemaVersion"/> is an addition: a table,
     /// a column that may be NULL, or an enum value. Its bundle then lacks only what was added since. The build reads each column
@@ -108,7 +108,7 @@ public static class SchemaContract
     /// <para>A version newer than the build's is never served, because a reader would meet a column or value its schema does
     /// not have. The schema change that moves the working version on lists the version it leaves when that change only adds.</para>
     /// </remarks>
-    public static readonly IReadOnlyList<string> ServedOlder = [];
+    public static readonly IReadOnlyList<string> ServedOlder = ["0.0.17"];
 
     private static readonly AsyncLocal<IReadOnlyList<string>?> ServedOlderPinned = new();
 
