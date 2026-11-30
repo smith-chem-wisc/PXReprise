@@ -91,7 +91,7 @@ public static class LibraryFromPsms
         return new Result(passing, precursors, kept, replaced, added, outputPath);
     }
 
-    private static LibrarySpectrum ToLibrarySpectrum(PsmFromTsv p) =>
+    internal static LibrarySpectrum ToLibrarySpectrum(PsmFromTsv p) =>
         new(p.FullSequence, p.MonoisotopicMass.ToMz(p.PrecursorCharge), p.PrecursorCharge, p.MatchedIons, p.RetentionTime, isDecoy: false);
 
     /// <summary>The best-scoring passing PSM per (full sequence, precursor charge), parsed only once it is the best.</summary>
