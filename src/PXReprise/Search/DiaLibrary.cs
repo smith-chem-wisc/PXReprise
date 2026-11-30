@@ -58,13 +58,15 @@ public static class DiaLibrary
 
     /// <summary>
     /// One search that built the chain: the version it made, its deposit, its folder and its PSM table. Also, from the
-    /// search's <c>04_search/provenance.json</c> when it is there: when the search finished, and each raw file's sha256 by
-    /// its name (the PSM table's <c>File Name</c>). <paramref name="LaterSearch"/> marks a search that finished after the
-    /// version was written: the version's own search is gone (the 88 folders moved aside and deleted on 2026-10-31), and
-    /// the deposit's later search of the same runs is read in its place (dataRepo 188).
+    /// search's <c>04_search/provenance.json</c> when it is there: when the search started and finished, and each raw
+    /// file's sha256 by its name (the PSM table's <c>File Name</c>). <paramref name="LaterSearch"/> marks a search that
+    /// started after the version was written: the version's own search is gone (the 88 folders moved aside and deleted on
+    /// 2026-10-31), and the deposit's later search of the same runs is read in its place (dataRepo 188). The start, not
+    /// the finish, decides: the search stage registers the library version and only then writes its provenance's
+    /// <c>finished_utc</c>, so a version's own search always "finishes" after its version was written.
     /// </summary>
     public sealed record ChainSearch(int Version, string Accession, string TaskFolder, string Psms,
-        string? VersionWrittenUtc = null, string? SearchFinishedUtc = null, bool LaterSearch = false,
+        string? VersionWrittenUtc = null, string? SearchStartedUtc = null, string? SearchFinishedUtc = null, bool LaterSearch = false,
         IReadOnlyDictionary<string, string>? RawSha256 = null)
     {
         /// <summary>
@@ -207,9 +209,9 @@ public static class DiaLibrary
             string folder = SearchedFolder(task, writtenUtc);
             string psms = Path.Combine(folder, "AllPSMs.psmtsv");
             if (!File.Exists(psms)) { Skip($"no AllPSMs.psmtsv in {folder}"); continue; }
-            var (finished, raws) = ReadProvenance(folder, psms);
-            bool later = Utc(writtenUtc) is { } w && Utc(finished) is { } f && f > w;
-            listed.Add(new ChainSearch(version, accession, folder, psms, writtenUtc, finished, later, raws));
+            var (started, finished, raws) = ReadProvenance(folder, psms);
+            bool later = Utc(writtenUtc) is { } w && Utc(started) is { } s && s > w;
+            listed.Add(new ChainSearch(version, accession, folder, psms, writtenUtc, started, finished, later, raws));
         }
         return (listed, skipped);
     }
@@ -217,16 +219,17 @@ public static class DiaLibrary
     private static DateTime? Utc(string? s) =>
         DateTime.TryParse(s, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var t) ? t : null;
 
-    /// <summary>When the search in <paramref name="task"/> finished, and its raw files' sha256 by name, from its
-    /// <c>04_search/provenance.json</c>; with no provenance, the PSM table's last write and no sha256s.</summary>
-    internal static (string Finished, IReadOnlyDictionary<string, string>? Raws) ReadProvenance(string task, string psms)
+    /// <summary>When the search in <paramref name="task"/> started and finished, and its raw files' sha256 by name, from its
+    /// <c>04_search/provenance.json</c>. A time the provenance lacks, or all of them with no provenance, is the PSM
+    /// table's last write, which MetaMorpheus makes before the version is registered.</summary>
+    internal static (string Started, string Finished, IReadOnlyDictionary<string, string>? Raws) ReadProvenance(string task, string psms)
     {
         string fallback = File.GetLastWriteTimeUtc(psms).ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture);
         string? provenance = Directory.GetParent(task)?.Parent is { } searchDir ? Path.Combine(searchDir.FullName, "provenance.json") : null;
-        if (provenance is null || !File.Exists(provenance)) return (fallback, null);
+        if (provenance is null || !File.Exists(provenance)) return (fallback, fallback, null);
         JsonObject p;
         try { p = JsonNode.Parse(File.ReadAllText(provenance))!.AsObject(); }
-        catch (JsonException) { return (fallback, null); }
+        catch (JsonException) { return (fallback, fallback, null); }
         var raws = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var input in p["inputs"]?.AsArray().OfType<JsonObject>() ?? Enumerable.Empty<JsonObject>())
         {
@@ -234,7 +237,7 @@ public static class DiaLibrary
             if (path is null || sha is null || !RawExtensions.Contains(Path.GetExtension(path))) continue;
             raws[Path.GetFileNameWithoutExtension(path)] = sha;
         }
-        return ((string?)p["finished_utc"] ?? fallback, raws.Count > 0 ? raws : null);
+        return ((string?)p["started_utc"] ?? fallback, (string?)p["finished_utc"] ?? fallback, raws.Count > 0 ? raws : null);
     }
 
     /// <summary>The spectra a MetaMorpheus search reads, whose names (without extension) are the PSM table's File Names.</summary>
@@ -373,14 +376,14 @@ public static class DiaLibrary
     private static JsonObject SearchesStep(Request request, Evidence evidence) => new()
     {
         ["step"] = "searches",
-        ["rule"] = "every version the chain's searches wrote or updated, in version order, up to the chain's version; less the deposits a repair took out. Each is read from the folder its search ran in: the first deposit folder moved aside after the version was written, or the folder the version names. When that search finished after the version was written (its provenance's finished_utc, else its PSM table's last write), the version's own search is gone and the deposit's later search of the same runs is read in its place: such an entry says read 'a later search' and own_search 'deleted'",
+        ["rule"] = "every version the chain's searches wrote or updated, in version order, up to the chain's version; less the deposits a repair took out. Each is read from the folder its search ran in: the first deposit folder moved aside after the version was written, or the folder the version names. When that search started after the version was written (its provenance's started_utc, else its PSM table's last write; not finished_utc, which the stage writes after registering the version), the version's own search is gone and the deposit's later search of the same runs is read in its place: such an entry says read 'a later search' and own_search 'deleted'",
         ["later_searches"] = request.Searches.Count(s => s.LaterSearch),
         ["listed"] = new JsonArray(request.Searches.Select(s =>
         {
             var o = new JsonObject
             {
                 ["version"] = s.Version, ["accession"] = s.Accession, ["psms"] = s.Psms, ["sha256"] = evidence.Sha256[s.Psms],
-                ["version_written_utc"] = s.VersionWrittenUtc, ["search_finished_utc"] = s.SearchFinishedUtc,
+                ["version_written_utc"] = s.VersionWrittenUtc, ["search_started_utc"] = s.SearchStartedUtc, ["search_finished_utc"] = s.SearchFinishedUtc,
                 ["provenance_raw_sha256s"] = s.RawSha256?.Count ?? 0,
             };
             if (s.LaterSearch) { o["read"] = "a later search"; o["own_search"] = "deleted"; }

@@ -149,26 +149,27 @@ public class DiaLibraryTests
             Is.EqualTo(Path.Combine(runRoot, "nowhere", "a", "b", "c")), "a run root no longer on disk");
     }
 
-    /// <summary>A search's provenance as the batch writes it: when it finished, and its raws by path and sha256.</summary>
-    private static void Provenance(string runRoot, string deposit, string finishedUtc, params (string Name, string Sha)[] raws)
+    /// <summary>A search's provenance as the batch writes it: when it started and finished, and its raws by path and sha256.</summary>
+    private static void Provenance(string runRoot, string deposit, string startedUtc, string finishedUtc, params (string Name, string Sha)[] raws)
     {
         var inputs = new JsonArray(raws.Select(r => (JsonNode)new JsonObject { ["path"] = $"run/{deposit}/{r.Name}.raw", ["sha256"] = r.Sha }).ToArray());
         inputs.Add(new JsonObject { ["path"] = $"run/{deposit}/04_search/tasks/1_SearchTask.toml", ["sha256"] = "ff" });
         File.WriteAllText(Path.Combine(runRoot, deposit, "04_search", "provenance.json"),
-            new JsonObject { ["schema"] = "aging-provenance/3", ["finished_utc"] = finishedUtc, ["inputs"] = inputs }.ToJsonString());
+            new JsonObject { ["schema"] = "aging-provenance/3", ["started_utc"] = startedUtc, ["finished_utc"] = finishedUtc, ["inputs"] = inputs }.ToJsonString());
     }
 
     [Test]
     public void AVersionWhoseOwnSearchIsGoneIsReadFromTheLaterSearchAndMarkedAndRunsAreKnownByTheirRawsSha256()
     {
         var c = MakeChain();
-        // Each version was written 2026-09-22T06:14:13Z: v1's search finished before it; the search now in v2's folder
-        // finished in October, so v2's own search is gone (dataRepo 188: the 88 folders deleted on 10-31).
-        Provenance(c.RunRoot, "PXD999999", "2026-09-22T05:00:00Z", ("QE-002106_GM1_a", "aa11"), ("QE-002107_GM1_b", "bb22"));
-        Provenance(c.RunRoot, "PXD999998", "2026-10-24T15:01:00Z", ("QE-002106_GM1_a", "cc33"), ("QE-002107_GM1_b", "bb22"));
+        // Each version was written 2026-09-22T06:14:13Z. v1's search started before it and, as the batch's do, finished
+        // after it (the stage registers the version before it writes finished_utc): it is v1's own. The search now in v2's
+        // folder started in October, so v2's own search is gone (dataRepo 188: the 88 folders deleted on 10-31).
+        Provenance(c.RunRoot, "PXD999999", "2026-09-22T05:00:00Z", "2026-09-22T06:20:00Z", ("QE-002106_GM1_a", "aa11"), ("QE-002107_GM1_b", "bb22"));
+        Provenance(c.RunRoot, "PXD999998", "2026-10-24T14:37:00Z", "2026-10-24T15:01:00Z", ("QE-002106_GM1_a", "cc33"), ("QE-002107_GM1_b", "bb22"));
         var (listed, _) = DiaLibrary.SearchesOf(c.Registry["organisms"]!["human"]!.AsObject(), 4);
-        Assert.That(listed.Select(s => (s.Version, s.LaterSearch, s.SearchFinishedUtc)),
-            Is.EqualTo(new[] { (1, false, (string?)"2026-09-22T05:00:00Z"), (2, true, (string?)"2026-10-24T15:01:00Z") }));
+        Assert.That(listed.Select(s => (s.Version, s.LaterSearch, s.SearchStartedUtc)),
+            Is.EqualTo(new[] { (1, false, (string?)"2026-09-22T05:00:00Z"), (2, true, (string?)"2026-10-24T14:37:00Z") }));
         // The provenance names the raw (QE-002106_GM1_a.raw); the PSM table names the calibrated run (QE-002106_GM1_a-calib).
         Assert.That((listed[1].RunKey("QE-002106_GM1_a-calib"), listed[1].RunKey("QE-002106_GM1_a"), listed[1].RunKey("other-calib"), listed[1].RunKey("other")),
             Is.EqualTo(("sha256:cc33", "sha256:cc33", "name:other-calib", "name:other")));
@@ -205,12 +206,12 @@ public class DiaLibraryTests
         Directory.CreateDirectory(task);
         string psms = TestSupport.WriteFile(task, "AllPSMs.psmtsv", "x");
         File.SetLastWriteTimeUtc(psms, new DateTime(2026, 10, 1, 12, 0, 0, DateTimeKind.Utc));
-        Assert.That(DiaLibrary.ReadProvenance(task, psms), Is.EqualTo(("2026-10-01T12:00:00Z", (IReadOnlyDictionary<string, string>?)null)), "none");
+        Assert.That(DiaLibrary.ReadProvenance(task, psms), Is.EqualTo(("2026-10-01T12:00:00Z", "2026-10-01T12:00:00Z", (IReadOnlyDictionary<string, string>?)null)), "none");
         string provenance = Path.Combine(Path.GetDirectoryName(Path.GetDirectoryName(task))!, "provenance.json");
         File.WriteAllText(provenance, "{ not json");
-        Assert.That(DiaLibrary.ReadProvenance(task, psms), Is.EqualTo(("2026-10-01T12:00:00Z", (IReadOnlyDictionary<string, string>?)null)), "unreadable");
+        Assert.That(DiaLibrary.ReadProvenance(task, psms), Is.EqualTo(("2026-10-01T12:00:00Z", "2026-10-01T12:00:00Z", (IReadOnlyDictionary<string, string>?)null)), "unreadable");
         File.WriteAllText(provenance, "{\"inputs\":[{\"path\":\"a/x.toml\",\"sha256\":\"1\"},{\"path\":\"a/r.mzML\"},{\"sha256\":\"2\"}]}");
-        Assert.That(DiaLibrary.ReadProvenance(task, psms), Is.EqualTo(("2026-10-01T12:00:00Z", (IReadOnlyDictionary<string, string>?)null)),
+        Assert.That(DiaLibrary.ReadProvenance(task, psms), Is.EqualTo(("2026-10-01T12:00:00Z", "2026-10-01T12:00:00Z", (IReadOnlyDictionary<string, string>?)null)),
             "no finish time, and no raw with a sha256");
     }
 
