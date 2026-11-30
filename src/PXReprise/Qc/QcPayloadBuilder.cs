@@ -637,7 +637,9 @@ public static class QcPayloadBuilder
         if (schema != Schema && schema != SchemaV1) throw new ArgumentException($"no such payload schema: {schema}", nameof(schema));
         bool v2 = schema == Schema;
         string mm = Path.Combine(searchDir, "mm");
-        string task = (Directory.Exists(mm) ? Directory.EnumerateDirectories(mm, "Task*SearchTask").OrderBy(x => x, StringComparer.Ordinal).LastOrDefault() : null)
+        // Decision 0072: a DIA search's folder is its own (DiaPayload); DDA's Task*SearchTask never means it.
+        string? diaTask = DiaSearch.TaskFolder(mm);
+        string task = diaTask ?? DiaSearch.DdaTaskFolders(mm).OrderBy(x => x, StringComparer.Ordinal).LastOrDefault()
                       ?? throw new InvalidDataException($"no Task*SearchTask under {mm}: the search has not run");
         string qcReport = Path.Combine(qcDir, "qc_report.json");
         if (!File.Exists(qcReport)) throw new InvalidDataException($"no QC report at {qcReport}: it carries run_minutes");
@@ -652,6 +654,9 @@ public static class QcPayloadBuilder
             if (v?["fail_reasons"] is JsonArray fr && fr.Select(x => x?.GetValue<string>()).OfType<string>().ToList() is { Count: > 0 } why)
                 failReasons[Stem(k)] = string.Join(", ", why);
         }
+        var excluded = (excludedFiles ?? Array.Empty<string>()).Select(Stem).ToHashSet(StringComparer.Ordinal);
+        if (diaTask is not null)
+            return DiaPayload(diaTask, searchDir, schema, accession, runLabel, metamorpheusVersion, runMinutes.Keys, qcMs2, failReasons, excluded, excludedReason, extraNotes);
 
         string results = Path.Combine(task, "results.txt");
         var counts = ParseResultsTxt(results);
@@ -670,7 +675,6 @@ public static class QcPayloadBuilder
         var groups = groupTable is null ? null : ParseProteinGroupPeptides(groupTable);
         var groupsByPeptide = groups is null ? null : IndexGroups(groups);
 
-        var excluded = (excludedFiles ?? Array.Empty<string>()).Select(Stem).ToHashSet(StringComparer.Ordinal);
         var names = new SortedSet<string>(counts.Keys, StringComparer.Ordinal);
         names.UnionWith(psmMetrics.Keys);
         names.UnionWith(runMinutes.Keys);
@@ -706,9 +710,7 @@ public static class QcPayloadBuilder
             // to WHY, so it trips no gate, counts toward no dataset number, and the report gives the reason. qc's schema takes
             // a non-empty string; qc 001 said `true`, which the schema rejects (PXD014274, 2026-10-12). A file searched with
             // zero results is a real 0, never this.
-            if (excluded.Contains(name))
-                entry["excluded"] = failReasons.TryGetValue(name, out string? why) ? $"qc: {why}"
-                    : string.IsNullOrWhiteSpace(excludedReason) ? "excluded from the search" : excludedReason;
+            if (excluded.Contains(name)) entry["excluded"] = Excluded(name, failReasons, excludedReason);
             files.Add(entry);
         }
 
@@ -777,6 +779,69 @@ public static class QcPayloadBuilder
             ["dataset_metrics"] = dm,
         };
         return new QcPayloadResult(payload, files.Count, pg.Quantified);
+    }
+
+    /// <summary>qc D12: why a file was left out of the search, QC's reasons first.</summary>
+    private static string Excluded(string name, IReadOnlyDictionary<string, string> failReasons, string? excludedReason) =>
+        failReasons.TryGetValue(name, out string? why) ? $"qc: {why}"
+        : string.IsNullOrWhiteSpace(excludedReason) ? "excluded from the search" : excludedReason;
+
+    /// <summary>
+    /// Decision 0072: a DIA search's payload. qc-payload's identification metrics and distributions are defined on PSMs, and
+    /// a DIA precursor is not one, so none is written: a DIA count under a PSM key would pool with DDA's. Each run gets its
+    /// MS2 scan count (aging:DEF-MS2, from the spectra QC) and <c>calibration_ok</c> from the DIA task's own line for it in
+    /// <c>results.txt</c>: true for a run it calibrated and searched, false for one it skipped (dia 026). The DIA counts are
+    /// in the search's provenance (<c>dia_precursors</c>).
+    /// </summary>
+    private static QcPayloadResult DiaPayload(string task, string searchDir, string schema, string accession, string runLabel,
+        string? metamorpheusVersion, IEnumerable<string> qcRuns, IReadOnlyDictionary<string, int> qcMs2,
+        IReadOnlyDictionary<string, string> failReasons, IReadOnlySet<string> excluded, string? excludedReason, IEnumerable<string>? extraNotes)
+    {
+        var dia = DiaSearch.ParseResults(File.ReadLines(Path.Combine(task, DiaSearch.Results)));
+        var calibrated = new Dictionary<string, bool>(StringComparer.Ordinal);
+        foreach (string run in dia.Runs.Keys) calibrated[Stem(run)] = true;
+        foreach (string run in dia.Skipped.Keys) calibrated[Stem(run)] = false;
+        var names = new SortedSet<string>(qcRuns, StringComparer.Ordinal);
+        names.UnionWith(calibrated.Keys);
+        var files = new JsonArray();
+        foreach (string name in names)
+        {
+            var m = new JsonObject();
+            if (!excluded.Contains(name) && qcMs2.TryGetValue(name, out int ms2)) m["ms2_scans"] = ms2;
+            if (calibrated.TryGetValue(name, out bool ok)) m["calibration_ok"] = ok;
+            var entry = new JsonObject { ["file"] = name, ["metrics"] = m, ["distributions"] = new JsonObject() };
+            if (excluded.Contains(name)) entry["excluded"] = Excluded(name, failReasons, excludedReason);
+            files.Add(entry);
+        }
+        var notes = new JsonArray
+        {
+            "A DIA search (MetaMorpheus's DIA library search, PXReprise decision 0072). Its identifications are precursors "
+            + "scored on co-eluting fragment traces, not PSMs, and this payload's identification metrics and distributions are "
+            + "defined on PSMs, so none is reported: absent means not measured. ms2_scans is the spectra QC's count of the file's "
+            + "MS2 scans. calibration_ok is the DIA task's own calibration of the run: true when it calibrated and searched the "
+            + "run, false when it skipped it (results.txt names it). The search's precursor counts are in its provenance "
+            + "(dia_precursors, pxreprise:DEF-DIA-PRECURSOR-1PCT).",
+        };
+        foreach (string n in extraNotes ?? Array.Empty<string>()) notes.Add(n);
+        var dataset = new JsonObject
+        {
+            ["accession"] = accession,
+            ["run_label"] = runLabel,
+            ["search_engine"] = new JsonObject { ["name"] = "MetaMorpheus", ["version"] = metamorpheusVersion },
+        };
+        string provFile = Path.Combine(searchDir, "provenance.json");
+        if (schema == Schema && File.Exists(provFile) && SearchDatabases(JsonNode.Parse(File.ReadAllText(provFile, Encoding.UTF8))) is { Count: > 0 } dbs)
+            dataset["search_databases"] = dbs;
+        dataset["notes"] = notes;
+        var payload = new JsonObject
+        {
+            ["schema"] = schema,
+            ["dataset"] = dataset,
+            ["files"] = files,
+            ["definitions"] = new JsonObject { ["ms2_scans"] = Definitions(schema)["ms2_scans"]!.DeepClone() },
+            ["dataset_metrics"] = new JsonObject(),
+        };
+        return new QcPayloadResult(payload, files.Count, null);
     }
 }
 

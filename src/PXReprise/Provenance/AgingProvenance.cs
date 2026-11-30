@@ -88,7 +88,15 @@ public sealed class AgingProvenance
 
     public void Tool(string name, JsonObject info) => Record["tools"]![name] = info;
     public void Command(IEnumerable<string> argv) => ((JsonArray)Record["commands"]!).Add(new JsonArray(argv.Select(a => (JsonNode?)a).ToArray()));
-    public void Input(string path) => ((JsonArray)Record["inputs"]!).Add(Entry(path, useRoot: true));
+    /// <summary>Records an input file. <paramref name="role"/>, when given, says what it was read as (a DIA search's
+    /// <c>spectral_library</c>, decision 0072); the entry is returned so the caller can add what it measured of the file.</summary>
+    public JsonObject Input(string path, string? role = null)
+    {
+        var e = Entry(path, useRoot: true);
+        if (role is not null) e["role"] = role;
+        ((JsonArray)Record["inputs"]!).Add(e);
+        return e;
+    }
     public void Output(string path) => ((JsonArray)Record["outputs"]!).Add(Entry(path, useRoot: true, reuse: false));
     public void Note(string text) => ((JsonArray)Record["notes"]!).Add(text);
     /// <summary>Sets a top-level block. A node that already belongs to another tree is copied (a JsonNode has one parent).</summary>

@@ -1,0 +1,129 @@
+MetaMorpheus: version 1.1.16
+Time to run task: 00:39:15.7377613
+
+--------------------------------------------------
+
+
+All target precursors with q-value <= 0.01: 48287
+All target peptides with q-value <= 0.01: 35805
+All target protein groups with q-value <= 0.01: 3132
+20200422_Eclipse_DH_150umCap_60min_BH_EXP1_old_1.raw: 39746 target precursors with q-value <= 0.01
+20200422_Eclipse_DH_150umCap_60min_BH_EXP1_old_2.raw: 38574 target precursors with q-value <= 0.01
+
+
+--------------------------------------------------
+
+Engine Results:
+
+Engine type: DatabaseLoadingEngine
+Time to run engine: 00:00:08.0229341
+Databases loaded:
+	UP000005640_all_genecentric_2026_04_agingPTM-v10.xml: 20652 Proteins
+		20652 Target Proteins 	 0 Decoy Proteins
+		Path: F:\aging_data\db\UP000005640_all_genecentric_2026_04_agingPTM-v10.xml
+		SHA-256 79c37c81dd43fba96be96e45afbd4f9c0b63587107c6f4f5ae2afe65d01e2c38, 1003574590 bytes
+	MetaMorpheusContaminants_NoUPS.xml: 216 Proteins
+		216 Target Proteins 	 0 Decoy Proteins
+		Path: F:\aging_batch\pxreprise-661509d\pxreprise\profiles\lists\MetaMorpheusContaminants_NoUPS.xml
+		SHA-256 5b6e2059abf229f3d52b894f6abe4c949d6c37dc78667f19f447eab8205004a9, 5227000 bytes
+	aging_isoforms_union_human_agingPTM-v10.xml: 104 Proteins
+		104 Target Proteins 	 0 Decoy Proteins
+		Path: F:\aging_data\db\aging_isoforms_union_human_agingPTM-v10.xml
+		SHA-256 96a9ae78dbec9fd66be234362d70ef8222ee884a50ca4a3952a72be3c75f5c79, 5633165 bytes
+Total Proteins loaded: 20972
+Total Proteins removed by sanitization: 68
+Total Proteins renamed by sanitization: 0
+Total decoy Proteins scrambled due to homology: 0
+Total Proteins remaining: 20904
+
+
+Engine type: DiaLibrarySearchEngine
+Time to run engine: 00:00:16.8485924
+Target precursors: 9496
+Decoy precursors: 9420
+Target precursors with q-value <= 0.01: 249
+Target peptides with q-value <= 0.01: 249
+
+
+Engine type: DiaLibrarySearchEngine
+Time to run engine: 00:00:21.7796785
+Target precursors: 22414
+Decoy precursors: 15916
+Target precursors with q-value <= 0.01: 686
+Target peptides with q-value <= 0.01: 684
+
+
+Engine type: DiaLibrarySearchEngine
+Time to run engine: 00:00:15.1849372
+Target precursors: 21727
+Decoy precursors: 15345
+Target precursors with q-value <= 0.01: 641
+Target peptides with q-value <= 0.01: 640
+
+
+Engine type: DiaLibrarySearchEngine
+Time to run engine: 00:00:13.8365584
+Target precursors: 21588
+Decoy precursors: 15237
+Target precursors with q-value <= 0.01: 706
+Target peptides with q-value <= 0.01: 704
+
+
+Engine type: DiaLibrarySearchEngine
+Time to run engine: 00:17:53.9006544
+Target precursors: 921743
+Decoy precursors: 923515
+Target precursors with q-value <= 0.01: 41594
+Target peptides with q-value <= 0.01: 31353
+
+
+Engine type: DiaLibrarySearchEngine
+Time to run engine: 00:00:16.0541360
+Target precursors: 9461
+Decoy precursors: 9385
+Target precursors with q-value <= 0.01: 204
+Target peptides with q-value <= 0.01: 203
+
+
+Engine type: DiaLibrarySearchEngine
+Time to run engine: 00:00:23.4814570
+Target precursors: 22371
+Decoy precursors: 15873
+Target precursors with q-value <= 0.01: 624
+Target peptides with q-value <= 0.01: 623
+
+
+Engine type: DiaLibrarySearchEngine
+Time to run engine: 00:00:16.9330289
+Target precursors: 21677
+Decoy precursors: 15278
+Target precursors with q-value <= 0.01: 591
+Target peptides with q-value <= 0.01: 590
+
+
+Engine type: DiaLibrarySearchEngine
+Time to run engine: 00:00:18.9269828
+Target precursors: 21498
+Decoy precursors: 15131
+Target precursors with q-value <= 0.01: 608
+Target peptides with q-value <= 0.01: 606
+
+
+Engine type: DiaLibrarySearchEngine
+Time to run engine: 00:17:09.1571767
+Target precursors: 918646
+Decoy precursors: 919214
+Target precursors with q-value <= 0.01: 39777
+Target peptides with q-value <= 0.01: 29640
+
+
+Engine type: ProteinParsimonyEngine
+Time to run engine: 00:00:08.7974880
+Hypotheses Added to Spectral Matches:       86
+Hypotheses Removed from Spectral Matches:   25787
+
+
+Engine type: ProteinScoringAndFdrEngine
+Time to run engine: 00:00:04.6586232
+Number of proteins with q-value <= 0.01: 3163
+

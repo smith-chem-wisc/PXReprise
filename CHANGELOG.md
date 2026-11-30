@@ -16,15 +16,18 @@ A new version of the engine never changes a finished result. Methods live in ver
 ## Unreleased
 
 The batch registers each deposit's differential stage in the store itself, so the catalog serves it with no operator's
-step. And a question can split a deposit by acquisition, and give a split group its own `by`.
+step. A question can split a deposit by acquisition, and give a split group its own `by`. And the engine has a DIA
+search mode: the `dia@1` profile, on MetaMorpheus 1.1.16's DIA library search, which `pxreprise search` runs by hand;
+the batch does not route DIA deposits to it yet.
 
-**MetaMorpheus:** unchanged.
+**MetaMorpheus:** unchanged. `dia@1` runs 1.1.16, the release the DDA profiles already run.
 
-**Machine file:** no new key.
+**Machine file:** no new key. `dia@1` uses the machine's `"1.1.16"` entry.
 
-**Safe mid-batch?** Yes: swap the pin and its datarepo together, as usual. No search, ingest or bundle changes. A
-question that splits by `acquisition`, or gives a group its own `by`, loads only on this release and ingests only with
-its datarepo: write such a block once both are live, since a question the running pin cannot read stops the driver.
+**Safe mid-batch?** Yes: swap the pin and its datarepo together, as usual. No DDA search, ingest or bundle changes, and
+`dia@1` is pending, so the batch searches nothing under it. A question that splits by `acquisition`, or gives a group
+its own `by`, loads only on this release and ingests only with its datarepo: write such a block once both are live,
+since a question the running pin cannot read stops the driver.
 
 **Adopting:** a swap only. The publishes after the swap register every delivered deposit's stage not yet registered,
 50 a publish, so no one-time `differential.register` pass is needed. No bundle id moves.
@@ -45,6 +48,32 @@ its datarepo: write such a block once both are live, since a question the runnin
     datarepo's ingest read them unchanged. Its single-file Thermo `.raw` runs are fetched; other runs are counted and
     flagged.
   - MassIVE gives no checksum, so each file is checked by size, and the fetch records its own SHA-256.
+- **A DIA search mode** ([decision 0072](docs/decisions/0072-dia-search-mode.md)): the `dia@1` profile (status
+  `pending`), keyed on the DIA task's own tables. No DDA reader takes a DIA folder, and no DIA reader a DDA table.
+  - **The search:** MetaMorpheus 1.1.16's `DiaLibrarySearch` task alone, on its own default settings but the thread
+    count; its q-value threshold is its `FilterThreshold`, 0.01. The protein databases are `label-free-dda@17`'s.
+  - **The library:** `pxreprise search --profile dia@1 --dia-library <prepared .msl>`. A path holding "contaminant" or
+    "crap" is refused: MetaMorpheus would flag it as a contaminant database. `04_search/provenance.json` lists it as an
+    input with role `spectral_library`: its sha256, its target and decoy entries, its distinct target precursors, and its
+    build record (the `.json` beside it) by path and sha256. The target counts are every non-decoy entry, the contaminant
+    library's included (an `.msl` marks no contaminants; MetaMorpheus labels `C` from the protein databases), so they
+    cover the same entries as `results.txt`'s target counts. The design step's `ExperimentalDesign.tsv` is listed with
+    role `experimental_design`.
+  - **The checks:** `AllDiaPrecursors.tsv`, `AllDiaPeptides.tsv` and `results.txt` are required. A missing
+    `AllDiaProteinGroups.tsv` is a flag (`dia_protein_groups_missing`): 1.1.16 writes none when no decoy peptide names a
+    decoy protein. A run MetaMorpheus skipped is a flag (`dia_runs_skipped`); a run `results.txt` does not name fails
+    the search. MetaMorpheus keys a DIA run by its file name alone, so two spectra files of one name (in any case) are
+    refused before the search, and a search folder with more than one DIA task folder is refused where it is read.
+  - **The numbers:** the headline `All target precursors with q-value <= t: N`, parsed with its threshold, in
+    `dia_precursors` with each run's count (`pxreprise:DEF-DIA-PRECURSOR-1PCT`, `-RUN`); the contaminant share of the
+    precursor rows in `dia_contamination` (`pxreprise:DEF-DIA-CONTAM-PRECURSOR`), only under the table's
+    `# contaminants: assessed`. No PSM count, identification rate or identification filter is recorded.
+  - **The design check waits:** 1.1.16's DIA task reads no design and its protein-group table has no per-sample
+    columns (`design_check` says so).
+  - **Downstream:** the manifest entry writes `acquisition: DIA`, `quant_method: label-free`, the MetaMorpheus release and
+    `search_results` as the `Task1DiaLibrarySearchTask` folder. The QC payload of a DIA search carries each run's MS2
+    count and `calibration_ok` only, since its identification metrics are defined on PSMs. Pruning finds nothing to
+    delete in a DIA folder, and `differential` refuses one until the DIA statistics are built.
   - The batch does not fetch from MassIVE yet. Until it does, a deposit hosted there still waits as
     `waiting_other_repository`.
 - **`datarepo run differential.register` refuses a second stage for a bundle.** Up to 1.0.3 it wrote one, and then

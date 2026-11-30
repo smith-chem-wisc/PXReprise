@@ -103,7 +103,10 @@ public static class DifferentialStage
         string started = Now();
         searchDir = Path.GetFullPath(searchDir);
         string mm = Path.Combine(searchDir, "mm");
-        string task = (Directory.Exists(mm) ? Directory.EnumerateDirectories(mm, "Task*SearchTask").Order(StringComparer.Ordinal).LastOrDefault() : null)
+        // Decision 0072: a DIA search's tables are not DDA's, and their statistics are not built yet.
+        if (Search.DiaSearch.TaskFolder(mm) is { } diaTask)
+            throw new InvalidDataException($"{diaTask} is a DIA search's: its differential statistics are not built yet");
+        string task = Search.DiaSearch.DdaTaskFolders(mm).Order(StringComparer.Ordinal).LastOrDefault()
                       ?? throw new InvalidDataException($"no Task*SearchTask under {mm}: the search has not run");
         string searchProvFile = Path.Combine(searchDir, "provenance.json");
         if (!File.Exists(searchProvFile)) throw new InvalidDataException($"{searchProvFile} does not exist: not a finished search");
