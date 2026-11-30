@@ -36,7 +36,7 @@ public class DiaLibraryTests
 
     private static int longFits;
 
-    private static DiaLibrary.Predictors Stubs() => new(Irt, "stub iRT", known =>
+    private static DiaLibrary.Predictors Stubs() => new(Irt, "stub iRT", "stub server", known =>
     {
         longFits++;
         return seqs => seqs.Select(s => Minutes.Value.TryGetValue(s, out double m) ? 2 * m - 100 : 42.0).ToList();
@@ -64,6 +64,8 @@ public class DiaLibraryTests
             string t = Path.Combine(runRoot, deposit, "04_search", "mm", "Task3SearchTask");
             Directory.CreateDirectory(t);
             File.Copy(FixturePsms, Path.Combine(t, "AllPSMs.psmtsv"));
+            // Written before the versions were (as a search is), since with no provenance the table's time stands in.
+            File.SetLastWriteTimeUtc(Path.Combine(t, "AllPSMs.psmtsv"), new DateTime(2026, 9, 22, 5, 0, 0, DateTimeKind.Utc));
             return t;
         }
         string t1 = Task("PXD999999"), t2 = Task("PXD999998"), t3 = Task("PXD999997");
@@ -147,6 +149,74 @@ public class DiaLibraryTests
             Is.EqualTo(Path.Combine(runRoot, "nowhere", "a", "b", "c")), "a run root no longer on disk");
     }
 
+    /// <summary>A search's provenance as the batch writes it: when it finished, and its raws by path and sha256.</summary>
+    private static void Provenance(string runRoot, string deposit, string finishedUtc, params (string Name, string Sha)[] raws)
+    {
+        var inputs = new JsonArray(raws.Select(r => (JsonNode)new JsonObject { ["path"] = $"run/{deposit}/{r.Name}.raw", ["sha256"] = r.Sha }).ToArray());
+        inputs.Add(new JsonObject { ["path"] = $"run/{deposit}/04_search/tasks/1_SearchTask.toml", ["sha256"] = "ff" });
+        File.WriteAllText(Path.Combine(runRoot, deposit, "04_search", "provenance.json"),
+            new JsonObject { ["schema"] = "aging-provenance/3", ["finished_utc"] = finishedUtc, ["inputs"] = inputs }.ToJsonString());
+    }
+
+    [Test]
+    public void AVersionWhoseOwnSearchIsGoneIsReadFromTheLaterSearchAndMarkedAndRunsAreKnownByTheirRawsSha256()
+    {
+        var c = MakeChain();
+        // Each version was written 2026-09-22T06:14:13Z: v1's search finished before it; the search now in v2's folder
+        // finished in October, so v2's own search is gone (dataRepo 188: the 88 folders deleted on 10-31).
+        Provenance(c.RunRoot, "PXD999999", "2026-09-22T05:00:00Z", ("QE-002106_GM1_a-calib", "aa11"), ("QE-002107_GM1_b-calib", "bb22"));
+        Provenance(c.RunRoot, "PXD999998", "2026-10-24T15:01:00Z", ("QE-002106_GM1_a-calib", "cc33"), ("QE-002107_GM1_b-calib", "bb22"));
+        var (listed, _) = DiaLibrary.SearchesOf(c.Registry["organisms"]!["human"]!.AsObject(), 4);
+        Assert.That(listed.Select(s => (s.Version, s.LaterSearch, s.SearchFinishedUtc)),
+            Is.EqualTo(new[] { (1, false, (string?)"2026-09-22T05:00:00Z"), (2, true, (string?)"2026-10-24T15:01:00Z") }));
+        Assert.That((listed[1].RunKey("QE-002106_GM1_a-calib"), listed[1].RunKey("other")), Is.EqualTo(("sha256:cc33", "name:other")));
+
+        string outDir = TestSupport.TempDir();
+        var request = new DiaLibrary.Request("human", 4, c.Msp, DiaLibrary.Sha256(c.Msp), listed, new JsonArray(), new[] { c.Database },
+            DissociationType.HCD, outDir);
+        DiaLibrary.Build(request, Stubs() with { IrtServer = "Koina" }, Small);
+        var steps = JsonNode.Parse(File.ReadAllText(DiaLibrary.OutputPaths(outDir, "human", 4).Record))!["steps"]!.AsArray();
+        var v2 = steps[0]!["listed"]![1]!;
+        Assert.Multiple(() =>
+        {
+            Assert.That(((string)v2["read"]!, (string)v2["own_search"]!, (string)v2["runs_keyed_on"]!), Is.EqualTo(("a later search", "deleted", "raw sha256")));
+            Assert.That((string)v2["version_written_utc"]!, Is.EqualTo("2026-09-22T06:14:13+00:00"));
+            Assert.That(steps[0]!["listed"]![0]!["read"], Is.Null, "v1 is its own search");
+            Assert.That((int)steps[0]!["later_searches"]!, Is.EqualTo(1));
+            // Run a's raw differs between the two deposits, so v2 feeds it; run b is the same bytes, which v1 fed.
+            var replay = steps[4]!["searches"]!.AsArray();
+            Assert.That(((int)replay[1]!["runs"]!, (int)replay[1]!["runs_already_fed"]!), Is.EqualTo((1, 1)));
+            Assert.That(((string)replay[1]!["already_fed"]![0]!["run"]!, (int)replay[1]!["already_fed"]![0]!["fed_by_version"]!),
+                Is.EqualTo(("QE-002107_GM1_b-calib", 1)));
+            // The contaminant read keys runs the same way, so v2's trypsin row in run a is read as well.
+            Assert.That((long)steps[1]!["psms"]!, Is.EqualTo(3L));
+            Assert.That((string)steps[3]!["rule"]!, Does.Contain("4 batches a request"), "Koina's calls are in the rule");
+        });
+    }
+
+    [Test]
+    public void WithoutAReadableProvenanceTheTablesTimeStandsInAndRunsAreKnownByName()
+    {
+        string task = Path.Combine(TestSupport.TempDir(), "PXD1", "04_search", "mm", "Task3SearchTask");
+        Directory.CreateDirectory(task);
+        string psms = TestSupport.WriteFile(task, "AllPSMs.psmtsv", "x");
+        File.SetLastWriteTimeUtc(psms, new DateTime(2026, 10, 1, 12, 0, 0, DateTimeKind.Utc));
+        Assert.That(DiaLibrary.ReadProvenance(task, psms), Is.EqualTo(("2026-10-01T12:00:00Z", (IReadOnlyDictionary<string, string>?)null)), "none");
+        string provenance = Path.Combine(Path.GetDirectoryName(Path.GetDirectoryName(task))!, "provenance.json");
+        File.WriteAllText(provenance, "{ not json");
+        Assert.That(DiaLibrary.ReadProvenance(task, psms), Is.EqualTo(("2026-10-01T12:00:00Z", (IReadOnlyDictionary<string, string>?)null)), "unreadable");
+        File.WriteAllText(provenance, "{\"inputs\":[{\"path\":\"a/x.toml\",\"sha256\":\"1\"},{\"path\":\"a/r.mzML\"},{\"sha256\":\"2\"}]}");
+        Assert.That(DiaLibrary.ReadProvenance(task, psms), Is.EqualTo(("2026-10-01T12:00:00Z", (IReadOnlyDictionary<string, string>?)null)),
+            "no finish time, and no raw with a sha256");
+    }
+
+    [Test]
+    public void KoinasPredictorsNameTheirModelsAsFields()
+    {
+        var k = DiaLibrary.Koina();
+        Assert.That((k.IrtModel, k.IrtServer, k.LongPeptideModel), Is.EqualTo(("Prosit_2025_irt_40PTM", "Koina", "Chronologer")));
+    }
+
     [Test]
     public void TheTargetsAreTheChainAndItsSearchesContaminantsOnIrtWithAccessionsAndOneRecordHoldsEveryStep()
     {
@@ -206,6 +276,14 @@ public class DiaLibraryTests
                 Is.EqualTo(new[] { ("QE-002106_GM1_a-calib", 24, false, (string?)"fit failed"), ("QE-002107_GM1_b-calib", 36, true, null) }));
             Assert.That((double)runReports[1]!["residual_sd"]!, Is.LessThan(1.0), "the stub's straight line");
             Assert.That(((int)searches[1]!["runs"]!, (string)searches[1]!["skipped"]!), Is.EqualTo((0, "every run was fed by an earlier search")));
+            Assert.That(searches[1]!["already_fed"]!.AsArray().Select(x => ((string)x!["run"]!, (int)x["fed_by_version"]!)),
+                Is.EqualTo(new[] { ("QE-002106_GM1_a-calib", 1), ("QE-002107_GM1_b-calib", 1) }), "each unfed run, and the version that fed it");
+            Assert.That(listed.Select(s => (string)s!["runs_keyed_on"]!), Is.All.EqualTo("file name (no provenance)"));
+            Assert.That((int)steps[0]["later_searches"]!, Is.EqualTo(0));
+            Assert.That((string)steps[3]["irt_server"]!, Is.EqualTo("stub server"));
+            Assert.That((string)steps[4]["options_source"]!, Is.EqualTo("given"));
+            Assert.That((int)steps[4]["options"]!["MinimumAnchors"]!, Is.EqualTo(5));
+            Assert.That((string)steps[4]["counts"]!["filled"]!, Does.Contain("first measurements"));
             Assert.That(((int)steps[5]["filled_from_databases"]!, (int)steps[5]["still_without"]!), Is.EqualTo((1, 1)));
             Assert.That((bool)steps[6]["made"]!, Is.False);
         });
@@ -238,7 +316,7 @@ public class DiaLibraryTests
         Assert.That(() => DiaLibrary.Build(good with { Searches = Array.Empty<DiaLibrary.ChainSearch>() }, Stubs(), Small),
             Throws.TypeOf<SearchSetupException>().With.Message.Contains("no search that built the chain"));
 
-        var outage = new DiaLibrary.Predictors(_ => throw new HttpRequestException("Koina is down"), "down", _ => null, "none");
+        var outage = new DiaLibrary.Predictors(_ => throw new HttpRequestException("Koina is down"), "down", "none", _ => null, "none");
         Assert.That(() => DiaLibrary.Build(good, outage, Small), Throws.TypeOf<HttpRequestException>());
         Assert.That(Directory.GetFileSystemEntries(outDir), Is.Empty, "no library, no record, no work folder");
     }

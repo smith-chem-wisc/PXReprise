@@ -83,12 +83,15 @@ since a question the running pin cannot read stops the driver.
   step inline, so a bundle that copies the one record names the whole build (dataRepo's PXR-R92).
   - **The searches:** every version a search wrote or updated, in order, less the deposits a repair took out. Each is
     read from the folder it ran in, which for a re-searched deposit is the first folder moved aside after the version.
+    Where that folder is gone, the deposit's later search is read, and the record marks the version (`read: a later
+    search`, `own_search: deleted`).
   - **The contaminant library:** MetaMorpheus writes no contaminant spectra into its libraries, so the searches'
     contaminant rows at 1% give them, the best per precursor, as the engine's own library update makes a spectrum. The
     chain's entry is kept for a precursor in both.
   - **The swap and the replay:** every time becomes Prosit 2025's predicted iRT (Koina), with Chronologer for
     unmodified peptides of 31 to 50 residues. Then each search's runs put their measured times on iRT through mzLib's
-    `UpdateRetentionTimesAndSave`, each run once, keyed on its file name.
+    `UpdateRetentionTimesAndSave`, each run once: a run is known by its raw file's sha256 from the search's provenance
+    (by its file name where there is none), and each search lists the runs it did not feed and what fed them.
   - **The accessions:** the union of the 1% identifications' accessions for each base sequence, of the entry's own class.
     A target still without one takes every protein of `--databases` that contains its base sequence.
   - **No decoys yet.** The decoy recipe (mzLib #1631) failed dia's entrapment benchmark, so `dia@1` searches no targets

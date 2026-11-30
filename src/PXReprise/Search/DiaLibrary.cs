@@ -56,24 +56,40 @@ public static class DiaLibrary
     /// at least 20). A library of modified peptides only keeps NaN for 31-50 residues.</summary>
     public const int LongPeptideFitMinimum = 20;
 
-    /// <summary>One search that built the chain: the version it made, its deposit, its folder and its PSM table.</summary>
-    public sealed record ChainSearch(int Version, string Accession, string TaskFolder, string Psms);
+    /// <summary>
+    /// One search that built the chain: the version it made, its deposit, its folder and its PSM table. Also, from the
+    /// search's <c>04_search/provenance.json</c> when it is there: when the search finished, and each raw file's sha256 by
+    /// its name (the PSM table's <c>File Name</c>). <paramref name="LaterSearch"/> marks a search that finished after the
+    /// version was written: the version's own search is gone (the 88 folders moved aside and deleted on 2026-10-31), and
+    /// the deposit's later search of the same runs is read in its place (dataRepo 188).
+    /// </summary>
+    public sealed record ChainSearch(int Version, string Accession, string TaskFolder, string Psms,
+        string? VersionWrittenUtc = null, string? SearchFinishedUtc = null, bool LaterSearch = false,
+        IReadOnlyDictionary<string, string>? RawSha256 = null)
+    {
+        /// <summary>How the replay's ledger knows a run: its raw file's sha256 where the provenance gives it (two deposits'
+        /// identical raws are one run; two labs' <c>sample1.raw</c> are two), else its file name.</summary>
+        public string RunKey(string fileName) =>
+            RawSha256 is not null && RawSha256.TryGetValue(fileName, out var sha) ? "sha256:" + sha : "name:" + fileName;
+    }
 
     /// <summary>The long-peptide predictor, fitted on the iRT the library already holds per full sequence; null when it
     /// cannot be fitted.</summary>
     public delegate Func<IReadOnlyList<string>, IReadOnlyList<double>>? LongPeptideFit(IReadOnlyDictionary<string, double> knownIrt);
 
-    /// <summary>The retention-time predictors and the names the build record gives them.</summary>
-    public sealed record Predictors(Func<IReadOnlyList<string>, IReadOnlyList<double>> Irt, string IrtModel,
+    /// <summary>The retention-time predictors, and the model and server names the build record gives them as fields.</summary>
+    public sealed record Predictors(Func<IReadOnlyList<string>, IReadOnlyList<double>> Irt, string IrtModel, string IrtServer,
         LongPeptideFit LongPeptide, string LongPeptideModel);
 
-    /// <summary>MSL 016's: Prosit 2025 iRT (40 PTMs) on Koina, 4 batches a request (Koina is a public academic service;
-    /// MetaMorpheus sends 4 at a time), and Chronologer run locally. Nothing is requested until the build predicts.</summary>
+    /// <summary>How <see cref="Koina"/> calls the predictors, for the swap's rule.</summary>
+    public const string KoinaUse = "Prosit through mzLib MslPredictedRetentionTimes.FromKoina, 4 batches a request (MSL 016: Koina is a public academic service, and MetaMorpheus sends 4 at a time); Chronologer run locally, mapped onto the iRT scale by the library's own Prosit times (MslPredictedRetentionTimes.ChronologerOnIrtScale)";
+
+    /// <summary>MSL 016's: Prosit 2025 iRT (40 PTMs) on Koina, and Chronologer run locally. Nothing is requested until the
+    /// build predicts.</summary>
     public static Predictors Koina(CancellationToken ct = default) => new(
         MslPredictedRetentionTimes.FromKoina(new Prosit2025iRT40PTM(maxNumberOfBatchesPerRequest: 4), cancellationToken: ct),
-        "Prosit_2025_irt_40PTM on Koina, 4 batches a request (mzLib MslPredictedRetentionTimes.FromKoina)",
-        known => MslPredictedRetentionTimes.ChronologerOnIrtScale(known),
-        "Chronologer, mapped onto the iRT scale by the library's own Prosit times (mzLib MslPredictedRetentionTimes.ChronologerOnIrtScale)");
+        "Prosit_2025_irt_40PTM", "Koina",
+        known => MslPredictedRetentionTimes.ChronologerOnIrtScale(known), "Chronologer");
 
     /// <summary>What to build: the chain's version and file, its searches, the databases for the accession fill, and the
     /// fragmentation type every spectrum is marked with.</summary>
@@ -163,13 +179,42 @@ public static class DiaLibrary
             { Skip("the version names no search task folder"); continue; }
 
             string task = Path.GetDirectoryName(written)!;
-            string folder = SearchedFolder(task, (string?)v["written_utc"]);
+            string? writtenUtc = (string?)v["written_utc"];
+            string folder = SearchedFolder(task, writtenUtc);
             string psms = Path.Combine(folder, "AllPSMs.psmtsv");
             if (!File.Exists(psms)) { Skip($"no AllPSMs.psmtsv in {folder}"); continue; }
-            listed.Add(new ChainSearch(version, accession, folder, psms));
+            var (finished, raws) = ReadProvenance(folder, psms);
+            bool later = Utc(writtenUtc) is { } w && Utc(finished) is { } f && f > w;
+            listed.Add(new ChainSearch(version, accession, folder, psms, writtenUtc, finished, later, raws));
         }
         return (listed, skipped);
     }
+
+    private static DateTime? Utc(string? s) =>
+        DateTime.TryParse(s, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var t) ? t : null;
+
+    /// <summary>When the search in <paramref name="task"/> finished, and its raw files' sha256 by name, from its
+    /// <c>04_search/provenance.json</c>; with no provenance, the PSM table's last write and no sha256s.</summary>
+    internal static (string Finished, IReadOnlyDictionary<string, string>? Raws) ReadProvenance(string task, string psms)
+    {
+        string fallback = File.GetLastWriteTimeUtc(psms).ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture);
+        string? provenance = Directory.GetParent(task)?.Parent is { } searchDir ? Path.Combine(searchDir.FullName, "provenance.json") : null;
+        if (provenance is null || !File.Exists(provenance)) return (fallback, null);
+        JsonObject p;
+        try { p = JsonNode.Parse(File.ReadAllText(provenance))!.AsObject(); }
+        catch (JsonException) { return (fallback, null); }
+        var raws = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var input in p["inputs"]?.AsArray().OfType<JsonObject>() ?? Enumerable.Empty<JsonObject>())
+        {
+            string? path = (string?)input["path"], sha = (string?)input["sha256"];
+            if (path is null || sha is null || !RawExtensions.Contains(Path.GetExtension(path))) continue;
+            raws[Path.GetFileNameWithoutExtension(path)] = sha;
+        }
+        return ((string?)p["finished_utc"] ?? fallback, raws.Count > 0 ? raws : null);
+    }
+
+    /// <summary>The spectra a MetaMorpheus search reads, whose names (without extension) are the PSM table's File Names.</summary>
+    private static readonly HashSet<string> RawExtensions = new(StringComparer.OrdinalIgnoreCase) { ".raw", ".mzml", ".mgf", ".d" };
 
     /// <summary>Where a search task folder's search is now: the same task folder inside the first deposit folder moved
     /// aside after <paramref name="writtenUtc"/>, or <paramref name="task"/> itself.</summary>
@@ -304,10 +349,18 @@ public static class DiaLibrary
     private static JsonObject SearchesStep(Request request, Evidence evidence) => new()
     {
         ["step"] = "searches",
-        ["rule"] = "every version the chain's searches wrote or updated, in version order, up to the chain's version; less the deposits a repair took out; each read from the folder it ran in (the first folder moved aside after the version was written, or the folder named)",
-        ["listed"] = new JsonArray(request.Searches.Select(s => (JsonNode)new JsonObject
+        ["rule"] = "every version the chain's searches wrote or updated, in version order, up to the chain's version; less the deposits a repair took out. Each is read from the folder its search ran in: the first deposit folder moved aside after the version was written, or the folder the version names. When that search finished after the version was written (its provenance's finished_utc, else its PSM table's last write), the version's own search is gone and the deposit's later search of the same runs is read in its place: such an entry says read 'a later search' and own_search 'deleted'",
+        ["later_searches"] = request.Searches.Count(s => s.LaterSearch),
+        ["listed"] = new JsonArray(request.Searches.Select(s =>
         {
-            ["version"] = s.Version, ["accession"] = s.Accession, ["psms"] = s.Psms, ["sha256"] = evidence.Sha256[s.Psms],
+            var o = new JsonObject
+            {
+                ["version"] = s.Version, ["accession"] = s.Accession, ["psms"] = s.Psms, ["sha256"] = evidence.Sha256[s.Psms],
+                ["version_written_utc"] = s.VersionWrittenUtc, ["search_finished_utc"] = s.SearchFinishedUtc,
+                ["runs_keyed_on"] = s.RawSha256 is null ? "file name (no provenance)" : "raw sha256",
+            };
+            if (s.LaterSearch) { o["read"] = "a later search"; o["own_search"] = "deleted"; }
+            return (JsonNode)o;
         }).ToArray()),
         ["skipped"] = request.SearchesSkipped.DeepClone(),
     };
@@ -348,7 +401,7 @@ public static class DiaLibrary
                     if (!double.TryParse(c[cols.Q], NumberStyles.Float, CultureInfo.InvariantCulture, out double q) || q > Threshold) continue;
                     bool contaminant = c[cols.Class][0] == 'C';
                     // The ledger is the replay's: every run with an identification at 1% is fed by this search.
-                    runsHere.Add(c[cols.File]);
+                    runsHere.Add(s.RunKey(c[cols.File]));
                     // A row ambiguous in its full sequence still names its proteins when its base sequence is one (PXR-R89).
                     if (!c[cols.Base].Contains('|') && c[cols.Accession].Length > 0)
                     {
@@ -356,7 +409,7 @@ public static class DiaLibrary
                         if (!map.TryGetValue(c[cols.Base], out var set)) map[c[cols.Base]] = set = new SortedSet<string>(StringComparer.Ordinal);
                         foreach (string a in c[cols.Accession].Split('|')) if (a.Length > 0) set.Add(a);
                     }
-                    if (!contaminant || fed.Contains(c[cols.File])) continue;
+                    if (!contaminant || fed.Contains(s.RunKey(c[cols.File]))) continue;
                     if (c[cols.Full].Length == 0 || c[cols.Full].Contains('|') || c[cols.Base].Contains('|') || c[cols.Mass].Contains('|')) continue;
                     if (!double.TryParse(c[cols.Charge], NumberStyles.Float, CultureInfo.InvariantCulture, out double z) || z < 1) continue;
                     if (!double.TryParse(c[cols.Score], NumberStyles.Float, CultureInfo.InvariantCulture, out double score)) continue;
@@ -467,8 +520,10 @@ public static class DiaLibrary
         var step = new JsonObject
         {
             ["step"] = "swap",
-            ["rule"] = "every entry's time becomes its predicted iRT (ReplaceAll; up to 30 residues, any modification); then an unmodified peptide of 31-50 residues still without one takes the long-peptide predictor's (FillMissing). The .msp's minutes are discarded: each is one run's, from many runs (MSL 016)",
-            ["irt_model"] = predictors.IrtModel, ["irt_entries"] = first.FromIrtPredictor, ["irt_sequences"] = first.SequencesPredicted,
+            ["rule"] = "every entry's time becomes its predicted iRT (ReplaceAll; up to 30 residues, any modification); then an unmodified peptide of 31-50 residues still without one takes the long-peptide predictor's (FillMissing). The .msp's minutes are discarded: each is one run's, from many runs (MSL 016)"
+                + (predictors.IrtServer == "Koina" ? ". The calls: " + KoinaUse : ""),
+            ["irt_model"] = predictors.IrtModel, ["irt_server"] = predictors.IrtServer,
+            ["irt_entries"] = first.FromIrtPredictor, ["irt_sequences"] = first.SequencesPredicted,
             ["long_peptide_model"] = predictors.LongPeptideModel,
             ["long_peptide_entries"] = second?.FromLongPeptidePredictor,
             ["long_peptide_skipped"] = longPeptide is null
@@ -487,20 +542,23 @@ public static class DiaLibrary
         MslRetentionTimeUpdateOptions? options, string work, TextWriter log)
     {
         var inv = CultureInfo.InvariantCulture;
-        var fed = new HashSet<string>(StringComparer.Ordinal);
+        var fedBy = new Dictionary<string, int>(StringComparer.Ordinal);   // run key -> the version whose search fed it
         var reports = new JsonArray();
         string current = swapped;
         int written = 0;
         foreach (var s in searches)
         {
             var all = RunsOf(s.Psms);
-            var runs = all.Where(r => !fed.Contains(r.RunName)).ToList();
+            var runs = all.Where(r => !fedBy.ContainsKey(s.RunKey(r.RunName))).ToList();
+            var unfed = new JsonArray(all.Where(r => fedBy.ContainsKey(s.RunKey(r.RunName)))
+                .Select(r => (JsonNode)new JsonObject { ["run"] = r.RunName, ["fed_by_version"] = fedBy[s.RunKey(r.RunName)] }).ToArray());
             if (runs.Count == 0)
             {
                 reports.Add(new JsonObject
                 {
                     ["version"] = s.Version, ["accession"] = s.Accession, ["runs"] = 0, ["runs_already_fed"] = all.Count,
                     ["skipped"] = all.Count == 0 ? "no identification passed" : "every run was fed by an earlier search",
+                    ["already_fed"] = unfed,
                 });
                 continue;
             }
@@ -510,10 +568,11 @@ public static class DiaLibrary
                 result = lib.UpdateRetentionTimesAndSave(runs, irt, next, longPeptide, options);
             current = next;
             written++;
-            foreach (var r in runs) fed.Add(r.RunName);
+            foreach (var r in runs) fedBy[s.RunKey(r.RunName)] = s.Version;
             reports.Add(new JsonObject
             {
                 ["version"] = s.Version, ["accession"] = s.Accession, ["runs"] = runs.Count, ["runs_already_fed"] = all.Count - runs.Count,
+                ["already_fed"] = unfed,
                 ["identifications"] = runs.Sum(r => r.Psms.Count), ["calibrated_runs"] = result.Runs.Count(r => r.Calibrated),
                 ["filled"] = result.Filled, ["filled_challenged"] = result.FilledChallenged, ["confirmed"] = result.Confirmed,
                 ["already_confirmed"] = result.AlreadyConfirmed, ["challenged"] = result.Challenged,
@@ -536,8 +595,28 @@ public static class DiaLibrary
         var step = new JsonObject
         {
             ["step"] = "replay",
-            ["rule"] = $"each search, in version order, gives its runs' identifications (Decoy/Contaminant/Target T or C, QValue <= {Threshold.ToString(CultureInfo.InvariantCulture)}, one full sequence, base sequence and charge, grouped by File Name) to mzLib MslLibrary.UpdateRetentionTimesAndSave with the swap's predictors; a run another search already fed (by File Name alone) is not fed again (D104; MSL 017, 021, 024)",
-            ["options"] = options is null ? "mzLib's defaults" : JsonSerializer.SerializeToNode(options),
+            ["rule"] = $"each search, in version order, gives its runs' identifications (Decoy/Contaminant/Target T or C, QValue <= {Threshold.ToString(CultureInfo.InvariantCulture)}, one full sequence, base sequence and charge, grouped by File Name) to mzLib MslLibrary.UpdateRetentionTimesAndSave with the swap's predictors. A run an earlier search already fed is not fed again; a run is known by its raw file's sha256 where the search's provenance gives it, else by its File Name (D104; MSL 017, 021, 024; dataRepo 188). Each search lists the runs it did not feed and the version whose search fed them",
+            ["options_source"] = options is null ? "mzLib's defaults" : "given",
+            ["options"] = JsonSerializer.SerializeToNode(options ?? new MslRetentionTimeUpdateOptions()),
+            ["counts"] = new JsonObject
+            {
+                ["runs"] = "this search's runs fed here",
+                ["runs_already_fed"] = "this search's runs an earlier search fed (listed in already_fed)",
+                ["identifications"] = "the fed runs' identifications read",
+                ["calibrated_runs"] = "fed runs whose calibration onto iRT passed mzLib's gates (only these give times)",
+                ["filled"] = "entries with no measured time yet (a predicted iRT, or none) that took this search's calibrated time; each entry is filled once at most, so the sum over searches counts first measurements, not entries given a first time of any kind (mzLib Filled)",
+                ["filled_challenged"] = "of those, times from a single run that the prediction disagreed with: stored as measured, but challenged (mzLib FilledChallenged)",
+                ["confirmed"] = "measured times newly confirmed by this search; the time becomes the mean of the two (mzLib Confirmed)",
+                ["already_confirmed"] = "confirmed times this search agreed with again, unchanged (mzLib AlreadyConfirmed)",
+                ["challenged"] = "measured times kept but marked, after a strong disagreement (mzLib Challenged)",
+                ["replaced_second_strike"] = "challenged times replaced on a second strong disagreement (mzLib ReplacedSecondStrike)",
+                ["replaced_tiebreak"] = "stored times far from the prediction replaced by a new time near it (mzLib ReplacedTiebreak)",
+                ["inconclusive"] = "times between the agreement and disagreement tolerances, unchanged (mzLib Inconclusive)",
+                ["refused_single_run_times"] = "single-run times refused for an entry with a stored time (mzLib RefusedSingleRunTimes)",
+                ["held_back"] = "times held back because this search only confirms (mzLib HeldBack, OnlyConfirmations)",
+                ["not_in_library"] = "this search's precursors (full sequence and charge) not in the library (mzLib NotInLibrary)",
+                ["entries_changed"] = "library entries whose time or status changed (mzLib EntriesChanged)",
+            },
             ["searches"] = reports,
         };
         return (current, step);

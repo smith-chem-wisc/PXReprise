@@ -178,12 +178,13 @@ pxreprise library dia human --machine my-machine.toml --databases a.xml,b.xml --
   and its searches and never writes them, so it can run while a batch runs. It writes
   `<chain>.v<NNN>.dia-targets.msl` in `--out`, and beside it a `.msl.json` record that holds every step, inline:
   - **the searches:** every version a search wrote or updated, in order, less the deposits a repair took out, each read
-    from the folder it ran in;
+    from the folder it ran in (where that is gone, the later search, marked in the record);
   - **the contaminant library:** the searches' contaminant identifications at 1%, the best per precursor (MetaMorpheus
     writes none into its libraries);
   - **the swap to iRT:** Prosit 2025 on [Koina](https://koina.wilhelmlab.org), and Chronologer for unmodified peptides
     of 31 to 50 residues;
-  - **the replay:** each run's 1% identifications put its measured times on iRT, each run once;
+  - **the replay:** each run's 1% identifications put its measured times on iRT, each run once (known by its raw
+    file's sha256);
   - **the accessions:** from the identifications, then, for a target still without one, from `--databases`.
 
   It makes no decoys yet. The decoy recipe waits for one that passes dia's entrapment benchmark, so `dia@1` cannot
