@@ -4,7 +4,8 @@
 //   CMD -g -o <dir>      -> the banner "Welcome to MetaMorpheus / <release>" and the three default task TOMLs (CRLF)
 //   CMD --help           -> help text carrying "CMD 1.0.0+<40-hex commit>"
 //   CMD -t ... -o <dir>  -> Task<N><Kind>Task/ for each task file -t names, N its place (Task1CalibrationTask/,
-//                           Task2GptmdTask/, Task3SearchTask/ for the three defaults), with small result tables
+//                           Task2GptmdTask/, Task3SearchTask/ for the three defaults), with small result tables; a
+//                           DiaLibrarySearch task (FAKE_MM_RELEASE 1.1.16 or later) writes FAKE_MM_REPLAY's DIA tables
 // Environment: FAKE_MM_EXIT=<n> exits with n after writing outputs; FAKE_MM_NO_PROTEIN_GROUPS=1 omits the protein-group
 // table (FlashLFQ failing silently); FAKE_MM_SKIP_QUANT=1 prints the design warning; FAKE_MM_HANG=1 sleeps forever, using
 // no CPU (a hung search); FAKE_MM_BUSY_SECONDS=<n> works silently for n seconds first (MetaMorpheus's long PEP step);
@@ -34,6 +35,9 @@ if (args.Contains("-g"))
     Write(Path.Combine(o, "CalibrationTask.toml"), "TaskType = \"Calibrate\"\n\n[CommonParameters]\nMaxThreadsToUsePerFile = 63\nListOfModsFixed = \"Common Fixed\\tCarbamidomethyl on C\\t\\tCommon Fixed\\tCarbamidomethyl on U\"\nListOfModsVariable = \"Common Variable\\tOxidation on M\"\nProductMassTolerance = \"±20.0000 PPM\"\n\n[CommonParameters.DigestionParams]\nSpecificProtease = \"trypsin\"\nProtease = \"trypsin\"\n");
     Write(Path.Combine(o, "GptmdTask.toml"), "TaskType = \"Gptmd\"\n\n[GptmdParameters]\nListOfModsGptmd = \"Common Biological\\tAcetylation on K\\t\\t\"\n\n[CommonParameters]\nMaxThreadsToUsePerFile = 63\nListOfModsFixed = \"Common Fixed\\tCarbamidomethyl on C\\t\\tCommon Fixed\\tCarbamidomethyl on U\"\nListOfModsVariable = \"Common Variable\\tOxidation on M\"\n\n[CommonParameters.DigestionParams]\nSpecificProtease = \"trypsin\"\nProtease = \"trypsin\"\n");
     Write(Path.Combine(o, "SearchTask.toml"), "TaskType = \"Search\"\n\n[SearchParameters]\nMatchBetweenRuns = false\nSearchType = \"Classic\"\nWriteSpectralLibrary = false\nUpdateSpectralLibrary = false\nWriteSdrf = false\n\n[CommonParameters]\nMaxThreadsToUsePerFile = 63\nListOfModsFixed = \"Common Fixed\\tCarbamidomethyl on C\\t\\tCommon Fixed\\tCarbamidomethyl on U\"\nListOfModsVariable = \"Common Variable\\tOxidation on M\"\n\n[CommonParameters.DigestionParams]\nSpecificProtease = \"trypsin\"\nProtease = \"trypsin\"\n");
+    // MetaMorpheus 1.1.16 adds the DIA library search's task file (decision 0072).
+    if (Version.TryParse(Release, out var release) && release >= new Version(1, 1, 16))
+        Write(Path.Combine(o, "DiaLibrarySearchTask.toml"), "TaskType = \"DiaLibrarySearch\"\n\n[Parameters]\nFragmentTolerancePpm = 20.0\n\n[CommonParameters]\nMaxThreadsToUsePerFile = 63\nIdentificationFilter = \"PepQValue\"\nFilterThreshold = 0.01\n");
     Console.WriteLine($"Welcome to MetaMorpheus\n{Release}\n");
     return 0;
 }
@@ -57,9 +61,9 @@ var spectra = Values("-s").Select(Path.GetFileNameWithoutExtension).ToList();
 if (Environment.GetEnvironmentVariable("FAKE_MM_ARGS_LOG") is { Length: > 0 } argsLog) File.AppendAllText(argsLog, string.Join(" ", args) + "\n");
 // The tasks -t names, in order, numbered from 1 in this run as MetaMorpheus's CMD numbers them; the three defaults when no
 // task file is recognised.
-string[] kinds = { "CalibrationTask", "GptmdTask", "SearchTask" };
+string[] kinds = { "CalibrationTask", "GptmdTask", "DiaLibrarySearchTask", "SearchTask" };   // DIA's before Search's, whose name ends it
 var tasks = Values("-t").Select(t => kinds.FirstOrDefault(k => Path.GetFileName(t).EndsWith(k + ".toml", StringComparison.Ordinal))).OfType<string>().ToList();
-if (tasks.Count == 0) tasks = kinds.ToList();
+if (tasks.Count == 0) tasks = kinds.Where(k => k != "DiaLibrarySearchTask").ToList();
 string? TaskDir(string kind) => tasks.IndexOf(kind) is int k and >= 0 ? Path.Combine(outDir, $"Task{k + 1}{kind}") : null;
 foreach (var (task, i) in tasks.Select((t, i) => (t, i + 1)))
 {
@@ -81,6 +85,18 @@ if (TaskDir("GptmdTask") is { } gd)
     File.WriteAllText(Path.Combine(gd, "db-GPTMD.xml"), "<uniprot/>");
     // GPTMD writes the contaminants separately, under a name that sorts before the proteome's (as MetaMorpheus does).
     File.WriteAllText(Path.Combine(gd, "MetaMorpheusContaminantsGPTMD.xml"), "<uniprot><!-- contaminants --></uniprot>");
+}
+// MetaMorpheus 1.1.16's DIA library search: its tables are FAKE_MM_REPLAY's (a cut of a real DIA task's folder), its
+// results.txt FAKE_MM_RESULTS's when set; FAKE_MM_DIA_DROP=<name> leaves that table out (1.1.16 writes no protein-group
+// table when no decoy peptide names a decoy protein).
+if (TaskDir("DiaLibrarySearchTask") is { } dd)
+{
+    if (Environment.GetEnvironmentVariable("FAKE_MM_REPLAY") is { Length: > 0 } diaReplay)
+        foreach (string f in Directory.EnumerateFiles(diaReplay).Where(f => Path.GetFileName(f) != Environment.GetEnvironmentVariable("FAKE_MM_DIA_DROP")))
+            File.Copy(f, Path.Combine(dd, Path.GetFileName(f)), overwrite: true);
+    if (Environment.GetEnvironmentVariable("FAKE_MM_RESULTS") is { Length: > 0 } diaResults) File.Copy(diaResults, Path.Combine(dd, "results.txt"), overwrite: true);
+    File.WriteAllText(Path.Combine(outDir, "allResults.txt"), "fake run\n");
+    return int.TryParse(Environment.GetEnvironmentVariable("FAKE_MM_EXIT"), out int diaRc) ? diaRc : 0;
 }
 if (TaskDir("SearchTask") is not { } sd)
 {

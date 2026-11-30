@@ -47,13 +47,16 @@ public static class QcPayloadStage
         string runLabel = $"{runDate ?? ""}/{accession}".Trim('/');
         var result = QcPayloadBuilder.Build(searchDir, qcDir, accession, runLabel, mmVersion, bins, excludedFiles: excluded,
             excludedReason: excludedReason);
-        string task = Directory.EnumerateDirectories(Path.Combine(searchDir, "mm"), "Task*SearchTask").OrderBy(x => x, StringComparer.Ordinal).Last();
+        string mm = Path.Combine(searchDir, "mm");
+        // Decision 0072: a DIA search's payload reads its results.txt only (QcPayloadBuilder.DiaPayload), never a DDA table.
+        string? diaTask = Search.DiaSearch.TaskFolder(mm);
+        string task = diaTask ?? Search.DiaSearch.DdaTaskFolders(mm).OrderBy(x => x, StringComparer.Ordinal).Last();
         prov.Input(Path.Combine(qcDir, "qc_report.json"));
         prov.Input(Path.Combine(task, "results.txt"));
-        prov.Input(Path.Combine(task, "AllPSMs.psmtsv"));
+        if (diaTask is null) prov.Input(Path.Combine(task, "AllPSMs.psmtsv"));
         // qc-payload/2: the whole search's 1% peptides and protein groups the per-file counts are shares of.
-        if (File.Exists(Path.Combine(task, "AllPeptides.psmtsv"))) prov.Input(Path.Combine(task, "AllPeptides.psmtsv"));
-        if (QcPayloadBuilder.ProteinGroupTable(task) is { } groupTable) prov.Input(groupTable);
+        if (diaTask is null && File.Exists(Path.Combine(task, "AllPeptides.psmtsv"))) prov.Input(Path.Combine(task, "AllPeptides.psmtsv"));
+        if (diaTask is null && QcPayloadBuilder.ProteinGroupTable(task) is { } groupTable) prov.Input(groupTable);
 
         string payloadFile = Path.Combine(outDir, "qc_payload.json");
         File.WriteAllText(payloadFile, result.Payload.ToJsonString(new JsonSerializerOptions { WriteIndented = true, Encoder = Envelope.Json.Encoder }), new UTF8Encoding(false));

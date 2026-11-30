@@ -344,7 +344,7 @@ public static class Program
             {
                 Positional(args, 0);
                 args.AllowOnly("spectra", "qc", "out", "organism", "profile", "profile-file", "profiles", "machine",
-                    "extra-db", "exclude", "run-date", "accession", "design", "condition-columns", "enriched", "probe-offsets");
+                    "extra-db", "exclude", "run-date", "accession", "design", "condition-columns", "enriched", "probe-offsets", "dia-library");
                 var profile = ResolveProfile(args);
                 if (args.Option("design") is { } given && !File.Exists(given)) throw new UsageException($"--design {given} does not exist");
                 // D84: a probe's measured precursor offsets, as the batch passes them to a profile with
@@ -362,7 +362,9 @@ public static class Program
                     CuratedDesign: args.Option("design"), DesignConditionColumns: args.Option("condition-columns") is null ? null : List(args.Option("condition-columns")),
                     // v0.4.45: a profile that reads each deposit's chemistry takes it from --design's SDRF here.
                     Chemistry: Search.SearchStage.ChemistryOutsideTheBatch(profile, args.Required("spectra"), args.Option("design")),
-                    LibraryRouteClasses: enriched.Count > 0 ? enriched : null, ProbePrecursorOffsets: probeOffsets);
+                    LibraryRouteClasses: enriched.Count > 0 ? enriched : null, ProbePrecursorOffsets: probeOffsets,
+                    // Decision 0072: the prepared .msl a DIA profile (dia@1) searches.
+                    DiaLibrary: args.Option("dia-library"));
                 return await Search.SearchStage.RunAsync(request, ct).ConfigureAwait(false);
             }
 

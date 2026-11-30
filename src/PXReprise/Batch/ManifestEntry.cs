@@ -242,7 +242,10 @@ public static class ManifestEntry
 
         // v0.4.37 (our 074 promised it): an isobaric search's entry names the reagent and its plex, which
         // name the channels; datarepo 1.4.1 refuses reporter tables under `labelling: none` (PXD043296, PXD034564 were).
-        string quant = profile.QuantMethod == "flashlfq" ? "label-free" : profile.QuantMethod;
+        // Decision 0072: a DIA search is label-free too, and `acquisition: DIA` sends the ingest down its DIA path; the entry
+        // never spells a new quant method (dataRepo's check of PLAN_dia-1).
+        bool dia = Search.DiaSearch.IsDia(profile);
+        string quant = profile.QuantMethod is "flashlfq" or Search.DiaSearch.QuantMethod ? "label-free" : profile.QuantMethod;
         if (profile.QuantMethod == "reporter_ion")
         {
             string kit = search["isobaric"]?["kit"]?.GetValue<string>()
@@ -265,7 +268,7 @@ public static class ManifestEntry
     search_results: {results}
     files: {nfiles}
     organism: NCBITaxon:{taxon}
-    acquisition: DDA
+    acquisition: {(dia ? "DIA" : "DDA")}
     quant_method: {quant}
     metamorpheus: "{mm}"
     provenance_schema: aging-provenance/3
@@ -373,12 +376,15 @@ public static class ManifestEntry
     /// The folder MetaMorpheus writes the Search task's results to: <c>Task{N}SearchTask</c>, N the Search task's place in
     /// the profile's task list, numbered as <c>SearchStage</c> numbers the TOMLs. A Search-only profile
     /// (label-free-dda-lowres@1) writes <c>Task1SearchTask</c>, which a hard-coded Task3 sent dataRepo looking past (G34).
+    /// A DIA profile's is its DiaLibrarySearch task's, <c>Task{N}DiaLibrarySearchTask</c> (decision 0072): written explicitly,
+    /// or the ingest would fall back to DDA's folder and refuse (dataRepo's check of PLAN_dia-1).
     /// </summary>
     internal static string SearchTaskFolder(Profile profile)
     {
-        int n = profile.Tasks.ToList().LastIndexOf("Search") + 1;
+        string kind = Search.DiaSearch.IsDia(profile) ? Search.DiaSearch.TaskType : "Search";
+        int n = profile.Tasks.ToList().LastIndexOf(kind) + 1;
         if (n == 0) throw new InvalidOperationException($"{profile.Key} has no Search task, so it has no search results to ingest");
-        return $"Task{n}SearchTask";
+        return $"Task{n}{kind}Task";
     }
 
     /// <summary>
@@ -389,9 +395,9 @@ public static class ManifestEntry
     internal static string SearchTaskFolder(Profile profile, string runDir)
     {
         string mm = Path.Combine(runDir, "04_search", "mm");
-        string? onDisk = Directory.Exists(mm)
-            ? Directory.EnumerateDirectories(mm, "Task*SearchTask").Select(Path.GetFileName).OfType<string>().Order(StringComparer.Ordinal).LastOrDefault()
-            : null;
+        string? onDisk = Search.DiaSearch.IsDia(profile)
+            ? Path.GetFileName(Search.DiaSearch.TaskFolder(mm))
+            : Search.DiaSearch.DdaTaskFolders(mm).Select(Path.GetFileName).OfType<string>().Order(StringComparer.Ordinal).LastOrDefault();
         return onDisk ?? SearchTaskFolder(profile);
     }
 

@@ -1,7 +1,7 @@
 # Definitions
 
 PXReprise's pipeline counts, and what each one means. Every number PXReprise writes into a `provenance.json` carries a
-definition ID, `pxreprise:<ID> v<n>`. **PXReprise owns these fifteen.** They describe how the engine counts. They say
+definition ID, `pxreprise:<ID> v<n>`. **PXReprise owns these eighteen.** They describe how the engine counts. They say
 nothing about any biological question. Quantitative definitions (intensities, match-between-runs, contaminant
 intensity) belong to QuantProject and keep its IDs (`QuantProject:DEF-QC-9`, ...). PXReprise never redefines another
 project's number.
@@ -267,3 +267,35 @@ The contaminant share of the identifications in a dataset: contaminant PSMs divi
 denominator. This is an identification-level share: it says how much of the evidence came from the contaminant
 database, not how much of the signal did. `QuantProject:DEF-QC-9` is the intensity-level answer, and the two differ by
 several fold. A per-file share is a different quantity with its own ID, never this one measured per file.
+
+## pxreprise:DEF-DIA-PRECURSOR-1PCT v1
+
+**Grain:** dataset. **For DIA searches only** (decision 0072); never pooled with a DDA count.
+
+The headline of a DIA library search, as MetaMorpheus's `results.txt` prints it:
+`All target precursors with q-value <= <t>: N`, recorded with `t` in a search's `provenance.json` (`dia_precursors`). `t`
+is the search's `FilterThreshold` (0.01 by default) and is read from the line, never assumed. A precursor counts when both
+its run q-value and its global q-value pass `t`; N is the number of distinct library entries reported over all runs. It
+counts entries, so a precursor the library holds twice counts twice, and it includes contaminant (`C`) and entrapment (`ET`)
+entries. A DIA precursor is scored on co-eluting fragment traces across many scans: it is not a PSM, and this is not
+`pxreprise:DEF-PSM-1PCT` or `pxreprise:DEF-PRECURSORS`. Checked against MetaMorpheus 1.1.16's code and output.
+
+## pxreprise:DEF-DIA-PRECURSOR-1PCT-RUN v1
+
+**Grain:** run. Never summed to a dataset figure.
+
+One run's line in a DIA search's `results.txt`: `<file>: N target precursors with q-value <= <t>`, the precursors of
+`pxreprise:DEF-DIA-PRECURSOR-1PCT` reported in that run. A precursor reported in several runs counts in each, so the run
+counts sum to more than the headline. A run MetaMorpheus skipped (its calibration failed) has no count; its line says
+`<file>: skipped. <reason>`, and the search records the reason (`dia_precursors.runs_skipped`).
+
+## pxreprise:DEF-DIA-CONTAM-PRECURSOR v1
+
+**Grain:** dataset. **For DIA searches only.**
+
+The contaminant share of a DIA search's identifications: the rows of `AllDiaPrecursors.tsv` labelled exactly `C`, divided
+by its rows labelled `T` or `C`. Every row is one precursor in one run, reported at the search's threshold. Entrapment
+rows (`ET`) are in neither count. It is measured only when the table's first line is `# contaminants: assessed` and the
+search was given a protein database MetaMorpheus flags as contaminant (its path holds "contaminant" or "crap"): a `C`
+label comes only from that database's accessions. Otherwise it is not measured, never 0. It is the twin of
+`pxreprise:DEF-CONTAM-PSM` for precursors, and the two are never compared as one number.

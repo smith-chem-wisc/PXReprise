@@ -89,7 +89,7 @@ public class SearchStageTests
         Assert.That(SearchStage.PrecursorWindow(tmt, null, null), Is.EqualTo(20));
     }
 
-    private static string FakeBin
+    internal static string FakeBin
     {
         get
         {
