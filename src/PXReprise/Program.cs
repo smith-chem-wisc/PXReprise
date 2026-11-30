@@ -21,13 +21,14 @@ public static class Program
     public static async Task<int> Main(string[] argv) => await RunAsync(argv, Console.Out, CancellationToken.None);
 
     public static async Task<int> RunAsync(string[] argv, TextWriter stdout, CancellationToken ct,
-        Func<IProjectSearch>? searchFactory = null, Func<Census.IRankSource>? rankSource = null, Func<Fetch.IMassiveFiles>? massiveFiles = null)
+        Func<IProjectSearch>? searchFactory = null, Func<Census.IRankSource>? rankSource = null, Func<Fetch.IMassiveFiles>? massiveFiles = null,
+        Func<Search.DiaLibrary.Predictors>? diaPredictors = null)
     {
         try
         {
             var args = new Arguments(argv, new HashSet<string>(StringComparer.Ordinal) { "queue", "write" });
             if (args.Words.Count == 0) throw new UsageException($"a verb is required: {string.Join(", ", Verbs)}");
-            object? data = await Dispatch(args, ct, searchFactory, rankSource, massiveFiles).ConfigureAwait(false);
+            object? data = await Dispatch(args, ct, searchFactory, rankSource, massiveFiles, diaPredictors).ConfigureAwait(false);
             return Envelope.Ok(stdout, data);
         }
         catch (Exception e)
@@ -38,7 +39,7 @@ public static class Program
     }
 
     private static async Task<object?> Dispatch(Arguments args, CancellationToken ct, Func<IProjectSearch>? searchFactory, Func<Census.IRankSource>? rankSource = null,
-        Func<Fetch.IMassiveFiles>? massiveFiles = null)
+        Func<Fetch.IMassiveFiles>? massiveFiles = null, Func<Search.DiaLibrary.Predictors>? diaPredictors = null)
     {
         switch (args.Words[0])
         {
@@ -526,13 +527,30 @@ public static class Program
                 // 2026-11-11, with the machine's spectral_library_remote (the chains shared through the cloud):
                 //   pxreprise library pull <chain> --machine m.toml   fetch the cloud's newer versions and make the newest current
                 //   pxreprise library seed <chain> --machine m.toml   start the cloud's copy of a chain from this machine
+                // 2026-11-30 (PR-D2, design/PLAN_dia-1.md):
+                //   pxreprise library dia <chain> --machine m.toml --databases a.xml,b.xml --out <folder> [--version N]
+                //     [--dissociation HCD]   a DIA search's targets from the chain and the searches that built it
+                //     (Search/DiaLibrary.cs). It reads the chain, never writes it, and makes no decoys yet.
                 var rest = args.Words.Skip(1).ToList();
-                if (!(rest is ["list"] || rest is ["repair", _] || rest is ["pull", _] || rest is ["seed", _]))
-                    throw new UsageException("usage: pxreprise library list --machine m.toml, library repair <organism> --machine m.toml --reason \"...\" [--databases a.xml,b.xml] [--remove-deposits PXD1,PXD2], library pull <chain> --machine m.toml, or library seed <chain> --machine m.toml");
-                args.AllowOnly("machine", "reason", "databases", "profiles", "remove-deposits");
+                if (!(rest is ["list"] || rest is ["repair", _] || rest is ["pull", _] || rest is ["seed", _] || rest is ["dia", _]))
+                    throw new UsageException("usage: pxreprise library list --machine m.toml, library repair <organism> --machine m.toml --reason \"...\" [--databases a.xml,b.xml] [--remove-deposits PXD1,PXD2], library pull <chain> --machine m.toml, library seed <chain> --machine m.toml, or library dia <chain> --machine m.toml --databases a.xml,b.xml --out <folder> [--version N] [--dissociation HCD]");
+                args.AllowOnly("machine", "reason", "databases", "profiles", "remove-deposits", "out", "version", "dissociation");
                 var libMachine = Machine.Load(args.Required("machine"));
                 string root = libMachine.SpectralLibraryRoot;
                 if (rest[0] == "list") return Search.SpectralLibrary.List(root);
+                if (rest[0] == "dia")
+                {
+                    var diaDatabases = (args.Option("databases") ?? throw new UsageException("library dia needs --databases: the organism's target databases, which give an accession to a target its searches named none for"))
+                        .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                        .Select(x => Path.IsPathRooted(x) ? x : Path.Combine(libMachine.DatabaseDir, x)).ToList();
+                    int? diaVersion = args.Option("version") is { } vs
+                        ? int.TryParse(vs, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out int vn) && vn > 0 ? vn
+                            : throw new UsageException($"--version {vs}: a chain version is a positive whole number")
+                        : null;
+                    var predictors = diaPredictors?.Invoke() ?? Search.DiaLibrary.Koina(ct);
+                    return Search.DiaLibrary.FromRegistry(root, rest[1], diaVersion, diaDatabases, args.Required("out"),
+                        Search.DiaLibrary.ParseDissociation(args.Option("dissociation")), predictors, Console.Error);
+                }
                 using var libCloud = Search.LibraryCloud.Open(libMachine.SpectralLibraryRemote);
                 if (rest[0] is "pull" or "seed")
                 {

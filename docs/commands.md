@@ -161,6 +161,7 @@ Only one batch runs per question at a time; a second `run` is refused while the 
 ```
 pxreprise library list   --machine my-machine.toml
 pxreprise library repair mouse --machine my-machine.toml --reason "why" [--databases a.xml,b.xml]
+pxreprise library dia human --machine my-machine.toml --databases a.xml,b.xml --out <folder> [--version N] [--dissociation HCD]
 ```
 
 - `list` shows each organism's current spectral library: its version, how many spectra it holds, and how many versions
@@ -173,6 +174,22 @@ pxreprise library repair mouse --machine my-machine.toml --reason "why" [--datab
   out whenever a search adds to a library, so only a library from an earlier version can need this. With `--databases`
   (since 0.4.32) it also cleans the library against the organism's target databases, as every new version now is
   ([Spectral libraries](concepts.md#profiles)). Run it while no batch is running.
+- `dia` builds the targets of a DIA search's library from a chain and the searches that built it. It reads the chain
+  and its searches and never writes them, so it can run while a batch runs. It writes
+  `<chain>.v<NNN>.dia-targets.msl` in `--out`, and beside it a `.msl.json` record that holds every step, inline:
+  - **the searches:** every version a search wrote or updated, in order, less the deposits a repair took out, each read
+    from the folder it ran in;
+  - **the contaminant library:** the searches' contaminant identifications at 1%, the best per precursor (MetaMorpheus
+    writes none into its libraries);
+  - **the swap to iRT:** Prosit 2025 on [Koina](https://koina.wilhelmlab.org), and Chronologer for unmodified peptides
+    of 31 to 50 residues;
+  - **the replay:** each run's 1% identifications put its measured times on iRT, each run once;
+  - **the accessions:** from the identifications, then, for a target still without one, from `--databases`.
+
+  It makes no decoys yet. The decoy recipe waits for one that passes dia's entrapment benchmark, so `dia@1` cannot
+  search these targets until then. `--version` builds an earlier version, and `--dissociation` names the spectra's
+  fragmentation type (HCD unless named). A path holding "contaminant" or "crap" is refused, and an existing library is
+  never written over.
 
 ### `worker`
 
