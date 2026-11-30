@@ -164,12 +164,14 @@ public class DiaLibraryTests
         var c = MakeChain();
         // Each version was written 2026-09-22T06:14:13Z: v1's search finished before it; the search now in v2's folder
         // finished in October, so v2's own search is gone (dataRepo 188: the 88 folders deleted on 10-31).
-        Provenance(c.RunRoot, "PXD999999", "2026-09-22T05:00:00Z", ("QE-002106_GM1_a-calib", "aa11"), ("QE-002107_GM1_b-calib", "bb22"));
-        Provenance(c.RunRoot, "PXD999998", "2026-10-24T15:01:00Z", ("QE-002106_GM1_a-calib", "cc33"), ("QE-002107_GM1_b-calib", "bb22"));
+        Provenance(c.RunRoot, "PXD999999", "2026-09-22T05:00:00Z", ("QE-002106_GM1_a", "aa11"), ("QE-002107_GM1_b", "bb22"));
+        Provenance(c.RunRoot, "PXD999998", "2026-10-24T15:01:00Z", ("QE-002106_GM1_a", "cc33"), ("QE-002107_GM1_b", "bb22"));
         var (listed, _) = DiaLibrary.SearchesOf(c.Registry["organisms"]!["human"]!.AsObject(), 4);
         Assert.That(listed.Select(s => (s.Version, s.LaterSearch, s.SearchFinishedUtc)),
             Is.EqualTo(new[] { (1, false, (string?)"2026-09-22T05:00:00Z"), (2, true, (string?)"2026-10-24T15:01:00Z") }));
-        Assert.That((listed[1].RunKey("QE-002106_GM1_a-calib"), listed[1].RunKey("other")), Is.EqualTo(("sha256:cc33", "name:other")));
+        // The provenance names the raw (QE-002106_GM1_a.raw); the PSM table names the calibrated run (QE-002106_GM1_a-calib).
+        Assert.That((listed[1].RunKey("QE-002106_GM1_a-calib"), listed[1].RunKey("QE-002106_GM1_a"), listed[1].RunKey("other-calib"), listed[1].RunKey("other")),
+            Is.EqualTo(("sha256:cc33", "sha256:cc33", "name:other-calib", "name:other")));
 
         string outDir = TestSupport.TempDir();
         var request = new DiaLibrary.Request("human", 4, c.Msp, DiaLibrary.Sha256(c.Msp), listed, new JsonArray(), new[] { c.Database },
@@ -179,13 +181,15 @@ public class DiaLibraryTests
         var v2 = steps[0]!["listed"]![1]!;
         Assert.Multiple(() =>
         {
-            Assert.That(((string)v2["read"]!, (string)v2["own_search"]!, (string)v2["runs_keyed_on"]!), Is.EqualTo(("a later search", "deleted", "raw sha256")));
+            Assert.That(((string)v2["read"]!, (string)v2["own_search"]!, (int)v2["provenance_raw_sha256s"]!), Is.EqualTo(("a later search", "deleted", 2)));
             Assert.That((string)v2["version_written_utc"]!, Is.EqualTo("2026-09-22T06:14:13+00:00"));
             Assert.That(steps[0]!["listed"]![0]!["read"], Is.Null, "v1 is its own search");
             Assert.That((int)steps[0]!["later_searches"]!, Is.EqualTo(1));
             // Run a's raw differs between the two deposits, so v2 feeds it; run b is the same bytes, which v1 fed.
             var replay = steps[4]!["searches"]!.AsArray();
             Assert.That(((int)replay[1]!["runs"]!, (int)replay[1]!["runs_already_fed"]!), Is.EqualTo((1, 1)));
+            Assert.That(replay.Select(x => ((int)x!["runs_keyed_on"]!["raw_sha256"]!, (int)x["runs_keyed_on"]!["file_name"]!)),
+                Is.EqualTo(new[] { (2, 0), (2, 0) }), "every calibrated run name found among the raws");
             Assert.That(((string)replay[1]!["already_fed"]![0]!["run"]!, (int)replay[1]!["already_fed"]![0]!["fed_by_version"]!),
                 Is.EqualTo(("QE-002107_GM1_b-calib", 1)));
             // The contaminant read keys runs the same way, so v2's trypsin row in run a is read as well.
@@ -278,7 +282,9 @@ public class DiaLibraryTests
             Assert.That(((int)searches[1]!["runs"]!, (string)searches[1]!["skipped"]!), Is.EqualTo((0, "every run was fed by an earlier search")));
             Assert.That(searches[1]!["already_fed"]!.AsArray().Select(x => ((string)x!["run"]!, (int)x["fed_by_version"]!)),
                 Is.EqualTo(new[] { ("QE-002106_GM1_a-calib", 1), ("QE-002107_GM1_b-calib", 1) }), "each unfed run, and the version that fed it");
-            Assert.That(listed.Select(s => (string)s!["runs_keyed_on"]!), Is.All.EqualTo("file name (no provenance)"));
+            Assert.That(listed.Select(s => (int)s!["provenance_raw_sha256s"]!), Is.All.EqualTo(0), "no provenance");
+            Assert.That(searches.Select(x => ((int)x!["runs_keyed_on"]!["raw_sha256"]!, (int)x["runs_keyed_on"]!["file_name"]!)),
+                Is.EqualTo(new[] { (0, 2), (0, 2) }), "so every run is known by its name");
             Assert.That((int)steps[0]["later_searches"]!, Is.EqualTo(0));
             Assert.That((string)steps[3]["irt_server"]!, Is.EqualTo("stub server"));
             Assert.That((string)steps[4]["options_source"]!, Is.EqualTo("given"));

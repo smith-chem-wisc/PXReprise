@@ -67,10 +67,34 @@ public static class DiaLibrary
         string? VersionWrittenUtc = null, string? SearchFinishedUtc = null, bool LaterSearch = false,
         IReadOnlyDictionary<string, string>? RawSha256 = null)
     {
-        /// <summary>How the replay's ledger knows a run: its raw file's sha256 where the provenance gives it (two deposits'
-        /// identical raws are one run; two labs' <c>sample1.raw</c> are two), else its file name.</summary>
-        public string RunKey(string fileName) =>
-            RawSha256 is not null && RawSha256.TryGetValue(fileName, out var sha) ? "sha256:" + sha : "name:" + fileName;
+        /// <summary>
+        /// How the replay's ledger knows a run: its raw file's sha256 where the provenance gives it (two deposits'
+        /// identical raws are one run; two labs' <c>sample1.raw</c> are two), else its file name. A search that
+        /// calibrated names each run after its calibrated file (<c>MSB40881Band_01-calib</c>), while the provenance names
+        /// the raw (<c>MSB40881Band_01.raw</c>), so a File Name the raws lack is looked up again without its
+        /// <c>-calib</c> (dataRepo, 2026-11-30: 1,216 of 1,228 runs of human v108).
+        /// </summary>
+        public string RunKey(string fileName)
+        {
+            if (RawSha256 is not null && (RawSha256.TryGetValue(fileName, out var sha)
+                || (fileName.EndsWith(CalibratedSuffix, StringComparison.Ordinal)
+                    && RawSha256.TryGetValue(fileName[..^CalibratedSuffix.Length], out sha))))
+                return "sha256:" + sha;
+            return "name:" + fileName;
+        }
+    }
+
+    /// <summary>What MetaMorpheus's calibration adds to a run's name, which its later tasks report.</summary>
+    public const string CalibratedSuffix = "-calib";
+
+    private static JsonObject KeyedOn(ChainSearch s, IEnumerable<string> runNames)
+    {
+        var keys = runNames.Select(s.RunKey).ToList();
+        return new JsonObject
+        {
+            ["raw_sha256"] = keys.Count(k => k.StartsWith("sha256:", StringComparison.Ordinal)),
+            ["file_name"] = keys.Count(k => k.StartsWith("name:", StringComparison.Ordinal)),
+        };
     }
 
     /// <summary>The long-peptide predictor, fitted on the iRT the library already holds per full sequence; null when it
@@ -357,7 +381,7 @@ public static class DiaLibrary
             {
                 ["version"] = s.Version, ["accession"] = s.Accession, ["psms"] = s.Psms, ["sha256"] = evidence.Sha256[s.Psms],
                 ["version_written_utc"] = s.VersionWrittenUtc, ["search_finished_utc"] = s.SearchFinishedUtc,
-                ["runs_keyed_on"] = s.RawSha256 is null ? "file name (no provenance)" : "raw sha256",
+                ["provenance_raw_sha256s"] = s.RawSha256?.Count ?? 0,
             };
             if (s.LaterSearch) { o["read"] = "a later search"; o["own_search"] = "deleted"; }
             return (JsonNode)o;
@@ -558,7 +582,7 @@ public static class DiaLibrary
                 {
                     ["version"] = s.Version, ["accession"] = s.Accession, ["runs"] = 0, ["runs_already_fed"] = all.Count,
                     ["skipped"] = all.Count == 0 ? "no identification passed" : "every run was fed by an earlier search",
-                    ["already_fed"] = unfed,
+                    ["already_fed"] = unfed, ["runs_keyed_on"] = KeyedOn(s, all.Select(r => r.RunName)),
                 });
                 continue;
             }
@@ -572,7 +596,7 @@ public static class DiaLibrary
             reports.Add(new JsonObject
             {
                 ["version"] = s.Version, ["accession"] = s.Accession, ["runs"] = runs.Count, ["runs_already_fed"] = all.Count - runs.Count,
-                ["already_fed"] = unfed,
+                ["already_fed"] = unfed, ["runs_keyed_on"] = KeyedOn(s, all.Select(r => r.RunName)),
                 ["identifications"] = runs.Sum(r => r.Psms.Count), ["calibrated_runs"] = result.Runs.Count(r => r.Calibrated),
                 ["filled"] = result.Filled, ["filled_challenged"] = result.FilledChallenged, ["confirmed"] = result.Confirmed,
                 ["already_confirmed"] = result.AlreadyConfirmed, ["challenged"] = result.Challenged,
@@ -595,7 +619,7 @@ public static class DiaLibrary
         var step = new JsonObject
         {
             ["step"] = "replay",
-            ["rule"] = $"each search, in version order, gives its runs' identifications (Decoy/Contaminant/Target T or C, QValue <= {Threshold.ToString(CultureInfo.InvariantCulture)}, one full sequence, base sequence and charge, grouped by File Name) to mzLib MslLibrary.UpdateRetentionTimesAndSave with the swap's predictors. A run an earlier search already fed is not fed again; a run is known by its raw file's sha256 where the search's provenance gives it, else by its File Name (D104; MSL 017, 021, 024; dataRepo 188). Each search lists the runs it did not feed and the version whose search fed them",
+            ["rule"] = $"each search, in version order, gives its runs' identifications (Decoy/Contaminant/Target T or C, QValue <= {Threshold.ToString(CultureInfo.InvariantCulture)}, one full sequence, base sequence and charge, grouped by File Name) to mzLib MslLibrary.UpdateRetentionTimesAndSave with the swap's predictors. A run an earlier search already fed is not fed again; a run is known by its raw file's sha256 where the search's provenance gives it (a calibrated run's File Name, which ends in '-calib', is looked up without it), else by its File Name (D104; MSL 017, 021, 024; dataRepo 188). Each search counts its runs by the key used (runs_keyed_on), and lists the runs it did not feed and the version whose search fed them",
             ["options_source"] = options is null ? "mzLib's defaults" : "given",
             ["options"] = JsonSerializer.SerializeToNode(options ?? new MslRetentionTimeUpdateOptions()),
             ["counts"] = new JsonObject
