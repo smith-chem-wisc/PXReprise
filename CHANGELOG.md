@@ -36,8 +36,10 @@ its datarepo: write such a block once both are live, since a question the runnin
 50 a publish, so no one-time `differential.register` pass is needed. No stored bundle id moves, and nothing needs
 re-ingesting: the build serves 0.0.17 bundles as written. A deposit ingested or re-ingested on this release gets a new
 bundle id (schema 0.0.18, `cs-1.6.0`). On a search whose rule is not the plain q-value (a PEP or notch rule), that
-re-ingest places sites by the search's own rule (PXR-R86), so its `ptm_sites` can change: a PEP search gains the sites
-of the PSMs its rule accepts.
+re-ingest places sites by the search's own rule (PXR-R86), so its `ptm_sites` change. A notch-rule search (212 of the
+220 served deposits) loses the sites that only PSMs rejected on their notch supported: its modified peptidoforms with a
+site-placing PSM fall by 1.5% (dataRepo's count over the served PSMs, a bound on sites). A PEP search gains the sites of
+the PSMs its rule accepts.
 
 - **The batch registers each differential stage** (`datarepo run differential.register`, from 1.0.3's catalog format 18).
   - After a deposit's ingest succeeds, it registers the deposit's `06_differential` against the bundle that ingest wrote
@@ -141,8 +143,8 @@ of the PSMs its rule accepts.
     - a filled `Quantity State`, `Quantity Floor` or `MS1 Quantity` cell, since they have no column yet;
     - a run with rows that the provenance lists as skipped, or a run with none that it does not list;
     - a folder that disagrees with the entry's `acquisition`.
-  - **A DDA PSM places sites when it passes the search's own rule** (PXR-R86), not the plain q-value: a PEP search's
-    accepted PSMs gain their sites.
+  - **A DDA PSM places sites when it passes the search's own rule** (PXR-R86), not the plain q-value. A notch-rule
+    search's PSMs rejected on their notch no longer place sites, and a PEP search's accepted PSMs gain theirs.
   - **`runs.source_repository`** (PXR-R87) names the archive the files came from (PRIDE when the fetch manifest names
     none). A searched file's checksums are found by its name whatever PRIDE's category for it.
 - **A split by `acquisition`, and a group's own `by`** (`[splits]`; aging's G162, for two MassIVE deposits).
