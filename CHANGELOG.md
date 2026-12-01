@@ -18,8 +18,9 @@ A new version of the engine never changes a finished result. Methods live in ver
 The batch registers each deposit's differential stage in the store itself, so the catalog serves it with no operator's
 step. A question can split a deposit by acquisition, and give a split group its own `by`. And the engine has a DIA
 search mode: the `dia@1` profile, on MetaMorpheus 1.1.16's DIA library search, which `pxreprise search` runs by hand;
-the batch does not route DIA deposits to it yet. datarepo ingests such a search (schema 0.0.18, ingest path `cs-1.6.0`),
-and still serves the 0.0.17 bundles that 1.0.0 to 1.0.3 wrote.
+the batch does not route DIA deposits to it yet. `pxreprise library dia` builds a DIA library's targets from a spectral
+library chain; their decoys wait for a recipe that passes dia's benchmark. datarepo ingests a DIA library search (schema
+0.0.18, ingest path `cs-1.6.0`), and still serves the 0.0.17 bundles that 1.0.0 to 1.0.3 wrote.
 
 **MetaMorpheus:** unchanged. `dia@1` runs 1.1.16, the release the DDA profiles already run.
 
@@ -28,9 +29,8 @@ and still serves the 0.0.17 bundles that 1.0.0 to 1.0.3 wrote.
 **Safe mid-batch?** Yes: swap the pin and its datarepo together, as usual. No DDA search changes, and `dia@1` is
 pending, so the batch searches nothing under it. The ingest path moves to `cs-1.6.0`. A deposit ingested after the swap
 gets a schema 0.0.18 bundle; those ingested before keep their 0.0.17 bundles, which the build serves beside them. A
-question that splits by `acquisition`, or gives a group
-its own `by`, loads only on this release and ingests only with its datarepo: write such a block once both are live,
-since a question the running pin cannot read stops the driver.
+question that splits by `acquisition`, or gives a group its own `by`, loads only on this release and ingests only with
+its datarepo: write such a block once both are live, since a question the running pin cannot read stops the driver.
 
 **Adopting:** a swap only. The publishes after the swap register every delivered deposit's stage not yet registered,
 50 a publish, so no one-time `differential.register` pass is needed. No stored bundle id moves, and nothing needs
@@ -83,6 +83,25 @@ of the PSMs its rule accepts.
     delete in a DIA folder, and `differential` refuses one until the DIA statistics are built.
   - The batch does not fetch from MassIVE yet. Until it does, a deposit hosted there still waits as
     `waiting_other_repository`.
+- **`pxreprise library dia <chain>`** builds the targets of a DIA search's library from a spectral library chain and
+  the searches that built it (`--machine`, `--databases`, `--out`; `--version` and `--dissociation` optional). It reads
+  the chain and never writes it. It writes `<chain>.v<NNN>.dia-targets.msl` and a `.msl.json` record that holds every
+  step inline, so a bundle that copies the one record names the whole build (dataRepo's PXR-R92).
+  - **The searches:** every version a search wrote or updated, in order, less the deposits a repair took out. Each is
+    read from the folder it ran in, which for a re-searched deposit is the first folder moved aside after the version.
+    Where that folder is gone, the deposit's later search is read, and the record marks the version (`read: a later
+    search`, `own_search: deleted`).
+  - **The contaminant library:** MetaMorpheus writes no contaminant spectra into its libraries, so the searches'
+    contaminant rows at 1% give them, the best per precursor, as the engine's own library update makes a spectrum. The
+    chain's entry is kept for a precursor in both.
+  - **The swap and the replay:** every time becomes Prosit 2025's predicted iRT (Koina), with Chronologer for
+    unmodified peptides of 31 to 50 residues. Then each search's runs put their measured times on iRT through mzLib's
+    `UpdateRetentionTimesAndSave`, each run once: a run is known by its raw file's sha256 from the search's provenance
+    (by its file name where there is none), and each search lists the runs it did not feed and what fed them.
+  - **The accessions:** the union of the 1% identifications' accessions for each base sequence, of the entry's own class.
+    A target still without one takes every protein of `--databases` that contains its base sequence.
+  - **No decoys yet.** The decoy recipe (mzLib #1631) failed dia's entrapment benchmark, so `dia@1` searches no targets
+    built here until a recipe passes.
 - **`datarepo run differential.register` refuses a second stage for a bundle.** Up to 1.0.3 it wrote one, and then
   every `build` over that bundle refused until the operator moved one out. Now the second registration is refused, and
   the refusal names the artefact already registered and the stage folder it came from. A stage re-run over the same
