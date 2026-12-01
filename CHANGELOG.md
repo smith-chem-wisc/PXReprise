@@ -18,19 +18,26 @@ A new version of the engine never changes a finished result. Methods live in ver
 The batch registers each deposit's differential stage in the store itself, so the catalog serves it with no operator's
 step. A question can split a deposit by acquisition, and give a split group its own `by`. And the engine has a DIA
 search mode: the `dia@1` profile, on MetaMorpheus 1.1.16's DIA library search, which `pxreprise search` runs by hand;
-the batch does not route DIA deposits to it yet.
+the batch does not route DIA deposits to it yet. datarepo ingests such a search (schema 0.0.18, ingest path `cs-1.6.0`),
+and still serves the 0.0.17 bundles that 1.0.0 to 1.0.3 wrote.
 
 **MetaMorpheus:** unchanged. `dia@1` runs 1.1.16, the release the DDA profiles already run.
 
 **Machine file:** no new key. `dia@1` uses the machine's `"1.1.16"` entry.
 
-**Safe mid-batch?** Yes: swap the pin and its datarepo together, as usual. No DDA search, ingest or bundle changes, and
-`dia@1` is pending, so the batch searches nothing under it. A question that splits by `acquisition`, or gives a group
+**Safe mid-batch?** Yes: swap the pin and its datarepo together, as usual. No DDA search changes, and `dia@1` is
+pending, so the batch searches nothing under it. The ingest path moves to `cs-1.6.0`. A deposit ingested after the swap
+gets a schema 0.0.18 bundle; those ingested before keep their 0.0.17 bundles, which the build serves beside them. A
+question that splits by `acquisition`, or gives a group
 its own `by`, loads only on this release and ingests only with its datarepo: write such a block once both are live,
 since a question the running pin cannot read stops the driver.
 
 **Adopting:** a swap only. The publishes after the swap register every delivered deposit's stage not yet registered,
-50 a publish, so no one-time `differential.register` pass is needed. No bundle id moves.
+50 a publish, so no one-time `differential.register` pass is needed. No stored bundle id moves, and nothing needs
+re-ingesting: the build serves 0.0.17 bundles as written. A deposit ingested or re-ingested on this release gets a new
+bundle id (schema 0.0.18, `cs-1.6.0`). On a search whose rule is not the plain q-value (a PEP or notch rule), that
+re-ingest places sites by the search's own rule (PXR-R86), so its `ptm_sites` can change: a PEP search gains the sites
+of the PSMs its rule accepts.
 
 - **The batch registers each differential stage** (`datarepo run differential.register`, from 1.0.3's catalog format 18).
   - After a deposit's ingest succeeds, it registers the deposit's `06_differential` against the bundle that ingest wrote
