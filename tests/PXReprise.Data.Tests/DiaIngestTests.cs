@@ -192,6 +192,24 @@ public class DiaIngestTests
         Write(path, string.Join("\r\n", output));
     }
 
+    /// <summary>Writes a copy of the table's first row after it, with <paramref name="edit"/>'s changes.</summary>
+    private static void CopyFirst(string path, Action<List<string>, string[]> edit)
+    {
+        var lines = File.ReadAllText(path).Split("\r\n").ToList();
+        var headerAt = lines.FindIndex(l => !l.StartsWith('#'));
+        var copy = lines[headerAt + 1].Split('\t');
+        edit(lines[headerAt].Split('\t').ToList(), copy);
+        lines.Insert(headerAt + 2, string.Join('\t', copy));
+        Write(path, string.Join("\r\n", lines));
+    }
+
+    /// <summary>The roles of the bundle's sources.</summary>
+    private static List<string> SourceRoles(IngestResult result) =>
+        JsonNode.Parse(File.ReadAllText(Path.Combine(result.BundlePath, BundleWriter.ManifestName)))!["sources"]!.AsArray()
+            .Select(s => (string)s!["role"]!).ToList();
+
+    private static JsonNode RecordInput(Folder f) => f.Inputs.Single(i => (string?)i!["role"] == "spectral_library_build_record")!;
+
     /// <summary>Sets one column of the table's first row.</summary>
     private static void SetFirst(string path, string column, string value)
     {
@@ -392,6 +410,111 @@ public class DiaIngestTests
         });
     }
 
+    [TestCase("no record named", "dia_library_record_missing", "names no build record")]
+    [TestCase("a record not on disk", "dia_library_record_missing", "was not found with its recorded sha256")]
+    [TestCase("a record that is not JSON", "dia_library_record_unread", "(none named)")]
+    public void ALibraryRecordThatCannotBeReadIsSaid(string what, string code, string message)
+    {
+        var library = $"run_dia/{Accession}/04_search/library";
+        Action<Folder> edit = what switch
+        {
+            "no record named" => f => f.Inputs.Remove(RecordInput(f)),
+            "a record not on disk" => f => RecordInput(f)["path"] = $"{library}/gone.json",
+            "a record that is not JSON" => f =>
+            {
+                Write(Path.Combine(f.WorkRoot, library, "notes.json"), "built by hand");
+                RecordInput(f)["path"] = $"{library}/notes.json";
+            },
+            _ => throw new ArgumentException(what),
+        };
+        var result = Ingest(Build(edit));
+        Assert.Multiple(() =>
+        {
+            Assert.That((string)Finding(result, code)["message"]!, Does.Contain(message));
+            Assert.That(Table(result, "datasets").Single()["spectral_library_sha256"], Is.EqualTo(LibrarySha), "the library searched is still named");
+        });
+    }
+
+    [TestCase(Dia.PeptideFile, "dia_peptides_missing")]
+    [TestCase(Dia.ProteinGroupFile, "dia_protein_groups_missing")]
+    public void ATableTheSearchDidNotWriteIsSaid(string file, string code)
+    {
+        var result = Ingest(Build(f => File.Delete(Path.Combine(f.Results, file))));
+        Assert.Multiple(() =>
+        {
+            Assert.That(Codes(result), Does.Contain(code));
+            Assert.That(result.RowCounts["precursors"], Is.EqualTo(32), "every precursor is still stored");
+            Assert.That(result.Mismatches, Is.Empty);
+        });
+    }
+
+    [Test]
+    public void AMissingDatabaseOrTaskFileIsSaid()
+    {
+        var result = Ingest(Build(f =>
+        {
+            File.Delete(Path.Combine(f.WorkRoot, "db", "test_contaminants.xml"));
+            f.Inputs.Add(new JsonObject { ["path"] = $"run_dia/{Accession}/04_search/OtherTask.toml", ["root"] = "work_root" });
+        }));
+        Assert.Multiple(() =>
+        {
+            Assert.That((string)Finding(result, "search_database_missing")["message"]!, Does.Contain("test_contaminants.xml"));
+            Assert.That((string)Finding(result, "task_files_missing")["message"]!, Does.Contain("`OtherTask.toml`"));
+            Assert.That(result.RowCounts["precursors"], Is.EqualTo(32));
+        });
+    }
+
+    /// <summary>A row the tables cannot hold as it is: stored without what it lacks, or not stored, and counted in a finding.</summary>
+    [TestCase("a row that names no protein", "dia_precursors_without_accession", "1 precursor row(s) (1 precursor(s)) name no protein", "precursors", 32)]
+    [TestCase("a row with no full sequence", "dia_precursors_unparsed", "1 precursor row(s) of 1 full sequence(s) gave no ProForma", "precursors", 31)]
+    [TestCase("two names of one precursor in one run", "dia_quantities_colliding", "2 precursor quantities are not stored", "quant_values", 31)]
+    public void ARowTheTablesCannotHoldAsItIsIsSaid(string what, string code, string message, string table, long rows)
+    {
+        Action<Folder> edit = what switch
+        {
+            "a row that names no protein" => f => SetFirst(f.Precursors, "Protein Accession", ""),
+            "a row with no full sequence" => f => SetFirst(f.Precursors, "Full Sequence", ""),
+            // UNIMOD:35 under two of the search's names: one ProForma, one precursor, two quantities in one run. Neither is
+            // kept, so the 33 rows store 31 quantities.
+            "two names of one precursor in one run" => f =>
+            {
+                SetFirst(f.Precursors, "Full Sequence", "M[Common Variable:Oxidation on M]AAAK");
+                SetFirst(f.Precursors, "Base Sequence", "MAAAK");
+                CopyFirst(f.Precursors, (header, cells) => cells[header.IndexOf("Full Sequence")] = "M[UniProt:Methionine (R)-sulfoxide on M]AAAK");
+            },
+            _ => throw new ArgumentException(what),
+        };
+        var result = Ingest(Build(edit));
+        Assert.Multiple(() =>
+        {
+            Assert.That((string)Finding(result, code)["message"]!, Does.Contain(message));
+            Assert.That(result.RowCounts[table], Is.EqualTo(rows));
+        });
+    }
+
+    [Test]
+    public void TheSearchsDesignIsKeptAsASource()
+    {
+        var result = Ingest(Build(f =>
+        {
+            Write(Path.Combine(f.Search, "ExperimentalDesign.tsv"),
+                $"FileName\tCondition\tBiorep\tFraction\tTechrep\n{Old1}.raw\tA\t1\t1\t1\n{Old2}.raw\tB\t1\t1\t1\n");
+            f.Inputs.Add(new JsonObject { ["path"] = $"run_dia/{Accession}/04_search/ExperimentalDesign.tsv", ["root"] = "work_root", ["role"] = "experimental_design" });
+        }));
+        Assert.That(SourceRoles(result), Does.Contain("experimental_design"));
+        Assert.That(SourceRoles(_ok), Does.Not.Contain("experimental_design"), "a search that lists none keeps none");
+    }
+
+    [Test]
+    public void AnIngestOfABundleAlreadyStoredWritesNothing()
+    {
+        var folder = Build();
+        var store = Path.Combine(folder.Root, "store");
+        var first = Ingester.Ingest(folder.Manifest, Accession, store, mmSettings: Settings);
+        var again = Ingester.Ingest(folder.Manifest, Accession, store, mmSettings: Settings);
+        Assert.That((first.Skipped, again.Skipped, again.BundleId, again.RowCounts["precursors"]), Is.EqualTo((false, true, first.BundleId, 32L)));
+    }
+
     // --- refusals -------------------------------------------------------------------------------------------------------
 
     [TestCase("a filled quantity kind", "`Quantity State` is filled")]
@@ -399,6 +522,7 @@ public class DiaIngestTests
     [TestCase("a quantity that is no number", "must be finite and above 0")]
     [TestCase("a search cut at 5%", "FilterThreshold is 0.05")]
     [TestCase("a search whose threshold is unknown", "names its FilterThreshold")]
+    [TestCase("a search whose task file is gone", $"(not found: run_dia/{Accession}/04_search/DiaLibrarySearchTask.toml)")]
     [TestCase("a record of another library", "describes a library of sha256 " + "bbbb")]
     [TestCase("no library", "names no input of role spectral_library")]
     [TestCase("a skipped run with rows", "as skipped")]
@@ -415,6 +539,7 @@ public class DiaIngestTests
             "a quantity that is no number" => f => SetFirst(f.Precursors, "Precursor Quantity", "NaN"),
             "a search cut at 5%" => f => Write(f.Task, File.ReadAllText(f.Task).Replace("FilterThreshold = 0.01", "FilterThreshold = 0.05")),
             "a search whose threshold is unknown" => f => Write(f.Task, File.ReadAllText(f.Task).Replace("FilterThreshold = 0.01", "")),
+            "a search whose task file is gone" => f => File.Delete(f.Task),
             "a record of another library" => f => f.RecordDoc["library"]!["sha256"] = new string('b', 64),
             "no library" => f => f.Inputs.Remove(f.Inputs.Single(i => (string?)i!["role"] == "spectral_library")),
             "a skipped run with rows" => f => f.DiaBlock["runs_skipped"] = new JsonObject { [$"{Old2}.raw"] = "calibration failed" },
