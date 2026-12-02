@@ -227,6 +227,31 @@ public class DifferentialEngineTests
         Assert.That(() => Register(bundle, WithSdrf(new string('3', 64))), Throws.TypeOf<RunnerException>().With.Message.Contains("was not computed"));
     }
 
+    /// <summary>The stage names the operator's SDRF <c>corrected_sdrf</c>, and the bundle keeps it as its <c>sdrf</c> source
+    /// (G107): it binds to that source when it is the same file, by name and sha256, and to nothing else (PXR-R95).</summary>
+    [Test]
+    public void ACorrectedSdrfBindsToTheBundlesSdrfSourceWhenItIsTheSameFile()
+    {
+        var bundle = Ingest();
+        var source = ((IEnumerable<object?>)bundle.Manifest["sources"]!).Cast<IReadOnlyDictionary<string, object?>>()
+            .Single(s => (string)s["role"]! == "sdrf");
+        var (name, sha) = (Path.GetFileName((string)source["path"]!), (string)source["sha256"]!);
+        string WithCorrected(string file, string inputSha) => Stage(bundle, edit: s =>
+        {
+            EditJson(Path.Combine(s, DifferentialEngine.ProvenanceFile), p => p["inputs"]!.AsArray().Add(new JsonObject { ["path"] = name, ["sha256"] = sha }));
+            EditJson(Metadata(s), m => m["inputs"]!.AsArray().Add(new JsonObject { ["role"] = "corrected_sdrf", ["file"] = file, ["sha256"] = inputSha }));
+        });
+
+        var artefact = RegisterElsewhere(bundle, WithCorrected(name, sha)).Written.Single();
+        var analysis = ArrowTables.ReadParquet(artefact.TablePath("differential_analyses")!).Rows.Single();
+        Assert.That((IEnumerable<object?>)analysis["bound_roles"]!, Is.EqualTo(new[] { "peptide_quant", "protein_group_quant", "corrected_sdrf" }));
+
+        Assert.That(() => RegisterElsewhere(bundle, WithCorrected(name, new string('4', 64))), Throws.TypeOf<RunnerException>()
+            .With.Message.Contains($"input corrected_sdrf is {name} (4444444444444444), and the bundle has no corrected_sdrf source, and its sdrf source is {name} ({sha[..16]})"));
+        Assert.That(() => RegisterElsewhere(bundle, WithCorrected("other.sdrf.tsv", sha)), Throws.TypeOf<RunnerException>()
+            .With.Message.Contains("input corrected_sdrf is other.sdrf.tsv").And.Message.Contains("not computed from this bundle's files"));
+    }
+
     [Test]
     public void ACellThatDoesNotReadOrAnotherHeaderIsRefused()
     {

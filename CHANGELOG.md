@@ -111,6 +111,12 @@ the PSMs its rule accepts.
   not serve, or one of an older served version registered from the same inputs, which the new registration replaces.
   `build` still refuses two that it finds, such as one copied in by hand. A registration that is "already done" (the
   same folder again) is unchanged. No artefact or row changes.
+- **`datarepo run differential.register` binds a stage's corrected SDRF to the bundle's copy of it** (PXR-R95). A stage
+  run with `--sdrf` names that file `corrected_sdrf`, and the ingest keeps the same file as the bundle's `sdrf` source
+  when the manifest names it as `operator_sdrf`. Up to 1.0.3 the roles never matched, so every such stage was refused,
+  even over a bundle holding the identical file. It now binds when its file name and sha256 are both the bundle's `sdrf`
+  source's. Any other SDRF is still refused, and the refusal names the bundle's. No bundle, artefact or row changes. The
+  batch does not retry a refusal it recorded, so register those stages again once this release is live.
 - **`datarepo build` can serve bundles of an older schema, under the minor rule** (dataRepo's D75, built for the DIA
   ingest). Schema 0.0.17 is listed, so a build serves the 0.0.17 bundles that PXReprise 1.0.0 to 1.0.3 wrote beside
   0.0.18's, with no re-ingest.

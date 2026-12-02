@@ -22,7 +22,8 @@ namespace PXReprise.Runner;
 /// <item>every input the stage recorded is a source of the bundle, by sha256, the search's own <c>provenance.json</c>
 /// (<c>provenance:04_search</c>) among them;</item>
 /// <item>every input an analysis's <c>DifferentialResults.metadata.json</c> names by file is the bundle's source of the
-/// same role, by file name and sha256. An input that names no file is recorded and not bound, and only
+/// same role (for <c>corrected_sdrf</c>, its <c>sdrf</c> source: <see cref="BundleRoleOf"/>), by file name and sha256, or a
+/// file the bundle's search record lists by both. An input that names no file is recorded and not bound, and only
 /// <c>observation_table</c> may (PXR-R85, option A: the table mzLib builds in memory from the peptide file);</item>
 /// <item>each analysis's folder holds the results, decisions and metadata files; the metadata's <c>analysis_id</c> and
 /// <c>row_count</c> and the stage's counts agree with the files, every row names its analysis, and every results row its
@@ -59,6 +60,12 @@ public static class DifferentialEngine
 
     /// <summary>The bundle source the stage's search record must be.</summary>
     public const string SearchProvenanceRole = "provenance:04_search";
+
+    /// <summary>Metadata roles the bundle keeps under another name. The stage's <c>corrected_sdrf</c> is the operator's SDRF,
+    /// which the ingest keeps as the bundle's <c>sdrf</c> source when the manifest names it as <c>operator_sdrf</c> (G107).
+    /// It binds to that source only when it is the same file, by name and sha256 (PXReprise 194, PXR-R95).</summary>
+    private static readonly IReadOnlyDictionary<string, string> BundleRoleOf =
+        new Dictionary<string, string>(StringComparer.Ordinal) { ["corrected_sdrf"] = "sdrf" };
 
     /// <summary>One file of the stage: its path in the folder (with <c>/</c>), where it is on disk, its sha256 and size.</summary>
     public sealed record StageFile(string Path, string Source, string Sha256, long Size);
@@ -300,9 +307,19 @@ public static class DifferentialEngine
                     bound.Add(role);
                     continue;
                 }
+                // A role the bundle keeps under another name binds to that source when it is the same file (PXR-R95).
+                var kept = source.Count == 0 && BundleRoleOf.TryGetValue(role, out var keptAs)
+                    ? sources.Where(s => s.Role == keptAs).ToList() : [];
+                if (kept.Any(s => s.Name == file && s.Sha256 == sha))
+                {
+                    bound.Add(role);
+                    continue;
+                }
                 if (source.Count != 1 || source[0].Sha256 != sha || source[0].Name != file)
-                    throw new RunnerException($"{where}: input {role} is {file} ({sha[..Math.Min(16, sha.Length)]}), and the bundle's "
-                        + (source.Count == 0 ? $"has no {role} source and its search record lists no such output" : $"{role} source is {string.Join(", ", source.Select(s => $"{s.Name} ({s.Sha256[..Math.Min(16, s.Sha256.Length)]})"))}")
+                    throw new RunnerException($"{where}: input {role} is {file} ({Short(sha)}), and the bundle"
+                        + (source.Count > 0 ? $"'s {role} source is {Named(source)}"
+                            : kept.Count > 0 ? $" has no {role} source, and its {BundleRoleOf[role]} source is {Named(kept)}"
+                            : $" has no {role} source and its search record lists no such output")
                         + ", so the analysis was not computed from this bundle's files.");
                 bound.Add(role);
             }
@@ -535,4 +552,11 @@ public static class DifferentialEngine
 
     /// <summary>A Windows or POSIX path's file name, whatever this machine's separator.</summary>
     private static string PathName(string path) => path.Split('/', '\\')[^1];
+
+    /// <summary>A sha256's first 16 characters, as a refusal names it.</summary>
+    private static string Short(string sha) => sha[..Math.Min(16, sha.Length)];
+
+    /// <summary>Sources as a refusal names them: each file name with its short sha256.</summary>
+    private static string Named(IEnumerable<(string Role, string Name, string Sha256)> sources) =>
+        string.Join(", ", sources.Select(s => $"{s.Name} ({Short(s.Sha256)})"));
 }
