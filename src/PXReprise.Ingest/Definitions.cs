@@ -38,7 +38,7 @@ public static partial class Definitions
     [
         Psm1pct, NotchAmbiguous, PsmFdrEngine, IdRate, Mbr, PeptideIntensity, ProteinIntensity,
         ProteinSpectralCount, Occupancy, PeptideCount1pct, ProteinGroupCount1pct, Ms2Count, RunMinutes,
-        PrecursorCount, ContamPsmShare, ContamIntensityShare, TmtPeptide, TmtProtein,
+        PrecursorCount, ContamPsmShare, ContamIntensityShare, TmtPeptide, TmtProtein, DiaPrecursor,
         .. PxrepriseTwins.Values,
         Psm1pctRun, PeptideCount1pctRun, ProteinGroupCount1pctRun, .. PxrepriseRunCounts,
     ]);

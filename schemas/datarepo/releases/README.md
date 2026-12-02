@@ -22,15 +22,16 @@ A version is here when a datarepo release carried it:
 - 0.0.2 and 0.0.3 were carried by the first releases (0.2.x and 0.3.x, 2026-09-19). The ageing project's corpus release
   v0.1 records schema 0.0.3.
 - 0.0.4 to 0.0.16 were each carried by at least one dated release in `docs/data/CHANGELOG.md` (0.2.0 to 1.4.5).
+- 0.0.17 was carried by PXReprise 1.0.0 to 1.0.3 (2026-11-26 to 2026-11-28). It was frozen from its text at PXReprise's
+  `v1.0.0` tag, which is byte for byte its text at `v1.0.3`, by the change that moved the working schema to 0.0.18 (the
+  DIA ingest). It is the first version listed in `SchemaContract.ServedOlder`.
 
 Each file is the text at the last commit that carried that version number. Where a release tag exists, that text is byte for
-byte the text at the version's last tag: v0.32.0 for 0.0.13, v1.0.0 for 0.0.14, v1.3.6 for 0.0.15, v1.4.5 for 0.0.16.
+byte the text at the version's last tag: v0.32.0 for 0.0.13, v1.0.0 for 0.0.14, v1.3.6 for 0.0.15, v1.4.5 for 0.0.16 (the
+tags of smith-chem-wisc/dataRepo, before the code moved here), and PXReprise's v1.0.3 for 0.0.17.
 
 Left out:
-- 0.0.1 was never released;
-- 0.0.17, released with PXReprise 1.0.0 (2026-11-26), is still the working version. `FrozenSchemaTests` refuses a frozen
-  copy of the working version, so 0.0.17 is frozen here, from its text at the `v1.0.0` tag, by the first change that moves
-  the working schema to 0.0.18.
+- 0.0.1 was never released.
 
 | version | from commit | study layer version |
 |---|---|---|
@@ -49,3 +50,4 @@ Left out:
 | 0.0.14 | `1977a07` | 0.5.0 |
 | 0.0.15 | `233d687` | 0.5.0 |
 | 0.0.16 | `1b16b7b` | 0.6.0 |
+| 0.0.17 | `183736c` | 0.7.0 |

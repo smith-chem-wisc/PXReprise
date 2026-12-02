@@ -19,19 +19,27 @@ The batch registers each deposit's differential stage in the store itself, so th
 step. A question can split a deposit by acquisition, and give a split group its own `by`. And the engine has a DIA
 search mode: the `dia@1` profile, on MetaMorpheus 1.1.16's DIA library search, which `pxreprise search` runs by hand;
 the batch does not route DIA deposits to it yet. `pxreprise library dia` builds a DIA library's targets from a spectral
-library chain; their decoys wait for a recipe that passes dia's benchmark.
+library chain; their decoys wait for a recipe that passes dia's benchmark. datarepo ingests a DIA library search (schema
+0.0.18, ingest path `cs-1.6.0`), and still serves the 0.0.17 bundles that 1.0.0 to 1.0.3 wrote.
 
 **MetaMorpheus:** unchanged. `dia@1` runs 1.1.16, the release the DDA profiles already run.
 
 **Machine file:** no new key. `dia@1` uses the machine's `"1.1.16"` entry.
 
-**Safe mid-batch?** Yes: swap the pin and its datarepo together, as usual. No DDA search, ingest or bundle changes, and
-`dia@1` is pending, so the batch searches nothing under it. A question that splits by `acquisition`, or gives a group
-its own `by`, loads only on this release and ingests only with its datarepo: write such a block once both are live,
-since a question the running pin cannot read stops the driver.
+**Safe mid-batch?** Yes: swap the pin and its datarepo together, as usual. No DDA search changes, and `dia@1` is
+pending, so the batch searches nothing under it. The ingest path moves to `cs-1.6.0`. A deposit ingested after the swap
+gets a schema 0.0.18 bundle; those ingested before keep their 0.0.17 bundles, which the build serves beside them. A
+question that splits by `acquisition`, or gives a group its own `by`, loads only on this release and ingests only with
+its datarepo: write such a block once both are live, since a question the running pin cannot read stops the driver.
 
 **Adopting:** a swap only. The publishes after the swap register every delivered deposit's stage not yet registered,
-50 a publish, so no one-time `differential.register` pass is needed. No bundle id moves.
+50 a publish, so no one-time `differential.register` pass is needed. No stored bundle id moves, and nothing needs
+re-ingesting: the build serves 0.0.17 bundles as written. A deposit ingested or re-ingested on this release gets a new
+bundle id (schema 0.0.18, `cs-1.6.0`). On a search whose rule is not the plain q-value (a PEP or notch rule), that
+re-ingest places sites by the search's own rule (PXR-R86), so its `ptm_sites` change. A notch-rule search (212 of the
+220 served deposits) loses the sites that only PSMs rejected on their notch supported: its modified peptidoforms with a
+site-placing PSM fall by 1.5% (dataRepo's count over the served PSMs, a bound on sites). A PEP search gains the sites of
+the PSMs its rule accepts.
 
 - **The batch registers each differential stage** (`datarepo run differential.register`, from 1.0.3's catalog format 18).
   - After a deposit's ingest succeeds, it registers the deposit's `06_differential` against the bundle that ingest wrote
@@ -104,7 +112,8 @@ since a question the running pin cannot read stops the driver.
   `build` still refuses two that it finds, such as one copied in by hand. A registration that is "already done" (the
   same folder again) is unchanged. No artefact or row changes.
 - **`datarepo build` can serve bundles of an older schema, under the minor rule** (dataRepo's D75, built for the DIA
-  ingest). Nothing changes until a schema version is listed as served, and none is yet.
+  ingest). Schema 0.0.17 is listed, so a build serves the 0.0.17 bundles that PXReprise 1.0.0 to 1.0.3 wrote beside
+  0.0.18's, with no re-ingest.
   - Only a version whose changes since are all additions (a table, a column that may be NULL, an enum value) can be
     listed. A test diffs its frozen copy against the working schema and fails on anything else.
   - A bundle of a listed version is served with no re-ingest. A column it lacks reads NULL, a table it lacks holds none
@@ -113,6 +122,31 @@ since a question the running pin cannot read stops the driver.
   - Engine artefacts of a listed version are served under the same rule when every core table they wrote is unchanged
     since. A re-run of the same engine on the same inputs under a newer schema replaces the older artefact.
   - The ptmQtl engines read a bundle of a listed version too.
+- **Schema 0.0.18 and ingest path `cs-1.6.0`** (the DIA ingest, dataRepo's G158 (b)). Every change from 0.0.17 is an
+  addition, so 0.0.17 is frozen in `schemas/datarepo/releases/` and its bundles are served (above). A bundle written
+  now hashes 0.0.18 and `cs-1.6.0`, so its id is not the id 1.0.3 wrote for the same inputs.
+  - **`datarepo ingest` reads a DIA library search** (`acquisition: DIA`, MetaMorpheus 1.1.16's `AllDia*` tables).
+    The bundle has LFQ's shape:
+    - a new `precursors` table, one row per run and precursor, with its run and global q-values and its retention
+      times;
+    - each filled `Precursor Quantity` in `quant_values` (`feature_type = precursor`, QuantProject's `DEF-DIA-PREC`
+      v3.38), with `detection_type` NULL;
+    - peptidoforms from both tables, with the new `peptide_q_value`;
+    - protein groups and proteins as for DDA, and sites from the passing precursors, as the library placed them;
+    - the library's name and sha256 on `datasets`, the search's rule `dia_q_value`, and the build record, calibration
+      tables and design copied as sources.
+  - **No PSMs, fragment ions or occupancy in a DIA bundle.** The search writes no PSMs, and occupancy comes only from
+    MetaMorpheus's DIA writer.
+  - **Refused:**
+    - a DIA search cut at another threshold than 0.01;
+    - a library build record that describes another file than the one searched;
+    - a filled `Quantity State`, `Quantity Floor` or `MS1 Quantity` cell, since they have no column yet;
+    - a run with rows that the provenance lists as skipped, or a run with none that it does not list;
+    - a folder that disagrees with the entry's `acquisition`.
+  - **A DDA PSM places sites when it passes the search's own rule** (PXR-R86), not the plain q-value. A notch-rule
+    search's PSMs rejected on their notch no longer place sites, and a PEP search's accepted PSMs gain theirs.
+  - **`runs.source_repository`** (PXR-R87) names the archive the files came from (PRIDE when the fetch manifest names
+    none). A searched file's checksums are found by its name whatever PRIDE's category for it.
 - **A split by `acquisition`, and a group's own `by`** (`[splits]`; aging's G162, for two MassIVE deposits).
   - `by = "acquisition"`: the deposit's runs differ in acquisition (DDA and DIA, or MS2 and SPS-MS3 reporter scans), each
     group searched on its own. PXD052072 acquired each TMT fraction twice, with SPS-MS3 and with MS2 reporter scans, which

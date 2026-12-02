@@ -49,8 +49,12 @@ public sealed class BundleWriter(string store, string datasetId, string? ingestP
     /// below 0.01, not mzLib's <c>ChooseTier</c> (D55): <c>datasets.confidence_rule</c> takes <c>q_value_and_notch</c> for
     /// every search up to 1.1.14, <c>peptidoform_ions</c> keeps the rows that rule passes, and D55's two findings give way
     /// to <c>confidence_rule_partly_trained</c>.
+    /// cs-1.6.0 (schema 0.0.18, dataRepo G158 (b)): a DIA library search's tables (<c>precursors</c>, precursor quantities,
+    /// <c>peptidoforms.peptide_q_value</c>, the library on <c>datasets</c>); PXR-R86, a DDA PSM places sites when it passes
+    /// the search's own rule, not the plain q-value; PXR-R87, <c>runs.source_repository</c>; a searched file's checksums
+    /// by its name whatever its PRIDE category.
     /// </remarks>
-    public const string IngesterVersion = "cs-1.5.0";
+    public const string IngesterVersion = "cs-1.6.0";
 
     /// <summary>QPX release the column names are written against (D4). Provisional (G13).</summary>
     public const string QpxVersion = "unpinned";
