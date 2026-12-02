@@ -13,10 +13,12 @@ One release holds the engine (`pxreprise`) and `datarepo`, under one version, fo
 A new version of the engine never changes a finished result. Methods live in versioned profiles
 (`label-free-dda@2`), and every result's `provenance.json` records the PXReprise version that made it.
 
-## Unreleased
+## 1.1.0 (2026-12-02)
 
 The batch registers each deposit's differential stage in the store itself, so the catalog serves it with no operator's
-step. A question can split a deposit by acquisition, and give a split group its own `by`. And the engine has a DIA
+step, and `differential.register` now binds a stage run with a corrected SDRF to the bundle's identical copy of that
+SDRF (PXR-R95). `pxreprise fetch --repository massive` fetches a deposit that MassIVE hosts. A question can split a
+deposit by acquisition, and give a split group its own `by`. And the engine has a DIA
 search mode: the `dia@1` profile, on MetaMorpheus 1.1.16's DIA library search, which `pxreprise search` runs by hand;
 the batch does not route DIA deposits to it yet. `pxreprise library dia` builds a DIA library's targets from a spectral
 library chain; their decoys wait for a recipe that passes dia's benchmark. datarepo ingests a DIA library search (schema
@@ -33,7 +35,9 @@ question that splits by `acquisition`, or gives a group its own `by`, loads only
 its datarepo: write such a block once both are live, since a question the running pin cannot read stops the driver.
 
 **Adopting:** a swap only. The publishes after the swap register every delivered deposit's stage not yet registered,
-50 a publish, so no one-time `differential.register` pass is needed. No stored bundle id moves, and nothing needs
+50 a publish, so no one-time `differential.register` pass is needed. That includes each stage 1.0.3 refused only
+because it read a corrected SDRF the bundle holds as its `sdrf` source (PXR-R95; six on aging), since an operator's
+refusal is not recorded in `state.json`. No stored bundle id moves, and nothing needs
 re-ingesting: the build serves 0.0.17 bundles as written. A deposit ingested or re-ingested on this release gets a new
 bundle id (schema 0.0.18, `cs-1.6.0`). On a search whose rule is not the plain q-value (a PEP or notch rule), that
 re-ingest places sites by the search's own rule (PXR-R86), so its `ptm_sites` change. A notch-rule search (212 of the
