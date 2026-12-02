@@ -5,9 +5,9 @@ ingested, a catalog built, a public site written, and an agent able to ask it qu
 small example instance that ships in this repository (`tests/datarepo-instance/`), so you need no real
 data and no search run of your own.
 
-Every command and every line of output below was run on this example with datarepo 1.0.3. Long
+Every command and every line of output below was run on this example with datarepo 1.1.0. Long
 paths are shortened to `…`, and long lines are wrapped. On Windows the paths print with `\`. The ids
-are content hashes, so on 1.0.3 you should get the same ones; on another version they will differ (a
+are content hashes, so on 1.1.0 you should get the same ones; on another version they will differ (a
 later section says why).
 
 **Words used here.**
@@ -35,21 +35,21 @@ test file paths (without it the checkout can fail with "Filename too long"); it 
 elsewhere:
 
 ```bash
-git clone -c core.longpaths=true --depth 1 --branch v1.0.3 https://github.com/smith-chem-wisc/PXReprise.git PXReprise-src
+git clone -c core.longpaths=true --depth 1 --branch v1.1.0 https://github.com/smith-chem-wisc/PXReprise.git PXReprise-src
 ```
 
 Then download the release for your machine from the
-[v1.0.3 release](https://github.com/smith-chem-wisc/PXReprise/releases/tag/v1.0.3), unpack it, and
+[v1.1.0 release](https://github.com/smith-chem-wisc/PXReprise/releases/tag/v1.1.0), unpack it, and
 put its `datarepo` folder on your `PATH` for this session. The archive holds two folders,
 `pxreprise` and `datarepo`:
 
 | Machine | Commands |
 |---|---|
-| Linux x64 | `curl -LO https://github.com/smith-chem-wisc/PXReprise/releases/download/v1.0.3/pxreprise-1.0.3-linux-x64.tar.gz`<br>`tar -xzf pxreprise-1.0.3-linux-x64.tar.gz`<br>`export PATH="$PWD/datarepo:$PATH"` |
-| macOS, Apple silicon | as Linux, with `pxreprise-1.0.3-osx-arm64.tar.gz` |
-| macOS, Intel | as Linux, with `pxreprise-1.0.3-osx-x64.tar.gz` |
-| Windows, PowerShell | `Invoke-WebRequest https://github.com/smith-chem-wisc/PXReprise/releases/download/v1.0.3/pxreprise-1.0.3-win-x64.zip -OutFile pxreprise-1.0.3-win-x64.zip`<br>`Expand-Archive pxreprise-1.0.3-win-x64.zip -DestinationPath .`<br>`$env:Path = "$PWD\datarepo;" + $env:Path` |
-| Windows, Git Bash | `curl -LO` the `win-x64.zip` as above, `unzip pxreprise-1.0.3-win-x64.zip`, then `export PATH="$PWD/datarepo:$PATH"` |
+| Linux x64 | `curl -LO https://github.com/smith-chem-wisc/PXReprise/releases/download/v1.1.0/pxreprise-1.1.0-linux-x64.tar.gz`<br>`tar -xzf pxreprise-1.1.0-linux-x64.tar.gz`<br>`export PATH="$PWD/datarepo:$PATH"` |
+| macOS, Apple silicon | as Linux, with `pxreprise-1.1.0-osx-arm64.tar.gz` |
+| macOS, Intel | as Linux, with `pxreprise-1.1.0-osx-x64.tar.gz` |
+| Windows, PowerShell | `Invoke-WebRequest https://github.com/smith-chem-wisc/PXReprise/releases/download/v1.1.0/pxreprise-1.1.0-win-x64.zip -OutFile pxreprise-1.1.0-win-x64.zip`<br>`Expand-Archive pxreprise-1.1.0-win-x64.zip -DestinationPath .`<br>`$env:Path = "$PWD\datarepo;" + $env:Path` |
+| Windows, Git Bash | `curl -LO` the `win-x64.zip` as above, `unzip pxreprise-1.1.0-win-x64.zip`, then `export PATH="$PWD/datarepo:$PATH"` |
 
 Unpack a `.tar.gz` with `tar`, which keeps the programs' executable bit. On macOS, an archive
 downloaded with a browser is quarantined and the program is refused as unverified; `curl` does not
@@ -64,7 +64,7 @@ datarepo doctor
 ```
 
 ```
-datarepo 1.0.3  schema 0.0.18
+datarepo 1.1.0  schema 0.0.18
   runtime          .NET 10.0.10
   mzLib            1.0.601.0
   parquet          ParquetSharp 24.0.0.0
@@ -74,7 +74,7 @@ datarepo 1.0.3  schema 0.0.18
 ready
 ```
 
-Check that the first line says `datarepo 1.0.3`. If it names another version, another `datarepo`
+Check that the first line says `datarepo 1.1.0`. If it names another version, another `datarepo`
 (an older install, such as a dataRepo 1.x release or the Python package) is earlier on your `PATH`
 and answering instead, and
 every id below will differ; repeat the `PATH` step, or call the program by its path.
@@ -179,7 +179,7 @@ datarepo publish manifest.yaml --site site --title "Example repository" --purpos
 
 ```
 catalog  …/example-instance/catalog.duckdb
-  id       f37080df99e65386
+  id       5ee46a191033c1a7
   dataset  PXD999999    bundle 72048aa7fa8d7c27
   pride    0 of 1 deposit(s) have a fetched PRIDE record; `datarepo pride --store …/example-instance/store` fetches the rest
   note     logs.resolve_genes coverage (databases with an artefact): 0 of 1; no artefact for 89fb8c7a1140 (PXD999999)
@@ -194,7 +194,7 @@ catalog  …/example-instance/catalog.duckdb
   checks   71 run, all passed
   timing   tables 0.4 s, derived: sample names 0.0 s, …
 site     site
-  catalog  f37080df99e65386
+  catalog  5ee46a191033c1a7
   wrote    36 files, 1 dataset page
   skipped  croissant.json: no --data-url: a Croissant file describes downloadable files, …
   skipped  robots.txt: no --base-url: both need the site's absolute address
@@ -282,8 +282,8 @@ datarepo mcp --catalog catalog.duckdb --check
 
 ```
 catalog  catalog.duckdb
-  id       f37080df99e65386
-  built    … by datarepo 1.0.3
+  id       5ee46a191033c1a7
+  built    … by datarepo 1.1.0
   dataset  PXD999999           58 PSMs at 1%
   tools    datarepo_describe, datarepo_search, datarepo_sql
   empty    56 table(s) present with no rows
