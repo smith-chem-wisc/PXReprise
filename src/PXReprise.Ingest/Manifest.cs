@@ -61,6 +61,7 @@ public sealed record DatasetEntry
         ["tissue"] = "the deposit's runs come from different tissues (a group may also be one sex), each searched on its own, so protein inference and site localisation stay within a tissue",
         ["plex"] = "the deposit's runs come from several isobaric plexes (TMT or iTRAQ sets) of one design, each searched on its own because the deposit is too large to search whole",
         ["acquisition"] = "the deposit's runs differ in acquisition (DDA and DIA, or MS2 and SPS-MS3 reporter scans), each searched on its own",
+        ["cohort"] = "the deposit holds separate experiments on different animals or donors (e.g. a surgery study and an age study), each searched and compared on its own, never with each other",
     };
 
     /// <summary>The uses a <c>restrictions</c> entry may name, each with what it rules out.</summary>

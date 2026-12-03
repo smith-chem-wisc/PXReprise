@@ -13,6 +13,31 @@ One release holds the engine (`pxreprise`) and `datarepo`, under one version, fo
 A new version of the engine never changes a finished result. Methods live in versioned profiles
 (`label-free-dda@2`), and every result's `provenance.json` records the PXReprise version that made it.
 
+## Unreleased
+
+A question can split a deposit by cohort: separate experiments on different animals or donors that one deposit holds.
+
+**MetaMorpheus:** unchanged (1.1.16).
+
+**Machine file:** no new key.
+
+**Safe mid-batch?** Yes: swap the pin and its datarepo together, as usual. A question that splits by `cohort` loads only
+on this release and ingests only with its datarepo: write such a block once both are live, since a question the running
+pin cannot read stops the driver.
+
+**Adopting:** a swap only. No stored bundle id moves: `split_reason` is not content.
+
+- **A deposit can be split by cohort** (`[splits.<acc>] by = "cohort"`; aging PXR-A241, 2026-12-03). It is for a deposit
+  that holds separate experiments on different animals or donors. Searched whole, its groups would be compared across the
+  experiments.
+  - PXD035171 is an ovariectomy study (eight mice at 14 months, ovariectomy or sham) and a young-against-old study (six
+    mice, 4 or 24 months). It has one species, one tissue and one acquisition method, so none of the other reasons is
+    true. One search would publish four comparisons across the two studies.
+  - Each group names its raw files with `include_files`, as for any split, and gets its own search, statistics and bundle.
+  - `cohort` is the engine's eighth reason (`SplitGroup.Reasons`) and datarepo's (`DatasetEntry.SplitReasons`).
+  - The catalog's descriptions name it from that list.
+  - A datarepo from 1.1.0 or earlier refuses `split_reason: cohort` at ingest.
+
 ## 1.1.0 (2026-12-02)
 
 The batch registers each deposit's differential stage in the store itself, so the catalog serves it with no operator's
