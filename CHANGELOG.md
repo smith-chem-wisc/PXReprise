@@ -15,7 +15,9 @@ A new version of the engine never changes a finished result. Methods live in ver
 
 ## Unreleased
 
-A question can split a deposit by cohort: separate experiments on different animals or donors that one deposit holds.
+A question can split a deposit by cohort: separate experiments on different animals or donors that one deposit holds. The
+differential stage takes a corrected SDRF that regroups a TMT search's files into the deposit's plexes, so a fractionated
+deposit searched with one plex per file gets its statistics from the stored search.
 
 **MetaMorpheus:** unchanged (1.1.16).
 
@@ -37,6 +39,21 @@ pin cannot read stops the driver.
   - `cohort` is the engine's eighth reason (`SplitGroup.Reasons`) and datarepo's (`DatasetEntry.SplitReasons`).
   - The catalog's descriptions name it from that list.
   - A datarepo from 1.1.0 or earlier refuses `split_reason: cohort` at ingest.
+- **`pxreprise differential --sdrf` takes a corrected SDRF that regroups the plexes** (QuantProject PXR-T38, 2026-12-03).
+  Until now it refused any change but `Sample Type`.
+  - Keele 2023 (PXD034029) was searched with one plex per file: 240 files that are 20 plexes of 12 fractions. Its
+    statistics come from the stored search with the corrected SDRF; no re-search.
+  - **Why the stored search is enough:** the stage reads each PSM's reporter values per file and groups channels into
+    plexes itself, and MetaMorpheus normalizes nothing by plex. So a (file, channel)'s values are the same whatever plex
+    the design puts it in.
+  - **Still refused:** a corrected SDRF that adds or leaves out a (file, channel), since the stored values would not cover
+    it. Every other column may change: plex, sample name, condition, replicates, fraction and `Sample Type`.
+  - **The stage analyses the corrected rows,** not the search's with the sample type copied in. Its `provenance.json`
+    records, under `corrected_sdrf`, which columns changed in how many channels (`changed`) and the plexes before and
+    after (`plexes`).
+  - **The individuals come from the corrected SDRF** (`individuals.source` = `corrected_sdrf`), since it is the design
+    analysed. A stage run before with `--sdrf`, whose search's SDRF named no individual but whose corrected SDRF does,
+    took none; run again on this release, it fits the individual's random intercept.
 
 ## 1.1.0 (2026-12-02)
 
