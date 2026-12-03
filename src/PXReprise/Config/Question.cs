@@ -229,10 +229,13 @@ public sealed record SplitGroup(string Accession, string Group, string By, strin
     /// groups, 1.9 TB), searched one plex or set of plexes at a time because it is too large to search whole. Calling such a
     /// split <c>tissue</c> would write an untrue <c>split_reason</c>. <c>acquisition</c> (2026-11-29, aging G162): runs that
     /// differ in how they were acquired, DDA and DIA (PXD070000) or MS2 and SPS-MS3 reporter scans of the same fractions
-    /// (PXD052072), which are never quantified together. Only <c>species</c> changes what a group must state; the
+    /// (PXD052072), which are never quantified together. <c>cohort</c> (2026-12-03, aging PXR-A241): groups of different
+    /// animals or donors, run as separate experiments that one deposit holds, which must not be compared with each other
+    /// (PXD035171: an ovariectomy study at 14 months and a young-against-old study, the same species, tissue and method).
+    /// No other reason is true of such a deposit. Only <c>species</c> changes what a group must state; the
     /// others are reasons, written to the manifest's <c>split_reason</c>, whose list datarepo keeps too
     /// (<c>DatasetEntry.SplitReasons</c>).</remarks>
-    public static readonly IReadOnlyList<string> Reasons = new[] { "species", "enrichment", "label", "chemistry", "tissue", "plex", "acquisition" };
+    public static readonly IReadOnlyList<string> Reasons = new[] { "species", "enrichment", "label", "chemistry", "tissue", "plex", "acquisition", "cohort" };
 
     public string Key => SearchKey.Of(Accession, Group);
 

@@ -103,8 +103,8 @@ public class SplitAcquisitionTests
     {
         string blocks = Blocks();
         string Refused(string body) => Assert.Throws<ConfigException>(() => Load(body))!.Message;
-        Assert.That(Refused(blocks.Replace("[splits.PXD070000.dia]\nby = \"acquisition\"", "[splits.PXD070000.dia]\nby = \"cohort\"")),
-            Does.Contain("splits.PXD070000.dia.by must be one of species, enrichment, label, chemistry, tissue, plex, acquisition (got 'cohort')"));
+        Assert.That(Refused(blocks.Replace("[splits.PXD070000.dia]\nby = \"acquisition\"", "[splits.PXD070000.dia]\nby = \"region\"")),
+            Does.Contain("splits.PXD070000.dia.by must be one of species, enrichment, label, chemistry, tissue, plex, acquisition, cohort (got 'region')"));
         // A group split off by species names its species, whatever the deposit's by; the other groups need none.
         Assert.That(Refused(blocks.Replace("[splits.PXD070000.dia]\nby = \"acquisition\"", "[splits.PXD070000.dia]\nby = \"species\"")),
             Does.Contain("splits.PXD070000.dia: a split by species names each group's species"));
