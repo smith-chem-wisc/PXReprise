@@ -179,17 +179,26 @@ public static class DifferentialStage
     /// plex (155), so a (file, channel)'s stored values are the same whatever plex the design puts it in: the stage given the
     /// corrected design computes what a search run with it would. A design that adds or leaves out a (file, channel) is not
     /// covered by the stored values.
+    /// <para>The condition is built from <paramref name="conditionColumns"/>, the search's, when the corrected SDRF has every
+    /// one of them, so a correction of a curated design keeps its conditions. Otherwise, or when none is given (the caller
+    /// gives none for a search the engine's default designed: one group, <c>factor value[group]</c> = <c>all</c>), from the
+    /// corrected SDRF's own factor value columns, as mzLib chooses them (AGING-D19: age, treatment).</para>
     /// </summary>
-    /// <returns>The rows to analyse: the corrected design's, under the search's file names and in the search's order; and,
-    /// per column, how many (file, channel)s the correction changed.</returns>
+    /// <returns>The rows to analyse: the corrected design's, under the search's file names and in the search's order; per
+    /// column, how many (file, channel)s the correction changed; and the columns the condition was built from, with where
+    /// they came from (<c>search</c> or <c>corrected_sdrf</c>).</returns>
     /// <exception cref="UsageException">The SDRF gives no design, or a design that adds or leaves out a (file, channel).</exception>
-    internal static (List<TmtRow> Rows, SortedDictionary<string, int> Changed) CorrectedDesign(string correctedSdrf,
-        IReadOnlyList<TmtRow> searchRows, string kit, IReadOnlyList<string>? conditionColumns, string writeTo)
+    internal static (List<TmtRow> Rows, SortedDictionary<string, int> Changed, IReadOnlyList<string> ConditionColumns, string ConditionSource)
+        CorrectedDesign(string correctedSdrf, IReadOnlyList<TmtRow> searchRows, string kit, IReadOnlyList<string>? conditionColumns, string writeTo)
     {
         // The SDRF names the raw files; the search's design names the calibrated ones it read.
         var searched = searchRows.Select(r => Normalize(r.File)).Distinct(StringComparer.OrdinalIgnoreCase).Select(s => s + ".raw").ToList();
         string none = Path.Combine(Path.GetDirectoryName(writeTo)!, "no-deposit-sdrfs");
-        var d = Search.DesignStage.FindIsobaric(none, searched, correctedSdrf, conditionColumns, kit, out var rec);
+        // Run has checked that the file exists.
+        var header = string.Concat(File.ReadLines(correctedSdrf).Take(1)).TrimStart('﻿').TrimEnd('\r').Split('\t')
+            .Select(h => h.Trim()).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        bool searchs = conditionColumns is { Count: > 0 } && conditionColumns.All(header.Contains);
+        var d = Search.DesignStage.FindIsobaric(none, searched, correctedSdrf, searchs ? conditionColumns : null, kit, out var rec);
         if (d is null)
             throw new UsageException($"--sdrf {correctedSdrf} gives no channel design: "
                 + string.Join(" | ", rec["sdrfs_refused"]?.AsArray().SelectMany(x => x!["refusals"]!.AsArray()).Select(x => x!.GetValue<string>()) ?? []));
@@ -223,7 +232,8 @@ public static class DifferentialStage
                      })
                 if (!same) changed[name] = changed.GetValueOrDefault(name) + 1;
         }
-        return (searchRows.Select(s => byKey[Key(s)] with { File = s.File }).ToList(), changed);
+        return (searchRows.Select(s => byKey[Key(s)] with { File = s.File }).ToList(), changed, d.ConditionColumns.ToList(),
+            searchs ? "search" : "corrected_sdrf");
     }
 
     /// <summary>A table's file cell without its folder, whichever separator it was written with (CI runs on Linux).</summary>
@@ -492,9 +502,12 @@ public static class DifferentialStage
             if (correctedSdrf is not null)
             {
                 string written = Path.Combine(outDir, CorrectedDesignFileName);
-                var columns = searchProv["experimental_design"]?["condition_columns"]?.AsArray().Select(x => x!.GetValue<string>()).ToList();
+                // The engine's default design puts every channel in one group: its column says nothing of the deposit, so a
+                // corrected SDRF of a default-designed search builds its condition from its own factors (AGING-D19).
+                var columns = searchProv["experimental_design"]?["source"]?.GetValue<string>() == Search.DesignStage.DefaultSource ? null
+                    : searchProv["experimental_design"]?["condition_columns"]?.AsArray().Select(x => x!.GetValue<string>()).ToList();
                 int searchPlexes = Plexes(rows);
-                (rows, var changed) = CorrectedDesign(correctedSdrf, rows, kit, columns, written);
+                (rows, var changed, var conditionColumns, string conditionSource) = CorrectedDesign(correctedSdrf, rows, kit, columns, written);
                 // The corrected SDRF is the design analysed, so it names the individuals too (210: Keele's 20 mice, each in
                 // every tissue's plex).
                 _individualsSdrf = Path.GetFullPath(correctedSdrf);
@@ -507,6 +520,9 @@ public static class DifferentialStage
                     // 210: which columns the correction changed, in how many (file, channel)s, and the plexes before and after.
                     ["changed"] = new JsonObject(changed.Select(kv => KeyValuePair.Create(kv.Key, (JsonNode?)kv.Value))),
                     ["plexes"] = new JsonObject { ["search"] = searchPlexes, ["corrected"] = Plexes(rows) },
+                    // The columns the condition was built from: the search's, or the corrected SDRF's own when it lacks them.
+                    ["condition_columns"] = new JsonArray(conditionColumns.Select(c => (JsonNode?)c).ToArray()),
+                    ["condition_columns_from"] = conditionSource,
                 };
                 inputs.Add(Role("corrected_sdrf", correctedSdrf));
             }

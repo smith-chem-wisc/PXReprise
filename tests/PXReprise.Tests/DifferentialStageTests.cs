@@ -396,19 +396,22 @@ public class DifferentialStageTests
     /// <summary>
     /// A TMT10 SDRF of one plex in two fractions, f1.raw and f2.raw: <paramref name="typeOf"/> gives each channel's sample
     /// type, <paramref name="conditionOf"/> its condition (131N a pooled standard, 12x A, the rest B, by default), and
-    /// <paramref name="individualOf"/>, when given, its <c>characteristics[individual]</c>.
+    /// <paramref name="individualOf"/>, when given, its <c>characteristics[individual]</c>. <paramref name="factors"/>, when
+    /// given, replaces the one <c>factor value[condition]</c> column with its own factor columns.
     /// </summary>
     private static string CorrectedSdrf(string dir, string name, Func<string, string> typeOf, Func<string, string>? conditionOf = null,
-        Func<string, string>? individualOf = null)
+        Func<string, string>? individualOf = null, (string Column, Func<string, string> ValueOf)[]? factors = null)
     {
         conditionOf ??= c => c == "131N" ? "internal pooled standard" : c.StartsWith("12", StringComparison.Ordinal) ? "A" : "B";
+        factors ??= new[] { ("factor value[condition]", conditionOf) };
         var lines = new List<string> { "source name\tcharacteristics[organism]\tcharacteristics[biological replicate]\tcharacteristics[sample type]"
             + (individualOf is null ? "" : "\tcharacteristics[individual]")
-            + "\tassay name\tcomment[label]\tcomment[data file]\tcomment[technical replicate]\tcomment[fraction identifier]\tfactor value[condition]" };
+            + "\tassay name\tcomment[label]\tcomment[data file]\tcomment[technical replicate]\tcomment[fraction identifier]\t"
+            + string.Join('\t', factors.Select(f => f.Column)) };
         foreach (var (file, fraction) in new[] { ("f1.raw", 1), ("f2.raw", 2) })
             for (int c = 0; c < Tmt10.Length; c++)
                 lines.Add($"s{Tmt10[c]}\tMus musculus\t{c + 1}\t{typeOf(Tmt10[c])}" + (individualOf is null ? "" : $"\t{individualOf(Tmt10[c])}")
-                          + $"\trun {fraction}\tTMT{Tmt10[c]}\t{file}\t1\t{fraction}\t{conditionOf(Tmt10[c])}");
+                          + $"\trun {fraction}\tTMT{Tmt10[c]}\t{file}\t1\t{fraction}\t" + string.Join('\t', factors.Select(f => f.ValueOf(Tmt10[c]))));
         return TestSupport.WriteFile(dir, name, string.Join('\n', lines) + "\n");
     }
 
@@ -439,6 +442,7 @@ public class DifferentialStageTests
         Assert.That(r["corrected_sdrf"]!["references"]!.AsArray().Select(x => x!.GetValue<string>()), Is.EqualTo(new[] { "f1 131N", "f2 131N" }));
         Assert.That(r["corrected_sdrf"]!["changed"]!.ToJsonString(), Is.EqualTo("""{"Sample Type":2}"""), "131N in each file, and nothing else");
         Assert.That(r["corrected_sdrf"]!["plexes"]!.ToJsonString(), Is.EqualTo("""{"search":1,"corrected":1}"""));
+        Assert.That(r["corrected_sdrf"]!["condition_columns_from"]!.GetValue<string>(), Is.EqualTo("search"), "it has the search's column, so keeps it");
         Assert.That(File.Exists(Path.Combine(outDir, DifferentialStage.CorrectedDesignFileName)), Is.True);
 
         // A condition may change too now, and is analysed as corrected (126 moved from A to B).
@@ -484,6 +488,73 @@ public class DifferentialStageTests
         var roles = JsonNode.Parse(File.ReadAllText(Path.Combine(outDir, DifferentialStage.IsobaricFolder, "DifferentialResults.metadata.json")))!["inputs"]!
             .AsArray().Select(i => i!["role"]!.GetValue<string>()).ToList();
         Assert.That(roles, Does.Contain("corrected_sdrf").And.No.Contain("written_sdrf"));
+    }
+
+    // AGING-D19 (PXR-T39): a search designed by the engine's default has one condition column, factor value[group], holding one
+    // group; the curated SDRF that corrects it states the deposit's real factors instead, and the condition is built from them.
+    // Before, the search's column was demanded of the corrected SDRF, which refused every such design.
+    [Test]
+    public async Task ACorrectedSdrfWithoutTheSearchsConditionColumnStatesItsOwnFactors()
+    {
+        string search = Isobaric(c => c == "131N" ? "internal pooled standard" : c.StartsWith("12", StringComparison.Ordinal) ? "A" : "B", twoPlexes: true);
+        string sdrf = CorrectedSdrf(TestSupport.TempDir(), "own-factors.sdrf.tsv", c => c == "131N" ? "pooled" : "single animal",
+            factors: new (string, Func<string, string>)[]
+            {
+                ("factor value[age]", c => c == "131N" ? "not applicable" : c.StartsWith("12", StringComparison.Ordinal) ? "3M" : "21M"),
+                ("factor value[treatment]", c => c == "131N" ? "not applicable" : c == "126" || c.EndsWith('N') ? "bleomycin" : "NaCl"),
+            });
+        string outDir = Out();
+        var (exit, data) = await Verb("differential", "--search", search, "--out", outDir, "--sdrf", sdrf);
+        Assert.That(exit, Is.EqualTo(0), data.ToString());
+        var r = JsonNode.Parse(File.ReadAllText(Path.Combine(outDir, "provenance.json")))!;
+        Assert.That(r["corrected_sdrf"]!["condition_columns_from"]!.GetValue<string>(), Is.EqualTo("corrected_sdrf"));
+        Assert.That(r["corrected_sdrf"]!["condition_columns"]!.AsArray().Select(c => c!.GetValue<string>()),
+            Is.EqualTo(new[] { "factor value[age]", "factor value[treatment]" }));
+        Assert.That(r["design"]!["conditions"]!.AsArray().Count, Is.EqualTo(4), r["design"]!.ToJsonString());
+    }
+
+    // A search the engine's default designed (factor value[group], one group): its column never binds the corrected SDRF, even
+    // when the curated SDRF has a factor of that name among its own (PXD013172: group and age).
+    [Test]
+    public async Task ADefaultDesignedSearchsConditionColumnNeverBindsTheCorrectedSdrf()
+    {
+        string search = Isobaric(c => "x", twoPlexes: true);
+        string provenance = Path.Combine(search, "provenance.json");
+        var prov = JsonNode.Parse(File.ReadAllText(provenance))!;
+        prov["experimental_design"]!["source"] = Search.DesignStage.DefaultSource;
+        prov["experimental_design"]!["condition_columns"] = new JsonArray("factor value[group]");
+        File.WriteAllText(provenance, prov.ToJsonString());
+        string sdrf = CorrectedSdrf(TestSupport.TempDir(), "group-and-age.sdrf.tsv", c => c == "131N" ? "pooled" : "single animal",
+            factors: new (string, Func<string, string>)[]
+            {
+                ("factor value[group]", c => c == "131N" ? "not applicable" : c.StartsWith("12", StringComparison.Ordinal) ? "young" : "aged"),
+                ("factor value[age]", c => c == "131N" ? "not applicable" : c.StartsWith("12", StringComparison.Ordinal) ? "6M" : c.EndsWith('N') ? "22M" : "24M"),
+            });
+        string outDir = Out();
+        var (exit, data) = await Verb("differential", "--search", search, "--out", outDir, "--sdrf", sdrf);
+        Assert.That(exit, Is.EqualTo(0), data.ToString());
+        var r = JsonNode.Parse(File.ReadAllText(Path.Combine(outDir, "provenance.json")))!;
+        Assert.That(r["corrected_sdrf"]!["condition_columns_from"]!.GetValue<string>(), Is.EqualTo("corrected_sdrf"));
+        Assert.That(r["corrected_sdrf"]!["condition_columns"]!.AsArray().Select(c => c!.GetValue<string>()),
+            Is.EqualTo(new[] { "factor value[group]", "factor value[age]" }));
+        Assert.That(r["design"]!["conditions"]!.AsArray().Count, Is.EqualTo(3), "young 6M, aged 22M, aged 24M: " + r["design"]!.ToJsonString());
+    }
+
+    // A search whose provenance names no condition column (or an empty list): the corrected SDRF's own factors decide.
+    [Test]
+    public void ACorrectedDesignForASearchNamingNoConditionColumnUsesTheSdrfsOwn()
+    {
+        string dir = TestSupport.TempDir();
+        string sdrf = CorrectedSdrf(dir, "c.sdrf.tsv", c => c == "131N" ? "pooled" : "single animal");
+        string written = Path.Combine(dir, "TmtDesign.txt");
+        Search.DesignStage.FindIsobaric(Path.Combine(dir, "none"), new[] { "f1.raw", "f2.raw" }, sdrf, null, "TMT10", out _)!.WriteTmtDesign(written);
+        var rows = DifferentialStage.ReadTmtRows(written);
+        foreach (var columns in new string[]?[] { null, Array.Empty<string>() })
+        {
+            var (_, _, used, from) = DifferentialStage.CorrectedDesign(sdrf, rows, "TMT10", columns, Path.Combine(TestSupport.TempDir(), "TmtDesign.corrected.txt"));
+            Assert.That(used, Is.EqualTo(new[] { "factor value[condition]" }));
+            Assert.That(from, Is.EqualTo("corrected_sdrf"));
+        }
     }
 
     // The design MetaMorpheus 1.1.15 writes when an SDRF marks a reference: mzLib's own Sample Type column. It used to be
