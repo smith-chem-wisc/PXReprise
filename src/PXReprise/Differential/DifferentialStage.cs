@@ -179,10 +179,10 @@ public static class DifferentialStage
     /// plex (155), so a (file, channel)'s stored values are the same whatever plex the design puts it in: the stage given the
     /// corrected design computes what a search run with it would. A design that adds or leaves out a (file, channel) is not
     /// covered by the stored values.
-    /// <para>The condition is built from the search's condition columns when the corrected SDRF has every one of them, so a
-    /// correction of a curated design keeps its conditions. Otherwise from the corrected SDRF's own factor value columns, as
-    /// mzLib chooses them: a search designed by the engine's default has only <c>factor value[group]</c> (one group), and the
-    /// curated design that corrects it states its real factors instead (AGING-D19: age, treatment).</para>
+    /// <para>The condition is built from <paramref name="conditionColumns"/>, the search's, when the corrected SDRF has every
+    /// one of them, so a correction of a curated design keeps its conditions. Otherwise, or when none is given (the caller
+    /// gives none for a search the engine's default designed: one group, <c>factor value[group]</c> = <c>all</c>), from the
+    /// corrected SDRF's own factor value columns, as mzLib chooses them (AGING-D19: age, treatment).</para>
     /// </summary>
     /// <returns>The rows to analyse: the corrected design's, under the search's file names and in the search's order; per
     /// column, how many (file, channel)s the correction changed; and the columns the condition was built from, with where
@@ -502,7 +502,10 @@ public static class DifferentialStage
             if (correctedSdrf is not null)
             {
                 string written = Path.Combine(outDir, CorrectedDesignFileName);
-                var columns = searchProv["experimental_design"]?["condition_columns"]?.AsArray().Select(x => x!.GetValue<string>()).ToList();
+                // The engine's default design puts every channel in one group: its column says nothing of the deposit, so a
+                // corrected SDRF of a default-designed search builds its condition from its own factors (AGING-D19).
+                var columns = searchProv["experimental_design"]?["source"]?.GetValue<string>() == Search.DesignStage.DefaultSource ? null
+                    : searchProv["experimental_design"]?["condition_columns"]?.AsArray().Select(x => x!.GetValue<string>()).ToList();
                 int searchPlexes = Plexes(rows);
                 (rows, var changed, var conditionColumns, string conditionSource) = CorrectedDesign(correctedSdrf, rows, kit, columns, written);
                 // The corrected SDRF is the design analysed, so it names the individuals too (210: Keele's 20 mice, each in

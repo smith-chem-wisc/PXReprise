@@ -513,6 +513,33 @@ public class DifferentialStageTests
         Assert.That(r["design"]!["conditions"]!.AsArray().Count, Is.EqualTo(4), r["design"]!.ToJsonString());
     }
 
+    // A search the engine's default designed (factor value[group], one group): its column never binds the corrected SDRF, even
+    // when the curated SDRF has a factor of that name among its own (PXD013172: group and age).
+    [Test]
+    public async Task ADefaultDesignedSearchsConditionColumnNeverBindsTheCorrectedSdrf()
+    {
+        string search = Isobaric(c => "x", twoPlexes: true);
+        string provenance = Path.Combine(search, "provenance.json");
+        var prov = JsonNode.Parse(File.ReadAllText(provenance))!;
+        prov["experimental_design"]!["source"] = Search.DesignStage.DefaultSource;
+        prov["experimental_design"]!["condition_columns"] = new JsonArray("factor value[group]");
+        File.WriteAllText(provenance, prov.ToJsonString());
+        string sdrf = CorrectedSdrf(TestSupport.TempDir(), "group-and-age.sdrf.tsv", c => c == "131N" ? "pooled" : "single animal",
+            factors: new (string, Func<string, string>)[]
+            {
+                ("factor value[group]", c => c == "131N" ? "not applicable" : c.StartsWith("12", StringComparison.Ordinal) ? "young" : "aged"),
+                ("factor value[age]", c => c == "131N" ? "not applicable" : c.StartsWith("12", StringComparison.Ordinal) ? "6M" : c.EndsWith('N') ? "22M" : "24M"),
+            });
+        string outDir = Out();
+        var (exit, data) = await Verb("differential", "--search", search, "--out", outDir, "--sdrf", sdrf);
+        Assert.That(exit, Is.EqualTo(0), data.ToString());
+        var r = JsonNode.Parse(File.ReadAllText(Path.Combine(outDir, "provenance.json")))!;
+        Assert.That(r["corrected_sdrf"]!["condition_columns_from"]!.GetValue<string>(), Is.EqualTo("corrected_sdrf"));
+        Assert.That(r["corrected_sdrf"]!["condition_columns"]!.AsArray().Select(c => c!.GetValue<string>()),
+            Is.EqualTo(new[] { "factor value[group]", "factor value[age]" }));
+        Assert.That(r["design"]!["conditions"]!.AsArray().Count, Is.EqualTo(3), "young 6M, aged 22M, aged 24M: " + r["design"]!.ToJsonString());
+    }
+
     // A search whose provenance names no condition column (or an empty list): the corrected SDRF's own factors decide.
     [Test]
     public void ACorrectedDesignForASearchNamingNoConditionColumnUsesTheSdrfsOwn()

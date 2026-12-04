@@ -54,13 +54,19 @@ pin cannot read stops the driver.
   - **The individuals come from the corrected SDRF** (`individuals.source` = `corrected_sdrf`), since it is the design
     analysed. A stage run before with `--sdrf`, whose search's SDRF named no individual but whose corrected SDRF does,
     took none; run again on this release, it fits the individual's random intercept.
-  - **The conditions come from the corrected SDRF's own factors when it lacks the search's condition column** (AGING-D19,
-    PXR-T39). A search the engine designed by default has the one column `factor value[group]`, every channel `all`, and
-    the stage required that column of the corrected SDRF too. So it refused every curated design stating real factors
-    (age, treatment), Keele's included. Now it keeps the search's columns when the corrected SDRF has them all, so a
-    correction of a curated design keeps its conditions. Otherwise mzLib builds the condition from the corrected SDRF's
-    factor value columns: the only one, or all of them in order. `corrected_sdrf.condition_columns` and
-    `condition_columns_from` (`search` or `corrected_sdrf`) record which.
+  - **The conditions come from the corrected SDRF's own factors** when the search was designed by the engine's default,
+    or when the corrected SDRF lacks the search's condition columns (AGING-D19, PXR-T39).
+    - **Before:** the stage required the search's condition column of the corrected SDRF. A search the engine designed by
+      default has the one column `factor value[group]`, every channel `all`. So the stage refused every curated design
+      stating real factors (age, treatment), Keele's included.
+    - **Now, a default-designed search:** its column never binds, even when the curated SDRF has a factor of that name
+      among its own (PXD013172: group and age).
+    - **Now, a curated design:** its columns are kept when the corrected SDRF has them all, so its correction keeps its
+      conditions.
+    - **Otherwise:** mzLib builds the condition from the corrected SDRF's factor value columns: the only one, or all of
+      them in order.
+    - **Recorded:** `corrected_sdrf.condition_columns` and `condition_columns_from` (`search` or `corrected_sdrf`) say
+      which.
 
 ## 1.1.0 (2026-12-02)
 
