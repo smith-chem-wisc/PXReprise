@@ -111,9 +111,10 @@ public class OlderSchemaTests
     public void AVersionIsServedOnlyWhenItIsInForceOrListed()
     {
         Assert.That(SchemaContract.Serves(Tables.SchemaVersion), Is.True);
+        Assert.That(SchemaContract.Serves("0.0.18"), Is.True, "0.0.19 changes descriptions alone, so 0.0.18's bundles are served");
         Assert.That(SchemaContract.Serves("0.0.17"), Is.True, "0.0.18 only adds to 0.0.17, so its bundles are served");
         Assert.That(SchemaContract.Serves("0.0.16"), Is.False);
-        Assert.That(SchemaContract.ServedText, Is.EqualTo($"{Tables.SchemaVersion}, 0.0.17"));
+        Assert.That(SchemaContract.ServedText, Is.EqualTo($"{Tables.SchemaVersion}, 0.0.18, 0.0.17"));
         using (SchemaContract.ServingOlder("0.0.16"))
         {
             Assert.That(SchemaContract.Serves("0.0.16"), Is.True);

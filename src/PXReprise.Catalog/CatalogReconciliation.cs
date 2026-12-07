@@ -102,10 +102,17 @@ public static partial class CatalogBuilder
     /// bundle does not keep), and the bound is [count - ambiguous estimate - rounding, count]: an over-wide bound, said so
     /// in <c>basis</c>. (An isobaric search by MetaMorpheus up to 1.1.13, whose peptide file is PSM-level, MetaMorpheus
     /// #2941, is refused at ingest from schema 0.0.17, so no bound or exception is needed for one here.)</para>
+    /// <para>Both bounds are the q-value and notch rule's, so a search on another rule (<paramref name="rule"/>) has neither:
+    /// its check agrees or is unexplained, as the ingest, which counts by the search's own filter, recorded. Until catalog
+    /// format 19 its PSMs were recounted on the wrong rule, and every such check read <c>unexplained</c>: all 18 of aging's
+    /// PEP-filtered deposits, each of which agreed with its producer.</para>
     /// <para>Every other check has no bound: it agrees or it is unexplained, as its ingest recorded.</para>
     /// </remarks>
-    internal static List<ReconciliationRow> JudgeReconciliation(BundleRef r, ReconciliationTerms? terms)
+    /// <param name="rule">The search's <c>datasets.confidence_rule</c>; null for a bundle that records none, which is on the
+    /// q-value and notch rule.</param>
+    internal static List<ReconciliationRow> JudgeReconciliation(BundleRef r, ReconciliationTerms? terms, string? rule = null)
     {
+        if (rule is not (null or Identifications.RuleQValueAndNotch)) terms = null;
         var rows = new List<ReconciliationRow>();
         if (SourcesPy.Get(r.Manifest, "reconciliation") is not List<object?> recorded) return rows;
         foreach (var c in recorded)

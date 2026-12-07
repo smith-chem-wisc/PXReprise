@@ -718,7 +718,7 @@ public static partial class Ingester
         }
         // Here rather than with the other provenance metrics because the per-run rows need the deposited run
         // names, which only exist once the runs are built.
-        metrics.AddRange(Provenance.ContaminationMetricRows(searchProvenance, datasetId, runNames, searchNamespace));
+        metrics.AddRange(Provenance.ContaminationMetricRows(searchProvenance, datasetId, runNames, searchNamespace, rules));
         if (rules == IngestRules.Current)
         {
             // 1.5.0 item 7: PXReprise's per-run counts over the whole search's 1% set. The payload and the record that
@@ -947,9 +947,9 @@ public static partial class Ingester
         var definitionRows = Definitions.Rows(used);
         if (rules == IngestRules.Current)
         {
-            // Bundles written under the current rules carry the occupancy definition at v3.6.
+            // Bundles written under the current rules carry the occupancy definition at v3.44.
             var at = definitionRows.FindIndex(r => (string)r["definition_id"]! == Definitions.Occupancy.DefinitionId);
-            if (at >= 0) definitionRows[at] = Definitions.OccupancyV36.Row();
+            if (at >= 0) definitionRows[at] = Definitions.CurrentOccupancy.Row();
         }
         // `pep` is comparable only inside the search that wrote it (pep 002), so the text saying so travels with
         // the rows, versioned by the release and regime behind them.

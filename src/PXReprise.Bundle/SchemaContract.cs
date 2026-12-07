@@ -99,7 +99,8 @@ public static class SchemaContract
     }
 
     /// <summary>The older core schema versions whose bundles and engine artefacts a build serves beside its own (D75's minor
-    /// rule). 0.0.17, which PXReprise 1.0.0 to 1.0.3 wrote: 0.0.18 only adds to it (the DIA ingest).</summary>
+    /// rule). 0.0.17, which PXReprise 1.0.0 to 1.0.3 wrote: 0.0.18 only adds to it (the DIA ingest). 0.0.18, which 1.1.0 wrote:
+    /// 0.0.19 changes descriptions alone.</summary>
     /// <remarks>
     /// <para>A version is listed only when every change from it to <see cref="Tables.SchemaVersion"/> is an addition: a table,
     /// a column that may be NULL, or an enum value. Its bundle then lacks only what was added since. The build reads each column
@@ -110,11 +111,12 @@ public static class SchemaContract
     /// version's frozen schema (<c>schemas/datarepo/releases/</c>) against the working one. It fails on any change that is not an
     /// addition, and on any difference between that version's columns and <see cref="ColumnsAt"/>'s. So a version is frozen
     /// before it is listed. A change in what a value means shows in no diff, so it is checked by hand before a version is
-    /// listed.</para>
+    /// listed. 0.0.19 corrects how a <c>covered_zero</c> is read (QuantProject v3.44), but no stored row means anything else than
+    /// it did: the correction holds for every bundle alike, whatever its version.</para>
     /// <para>A version newer than the build's is never served, because a reader would meet a column or value its schema does
     /// not have. The schema change that moves the working version on lists the version it leaves when that change only adds.</para>
     /// </remarks>
-    public static readonly IReadOnlyList<string> ServedOlder = ["0.0.17"];
+    public static readonly IReadOnlyList<string> ServedOlder = ["0.0.18", "0.0.17"];
 
     private static readonly AsyncLocal<IReadOnlyList<string>?> ServedOlderPinned = new();
 
@@ -213,13 +215,20 @@ public static class SchemaContract
     /// <summary>Every study column added to a table that already existed, with the layer version that added it.</summary>
     /// <remarks>Layer 0.7.0 (aging DEF-AGE-EFFECT-META v1.4) keys <c>age_effect_meta</c> by
     /// <c>method_scope</c> in place of <c>quant_method</c>, with two counts per method and the method terms used. A table
-    /// at an earlier layer version has the columns it had then (<see cref="RemovedStudyColumns"/>).</remarks>
+    /// at an earlier layer version has the columns it had then (<see cref="RemovedStudyColumns"/>). Layer 0.8.0 (aging
+    /// DEF-AGE-EFFECT v4) adds stage contrasts, the species' lifespan and life stages, and refusals as status rows.</remarks>
     public static readonly IReadOnlyList<(string Layer, string Version, string Table, string Column)> AddedStudyColumns =
     [
         ("aging", "0.7.0", "age_effect_meta", "method_scope"),
         ("aging", "0.7.0", "age_effect_meta", "n_datasets_label_free"),
         ("aging", "0.7.0", "age_effect_meta", "n_datasets_isobaric"),
         ("aging", "0.7.0", "age_effect_meta", "method_term_ids"),
+        .. new[] { "effect_kind", "stage_pair", "numerator", "denominator", "reference_lifespan_years", "life_course_version", "stage_min", "stage_max" }
+            .SelectMany(c => new[] { ("aging", "0.8.0", "age_effects", c), ("aging", "0.8.0", "age_effect_refusals", c) }),
+        ("aging", "0.8.0", "age_effect_refusals", "status"),
+        ("aging", "0.8.0", "age_effect_refusals", "status_detail"),
+        ("aging", "0.8.0", "age_effect_meta", "effect_kind"),
+        ("aging", "0.8.0", "age_effect_meta", "stage_pair"),
     ];
 
     /// <summary>Every study column removed from a table, with the layer version that removed it, the column it followed and
@@ -227,6 +236,16 @@ public static class SchemaContract
     public static readonly IReadOnlyList<(string Layer, string Version, string Table, string After, ColumnSpec Column)> RemovedStudyColumns =
     [
         ("aging", "0.7.0", "age_effect_meta", "acquisition", new ColumnSpec("quant_method", ColumnType.String, IsList: false, Nullable: false)),
+        ("aging", "0.8.0", "age_effect_refusals", "stratum", new ColumnSpec("fit_refused", ColumnType.String, IsList: false, Nullable: false)),
+    ];
+
+    /// <summary>Every study column that was required and is optional since, with the layer version that relaxed it: a table at
+    /// an earlier version still requires it. A stage contrast fits no shape in age and centres nothing (aging 0.8.0).</summary>
+    public static readonly IReadOnlyList<(string Layer, string Version, string Table, string Column)> RelaxedStudyColumns =
+    [
+        ("aging", "0.8.0", "age_effects", "model_form"),
+        ("aging", "0.8.0", "age_effects", "age_centre_years"),
+        ("aging", "0.8.0", "age_effect_refusals", "model_form"),
     ];
 
     /// <summary>The layer's version in force here: <see cref="Tables.StudyVersions"/>, or Python 0.32.0's inside a
@@ -246,14 +265,19 @@ public static class SchemaContract
     }
 
     /// <summary>A study table's columns at layer version <paramref name="at"/>: those added since left out, those removed
-    /// since put back after the column they followed.</summary>
+    /// since put back after the column they followed, those relaxed since required again.</summary>
     private static TableSpec StudyTableAt(string layer, TableSpec table, System.Version at)
     {
         var added = AddedStudyColumns.Where(a => a.Layer == layer && a.Table == table.Name && System.Version.Parse(a.Version) > at)
             .Select(a => a.Column).ToHashSet(StringComparer.Ordinal);
         var removed = RemovedStudyColumns.Where(r => r.Layer == layer && r.Table == table.Name && System.Version.Parse(r.Version) > at).ToList();
-        if (added.Count == 0 && removed.Count == 0) return table;
-        var columns = table.Columns.Where(c => !added.Contains(c.Name)).ToList();
+        var stillRequired = RelaxedStudyColumns.Where(r => r.Layer == layer && r.Table == table.Name && System.Version.Parse(r.Version) > at)
+            .Select(r => r.Column).ToHashSet(StringComparer.Ordinal);
+        if (added.Count == 0 && removed.Count == 0 && stillRequired.Count == 0) return table;
+        var columns = table.Columns
+            .Where(c => !added.Contains(c.Name))
+            .Select(c => stillRequired.Contains(c.Name) ? c with { Nullable = false } : c)
+            .ToList();
         foreach (var (_, _, _, after, column) in removed)
         {
             var index = columns.FindIndex(c => c.Name == after);

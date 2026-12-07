@@ -55,10 +55,16 @@ public static partial class SiteGenerator
                 "the q-value and notch q-value for MetaMorpheus up to 1.1.14, the filter the search was set to from 1.1.15. " +
                 "Its counts are not the search engine's own peptide count, which is in `metrics` (`name = 'peptides'`), and " +
                 "two datasets on different rules rest on different q-values.");
+        // Only when a DIA dataset is served, so a catalog without one writes the file it always wrote.
+        if (facts.Datasets.Any(IsDia))
+            lines.Insert(lines.IndexOf("Before you answer from this data:") + 3,
+                "- A DIA dataset (`dataset_overview.acquisition = 'DIA'`) has no PSMs. Count its precursors " +
+                "(`dataset_overview.n_precursors_1pct`, `precursors_1pct`), never compare them with a DDA dataset's PSMs, and " +
+                "never pool its quantities with a DDA dataset's: they are sums of fragment areas, not MS1 intensities.");
         // Only when the catalog labels each dataset's value scale (format 17).
         if (facts.Datasets.Any(ds => ds.ContainsKey("quant_scale")))
             lines.Insert(lines.IndexOf("Before you answer from this data:") + 3,
-                "- Never pool values across `dataset_overview.quant_scale` (label-free, TMT read at MS2, TMT read at MS3); " +
+                "- Never pool values across `dataset_overview.quant_scale` (label-free, DIA, TMT read at MS2, TMT read at MS3); " +
                 "effects may be combined under `aging:DEF-AGE-EFFECT-META` v1.4, TMT read at MS3 only, with one method term " +
                 "per dataset (`age_effect_method_terms`).");
         // Only when something is split, so a catalog with no split writes the file it always wrote.
@@ -157,6 +163,8 @@ public static partial class SiteGenerator
                 foreach (var d in DepositIndexKeys.Where(ds.ContainsKey)) entry[d] = ds[d];
             // D55 (catalog format 17): the rule the count was taken on, beside it. A catalog before it has none.
             if (k == "n_peptidoforms_1pct" && ds.ContainsKey("confidence_rule")) entry["confidence_rule"] = ds["confidence_rule"];
+            // Catalog format 19: a DIA dataset's count where a DDA one has PSMs.
+            if (k == "n_psms_1pct" && IsDia(ds)) entry["n_precursors_1pct"] = ds.GetValueOrDefault("n_precursors_1pct");
         }
         entry["summary"] = Summary(ds);
         foreach (var (k, v) in Links(Id(ds), baseUrl)) entry[k] = v;

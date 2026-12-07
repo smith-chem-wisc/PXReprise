@@ -24,7 +24,7 @@ namespace PXReprise.Data.Tests;
 /// the fixture's, not the ingest's.</para>
 /// </remarks>
 [NonParallelizable]
-public class DiaIngestTests
+public partial class DiaIngestTests
 {
     private const string Accession = "PXD999998";
     private const string Old1 = "20200422_Eclipse_DH_150umCap_60min_BH_EXP1_old_1";

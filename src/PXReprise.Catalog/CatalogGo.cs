@@ -255,7 +255,9 @@ public static partial class CatalogBuilder
                     + $"{Dir(Runner.GoResolveMembers)}.");
             var lacking = search.Targets.Where(t => !annotated.ContainsKey(t.Sha256)).Select(t => t.Name).ToList();
             string? why =
-                search.ProteinGroupsSha256 is null ? "no protein-group file (an isobaric search is not annotated, GO-D14)"
+                search.ProteinGroupsSha256 is null ? (IsDiaBundle(b)
+                    ? "a DIA search, whose protein groups no GO engine reads yet"
+                    : "no protein-group file (an isobaric search is not annotated, GO-D14)")
                 : search.Targets.Count == 0 ? "no target database"
                 : matched.Count == 0 ? $"no {Runner.GoResolveMembers} artefact"
                 : ontology is null ? $"no {Runner.GoCategorizeTerms} artefact"

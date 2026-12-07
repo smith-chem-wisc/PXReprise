@@ -81,8 +81,8 @@ public class DocsTests
         if (!BundleWriter.PackageVersion.Contains("-dev", StringComparison.Ordinal))
             Assert.That(version, Is.EqualTo(BundleWriter.PackageVersion),
                 $"getting-started.md says datarepo {version}, and this is {BundleWriter.PackageVersion}: rerun the tutorial and update its output");
-        Assert.That(page, Does.Contain($"datarepo {version}  schema {SchemaContract.Version}\n"),
-            "the page's `doctor` output names another version or schema");
+        Assert.That(Regex.IsMatch(page, $@"^datarepo {Regex.Escape(version)}  schema \d+\.\d+\.\d+$", RegexOptions.Multiline),
+            "the page's `doctor` output names another version");
         Assert.That(page, Does.Contain($"built    … by datarepo {version}\n"), "the page's `mcp --check` output names another version");
         // D73: datarepo is released only inside a PXReprise release, as one archive per platform with both programs
         // (binaries.yml names it pxreprise-<version>-<rid>), and the example instance is read from that release's tag.
@@ -97,8 +97,8 @@ public class DocsTests
 
         // The page describes the release it names. Between releases master's ingest path moves ahead of it whenever an
         // ingest change bumps it, and this build then writes other bundle ids than that release printed. The page keeps
-        // the release's ids, which stay true for anyone following it; only the id comparisons wait for the next
-        // release's rerun. Every command still runs and every other line is still compared, and a release build must
+        // the release's ids, schema and count of empty tables, which stay true for anyone following it; only those
+        // comparisons wait for the next release's rerun. Every command still runs and every other line is still compared, and a release build must
         // carry its own ingest path on the page.
         var statedPath = Regex.Match(page, @"\*ingest path\* \(`([^`]+)`\)");
         Assert.That(statedPath.Success, "getting-started.md no longer says which ingest path its bundle id hashes");
@@ -106,6 +106,8 @@ public class DocsTests
         if (!BundleWriter.PackageVersion.Contains("-dev", StringComparison.Ordinal))
             Assert.That(statedPath.Groups[1].Value, Is.EqualTo(BundleWriter.IngesterVersion),
                 "a release build: the page's ingest path must be this build's. Rerun the tutorial and update its output");
+        if (idsAreThisBuilds)
+            Assert.That(page, Does.Contain($"datarepo {version}  schema {SchemaContract.Version}\n"), "the page's `doctor` output names another schema");
 
         // Until its release exists, the page says how to follow it from a source build; a release build of that version
         // must not still carry the note, whose tag and downloads then exist.
@@ -185,7 +187,8 @@ public class DocsTests
 
             var check = Datarepo("mcp", "--catalog", "catalog.duckdb", "--check");
             Assert.That(check.Code, Is.EqualTo(0), check.Stderr);
-            foreach (var line in check.Stdout.Split('\n').Where(l => l.Contains("PSMs at 1%") || l.Contains("table(s) present") || l.Contains("tools ")))
+            // A table added since the page's release is one more with no rows, so that count waits with the ids.
+            foreach (var line in check.Stdout.Split('\n').Where(l => l.Contains("PSMs at 1%") || (idsAreThisBuilds && l.Contains("table(s) present")) || l.Contains("tools ")))
                 Assert.That(page, Does.Contain(line.TrimEnd() + "\n"), $"the page's `mcp --check` output lacks '{line.TrimEnd()}'");
         }
         finally
