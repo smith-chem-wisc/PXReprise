@@ -61,6 +61,7 @@ age_effect_meta: 0
 age_effect_method_terms: 0
 age_effect_refusals: 0
 age_effects: 0
+age_effects_by_lifespan: 0
 age_mappings: 0
 annotation_sources: 0
 assay_runs: 0
@@ -71,7 +72,7 @@ catalog_engine_artefacts: 0
 catalog_meta: 1
 catalog_reconciliation: 5
 catalog_study_bundles: 0
-catalog_tables: 82
+catalog_tables: 85
 clock_features: 0
 clock_models: 0
 curated_design_factors: 0
@@ -109,6 +110,7 @@ go_term_categories: 0
 go_terms: 0
 isobaric_channels: 0
 metrics: 25
+modification_categories: 5
 organelle_age_summaries: 0
 organelle_term_categories: 0
 orthology_genes: 0
@@ -118,6 +120,7 @@ peptidoform_ions: 40
 peptidoforms: 40
 peptidoforms_1pct: 40
 precursors: 0
+precursors_1pct: 0
 protein_annotations: 0
 protein_datasets: 62
 protein_genes: 0

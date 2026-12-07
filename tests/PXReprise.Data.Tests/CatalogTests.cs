@@ -711,6 +711,7 @@ public class CatalogTests
             .Concat(CatalogBuilder.AcceptedViews.Select(kv => kv.Key))
             .Concat(CatalogBuilder.GrainViews.Select(kv => kv.Key))
             .Concat(CatalogBuilder.RunViewNames)
+            .Concat(CatalogBuilder.StudyViewNames)
             .Concat(CatalogBuilder.OrthologyTables)
             .Concat(CatalogBuilder.GoReferenceTables)
             .Concat(CatalogBuilder.DifferentialTables)

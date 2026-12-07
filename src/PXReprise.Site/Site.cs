@@ -163,6 +163,15 @@ public static partial class SiteGenerator
     /// catalog before it, whose <c>peptidoforms_1pct</c> read the q-value rule for every search.</summary>
     /// <remarks>Said beside the count, because two datasets' counts on different rules rest on different q-values, and
     /// none of them is the producer's own peptide count.</remarks>
+    private const string DiaRule = "dia_q_value";
+
+    /// <summary>A DIA library search, which has no PSMs: its evidence is the precursor, a peptidoform at one charge.</summary>
+    private static bool IsDia(Dict ds) => ds.GetValueOrDefault("confidence_rule") is DiaRule;
+
+    /// <summary>A table cell under "PSMs". A DIA dataset's says it has none, because "unknown" would say nobody counted.</summary>
+    private static string PsmCell(Dict ds) =>
+        IsDia(ds) ? "<span title=\"a DIA search has no PSMs\">none (DIA)</span>" : N(ds["n_psms_1pct"]);
+
     private static string? RuleWords(Dict ds) => ds.GetValueOrDefault("confidence_rule") switch
     {
         "q_value_and_notch" => "q-value and notch q-value",
@@ -170,6 +179,7 @@ public static partial class SiteGenerator
         "pep_q_value" => "PEP q-value",
         "q_value_notch" => "notch q-value",
         "q_value" => "q-value",
+        DiaRule => "DIA peptide q-value",
         string other => other,
         _ => null,
     };
@@ -195,7 +205,8 @@ public static partial class SiteGenerator
         var engine = string.Join(" ", new[] { S(ds, "search_engine"), S(ds, "search_engine_version") }.Where(x => !string.IsNullOrEmpty(x)));
         if (engine.Length > 0) parts.Add($"It was reanalysed with {engine}.");
         parts.Add(RuleWords(ds) is { } rule
-            ? $"At 1% FDR the search reports {N(ds["n_psms_1pct"])} PSMs and {N(ds["n_protein_groups_1pct"])} protein groups; " +
+            ? $"At 1% FDR the search {(IsDia(ds) ? $"finds {N(ds.GetValueOrDefault("n_precursors_1pct"))} target precursors" : $"reports {N(ds["n_psms_1pct"])} PSMs")} " +
+              $"and {N(ds["n_protein_groups_1pct"])} protein groups; " +
               $"{N(ds["n_peptidoforms_1pct"])} peptidoforms pass 1% on its {rule}, and the repository holds " +
               $"{N(ds["n_ptm_sites"])} PTM sites for it."
             : $"At 1% FDR the search reports {N(ds["n_psms_1pct"])} PSMs, " +
@@ -637,7 +648,7 @@ public static partial class SiteGenerator
                 $"<td>{E(string.Join(", ", Strings(ds["organism_names"])))}</td>" +
                 $"<td>{E(EnrichmentCell(ds))}</td>" +
                 $"<td class=\"num\">{N(ds["n_runs"])}</td>" +
-                $"<td class=\"num\">{N(ds["n_psms_1pct"])}</td>" +
+                $"<td class=\"num\">{PsmCell(ds)}</td>" +
                 $"<td class=\"num\">{N(ds["n_protein_groups_1pct"])}</td>" +
                 $"<td class=\"num\">{N(ds["n_ptm_sites"])}</td>" +
                 $"<td>{FindingsCell(ds)}</td>" +
@@ -716,14 +727,15 @@ public static partial class SiteGenerator
         }
         var counts = new (string Label, object? Value)[]
         {
-            ("PSMs at 1% FDR", ds["n_psms_1pct"]),
+            IsDia(ds) ? ("Precursors at 1% FDR (DIA)", ds.GetValueOrDefault("n_precursors_1pct")) : ("PSMs at 1% FDR", ds["n_psms_1pct"]),
             (RuleWords(ds) is { } rule ? $"Peptidoforms at 1% ({rule})" : "Peptidoforms at 1% FDR", ds["n_peptidoforms_1pct"]),
             ("Protein groups at 1% FDR", ds["n_protein_groups_1pct"]),
             ("PTM sites", ds["n_ptm_sites"]),
             ("Quantitative values", ds["n_quant_values"]),
             ("PSMs, all (including decoys and sub-threshold)", ds["n_psms_all"]),
         };
-        var countRows = string.Join("\n", counts.Select(c => $"<tr><td>{E(c.Label)}</td><td class=\"num\">{N(c.Value)}</td></tr>"));
+        // A DIA search has no PSMs to count: its last row would read "unknown".
+        var countRows = string.Join("\n", (IsDia(ds) ? counts[..^1] : counts).Select(c => $"<tr><td>{E(c.Label)}</td><td class=\"num\">{N(c.Value)}</td></tr>"));
         var metrics = (Dict)ds["metrics"]!;
         foreach (var (name, label) in new[] { ("id_rate", "MS2 identification rate"), ("contamination_psm_share", "Contaminant share of PSMs") })
         {
@@ -888,7 +900,7 @@ public static partial class SiteGenerator
             $"<td>{E(string.Join(", ", Strings(ds["organism_names"])))}</td>" +
             $"<td>{E(EnrichmentCell(ds))}</td>" +
             $"<td class=\"num\">{N(ds["n_runs"])}</td>" +
-            $"<td class=\"num\">{N(ds["n_psms_1pct"])}</td>" +
+            $"<td class=\"num\">{PsmCell(ds)}</td>" +
             $"<td class=\"num\">{N(ds["n_protein_groups_1pct"])}</td>" +
             $"<td class=\"num\">{N(ds["n_ptm_sites"])}</td>" +
             "</tr>"));

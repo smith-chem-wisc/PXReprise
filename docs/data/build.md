@@ -75,7 +75,8 @@ accession from two datasets would be indistinguishable.
 
 | View | Rule |
 |---|---|
-| `peptidoforms_1pct` | target, and the search's own filter, as `datasets.confidence_rule` names it, at or below 0.01: `best_q_value` and `best_q_value_notch` (where there is one) under `q_value_and_notch`; `best_q_value_notch` (else `best_q_value`) under `q_value_notch`; `best_q_value` under `q_value`; `best_pep_q_value` under `pep_q_value`; the PEP q-value where it is in [0, 1], else the notch, under `pep_q_value_or_notch`; any other rule passes nothing (catalog format 17, D78) |
+| `peptidoforms_1pct` | target, and the search's own filter, as `datasets.confidence_rule` names it, at or below 0.01: `best_q_value` and `best_q_value_notch` (where there is one) under `q_value_and_notch`; `best_q_value_notch` (else `best_q_value`) under `q_value_notch`; `best_q_value` under `q_value`; `best_pep_q_value` under `pep_q_value`; the PEP q-value where it is in [0, 1], else the notch, under `pep_q_value_or_notch`; `peptide_q_value` under `dia_q_value` (a DIA search, catalog format 19); any other rule passes nothing (catalog format 17, D78) |
+| `precursors_1pct` | a DIA search's target precursors: run and global q-value ≤ 0.01 (catalog format 19) |
 | `protein_groups_1pct` | anything not a decoy — **contaminants count** — with `q_value` ≤ 0.01 |
 
 A rule is not guessable, so it is applied once here rather than restated in every query.
@@ -100,6 +101,18 @@ headline count even though both q-values pass. The ingester counts by it, and th
 text and `notch_ambiguous` the conclusion. A catalog built before format 13 has the rule as a
 `psms_1pct` view.
 
+**A DIA dataset has no PSMs** (catalog format 19). Its `n_psms_1pct` and `n_psms_all` are NULL, and `n_precursors_1pct`
+counts its target precursors, each once however many runs found it. Its `quant_scale` is `dia_fragment_area`: a DIA
+quantity is a sum of MS2 fragment areas, and is never pooled with a DDA intensity. Where a DIA dataset is served, the
+build runs four `dia` checks, and refuses the catalog if one fails:
+- a DIA acquisition is read by the DIA rule, and no other is;
+- every DIA dataset has precursors;
+- every precursor passes both q-values;
+- every precursor quantity is in a run that identified the precursor.
+
+Format 18 (PXReprise 1.0.3 and 1.1.0) named no DIA rule in `peptidoforms_1pct`, so it would serve a DIA dataset as one in
+which no peptide passed. It called a DIA quantity `label_free_apex` too.
+
 ### A view that coarsens a grain, rather than applying a rule
 
 | View | Grain | Rows (3 datasets) |
@@ -117,6 +130,13 @@ this way reproduces the accession-keyed table exactly -- `n_psms` summing, `best
 minimum -- on all 35,568 groups, zero mismatches. A site with no UNIMOD term groups on its name
 instead, so two different unmapped chemistries on one residue stay two rows.
 
+From catalog format 19 the view also carries each site's `sequence_window` and its `mzlib_category`, the category
+MetaMorpheus wrote the modification under (`Common Biological`, `UniProt`, `Common Artifact`, `Metal` and others;
+PXR-R55). The build reads the category from `peptidoforms.engine_full_sequences` into `modification_categories`, one row
+per dataset and name, so no bundle is ingested again for it. A row whose names disagree has NULL, never one picked. A
+name one dataset writes under two categories has none, and a `modification_category` check names it. On aging's 229
+bundles no name did, and 151 of 11,454,027 sites have a name no stored peptidoform carries, so no category.
+
 The direction matters and it is the grain rule doing its work: store at the grain the measurement
 was made at, and coarsen in a view. The reverse -- storing the merged row and hoping nobody needed
 the split -- is not recoverable.
@@ -130,9 +150,10 @@ separately from `Tables.Core` (`src/PXReprise.Bundle/Generated/Tables.g.cs`).
 
 | Table | Grain | Definition |
 |---|---|---|
-| `age_effects` | (dataset, feature, response, estimator, quant_basis, model_form, stratum) | `aging:DEF-AGE-EFFECT v1` |
-| `age_effect_refusals` | one row per fit **not** performed, with the reason | `aging:DEF-AGE-EFFECT v1` §5 |
-| `age_effect_meta` | (feature, response, estimator, quant_basis, stratum, tissue, acquisition, quant_method) | `aging:DEF-AGE-EFFECT-META v1` |
+| `age_effects` | (dataset, feature, response, estimator, quant_basis, model_form, stratum, effect_kind), and for a stage contrast its stage pair and two levels | `aging:DEF-AGE-EFFECT v4` |
+| `age_effect_refusals` | one row per fit **not** performed, with its status | `aging:DEF-AGE-EFFECT v4` §5 |
+| `age_effect_meta` | (organism, feature, response, estimator, quant_basis, stratum, tissue, acquisition, method_scope, effect_kind, stage_pair) | `aging:DEF-AGE-EFFECT-META v1.6` |
+| `age_effects_by_lifespan` | a view: each slope of `age_effects`, with its change per tenth of the species' lifespan (catalog format 19) | `aging:DEF-AGE-EFFECT-META v1.5` §6.4 |
 | `sample_ages` | one row per sample | not yet definition-backed |
 | `curated_sample_characteristics` | (sample, characteristic) | aging's curation, versioned by `curation_version` (aging 078) |
 | `organelle_age_summaries`, `clock_models`, `clock_features`, `age_mappings` | — | not yet definition-backed |
@@ -151,7 +172,7 @@ and joins whether or not a delivery is loaded:
 SELECT pl.compartment, count(*) AS n, median(ae.beta) AS median_beta
 FROM age_effects ae
 JOIN protein_localizations pl ON pl.protein_accession = ae.feature_id
-WHERE ae.response = 'abundance' AND ae.q_value <= 0.05 AND ae.stratum = 'all'
+WHERE ae.effect_kind = 'slope' AND ae.response = 'abundance' AND ae.q_value <= 0.05 AND ae.stratum = 'all'
 GROUP BY 1 ORDER BY median_beta;
 ```
 

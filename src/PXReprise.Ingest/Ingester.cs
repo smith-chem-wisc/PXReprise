@@ -947,9 +947,9 @@ public static partial class Ingester
         var definitionRows = Definitions.Rows(used);
         if (rules == IngestRules.Current)
         {
-            // Bundles written under the current rules carry the occupancy definition at v3.6.
+            // Bundles written under the current rules carry the occupancy definition at v3.44.
             var at = definitionRows.FindIndex(r => (string)r["definition_id"]! == Definitions.Occupancy.DefinitionId);
-            if (at >= 0) definitionRows[at] = Definitions.OccupancyV36.Row();
+            if (at >= 0) definitionRows[at] = Definitions.CurrentOccupancy.Row();
         }
         // `pep` is comparable only inside the search that wrote it (pep 002), so the text saying so travels with
         // the rows, versioned by the release and regime behind them.

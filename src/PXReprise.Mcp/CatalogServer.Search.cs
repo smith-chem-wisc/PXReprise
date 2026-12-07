@@ -147,7 +147,7 @@ public sealed partial class CatalogServer
         var like = $"%{PyValues.Lower(query)}%";
         var rows = Maybe("dataset_overview",
             "SELECT dataset_id, title, organisms, acquisition, quant_method, labelling, "
-            + "enrichment, enrichment_mixed, instrument_vendor, n_runs, n_samples, n_psms_1pct, "
+            + "enrichment, enrichment_mixed, instrument_vendor, n_runs, n_samples, n_psms_1pct, " + (ServesDia() ? "n_precursors_1pct, " : "")
             + "n_protein_groups_1pct FROM dataset_overview "
             + "WHERE upper(dataset_id) = upper(?) OR lower(coalesce(title, '')) LIKE ? "
             + "OR lower(coalesce(instrument_vendor, '')) LIKE ? "

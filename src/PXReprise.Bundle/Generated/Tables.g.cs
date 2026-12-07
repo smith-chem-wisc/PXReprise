@@ -5,7 +5,7 @@ namespace PXReprise.Bundle;
 public static partial class Tables
 {
     /// <summary>The core schema's version.</summary>
-    public const string SchemaVersion = "0.0.18";
+    public const string SchemaVersion = "0.0.19";
 
     /// <summary>The core tables, in the schema's order.</summary>
     public static readonly IReadOnlyList<TableSpec> Core =
@@ -510,7 +510,7 @@ public static partial class Tables
     /// <summary>Each study layer's version, by layer name.</summary>
     public static readonly IReadOnlyDictionary<string, string> StudyVersions = new Dictionary<string, string>
     {
-        ["aging"] = "0.7.0",
+        ["aging"] = "0.8.0",
     };
 
     /// <summary>Each study layer's tables, by layer name. Not part of <see cref="Core"/>.</summary>
@@ -578,13 +578,17 @@ public static partial class Tables
             [
                 new ColumnSpec("dataset_id", ColumnType.String, IsList: false, Nullable: false),
                 new ColumnSpec("organism", ColumnType.String, IsList: false, Nullable: false),
-                new ColumnSpec("age_centre_years", ColumnType.Float64, IsList: false, Nullable: false),
+                new ColumnSpec("effect_kind", ColumnType.String, IsList: false, Nullable: false),
+                new ColumnSpec("stage_pair", ColumnType.String, IsList: false, Nullable: true),
+                new ColumnSpec("numerator", ColumnType.String, IsList: false, Nullable: true),
+                new ColumnSpec("denominator", ColumnType.String, IsList: false, Nullable: true),
+                new ColumnSpec("age_centre_years", ColumnType.Float64, IsList: false, Nullable: true),
                 new ColumnSpec("feature_type", ColumnType.String, IsList: false, Nullable: false),
                 new ColumnSpec("feature_id", ColumnType.String, IsList: false, Nullable: false),
                 new ColumnSpec("response", ColumnType.String, IsList: false, Nullable: false),
                 new ColumnSpec("estimator", ColumnType.String, IsList: false, Nullable: false),
                 new ColumnSpec("quant_basis", ColumnType.String, IsList: false, Nullable: false),
-                new ColumnSpec("model_form", ColumnType.String, IsList: false, Nullable: false),
+                new ColumnSpec("model_form", ColumnType.String, IsList: false, Nullable: true),
                 new ColumnSpec("stratum", ColumnType.String, IsList: false, Nullable: false),
                 new ColumnSpec("beta", ColumnType.Float64, IsList: false, Nullable: false),
                 new ColumnSpec("se", ColumnType.Float64, IsList: false, Nullable: false),
@@ -598,6 +602,10 @@ public static partial class Tables
                 new ColumnSpec("age_min", ColumnType.Float64, IsList: false, Nullable: true),
                 new ColumnSpec("age_max", ColumnType.Float64, IsList: false, Nullable: true),
                 new ColumnSpec("age_span_years", ColumnType.Float64, IsList: false, Nullable: false),
+                new ColumnSpec("reference_lifespan_years", ColumnType.Float64, IsList: false, Nullable: false),
+                new ColumnSpec("life_course_version", ColumnType.String, IsList: false, Nullable: false),
+                new ColumnSpec("stage_min", ColumnType.String, IsList: false, Nullable: false),
+                new ColumnSpec("stage_max", ColumnType.String, IsList: false, Nullable: false),
                 new ColumnSpec("n_age_lower_bound", ColumnType.Int64, IsList: false, Nullable: true),
                 new ColumnSpec("covariates", ColumnType.String, IsList: false, Nullable: false),
                 new ColumnSpec("normalization", ColumnType.String, IsList: false, Nullable: false),
@@ -612,23 +620,34 @@ public static partial class Tables
             [
                 new ColumnSpec("dataset_id", ColumnType.String, IsList: false, Nullable: false),
                 new ColumnSpec("organism", ColumnType.String, IsList: false, Nullable: false),
+                new ColumnSpec("effect_kind", ColumnType.String, IsList: false, Nullable: true),
+                new ColumnSpec("stage_pair", ColumnType.String, IsList: false, Nullable: true),
+                new ColumnSpec("numerator", ColumnType.String, IsList: false, Nullable: true),
+                new ColumnSpec("denominator", ColumnType.String, IsList: false, Nullable: true),
                 new ColumnSpec("feature_type", ColumnType.String, IsList: false, Nullable: true),
                 new ColumnSpec("feature_id", ColumnType.String, IsList: false, Nullable: true),
                 new ColumnSpec("response", ColumnType.String, IsList: false, Nullable: false),
                 new ColumnSpec("estimator", ColumnType.String, IsList: false, Nullable: false),
                 new ColumnSpec("quant_basis", ColumnType.String, IsList: false, Nullable: false),
-                new ColumnSpec("model_form", ColumnType.String, IsList: false, Nullable: false),
+                new ColumnSpec("model_form", ColumnType.String, IsList: false, Nullable: true),
                 new ColumnSpec("stratum", ColumnType.String, IsList: false, Nullable: false),
-                new ColumnSpec("fit_refused", ColumnType.String, IsList: false, Nullable: false),
+                new ColumnSpec("status", ColumnType.String, IsList: false, Nullable: false),
+                new ColumnSpec("status_detail", ColumnType.String, IsList: false, Nullable: true),
                 new ColumnSpec("n_samples", ColumnType.Int64, IsList: false, Nullable: true),
                 new ColumnSpec("n_observed", ColumnType.Int64, IsList: false, Nullable: true),
                 new ColumnSpec("n_distinct_ages", ColumnType.Int64, IsList: false, Nullable: true),
                 new ColumnSpec("age_span_years", ColumnType.Float64, IsList: false, Nullable: true),
+                new ColumnSpec("reference_lifespan_years", ColumnType.Float64, IsList: false, Nullable: true),
+                new ColumnSpec("life_course_version", ColumnType.String, IsList: false, Nullable: true),
+                new ColumnSpec("stage_min", ColumnType.String, IsList: false, Nullable: true),
+                new ColumnSpec("stage_max", ColumnType.String, IsList: false, Nullable: true),
                 new ColumnSpec("definition_id", ColumnType.String, IsList: false, Nullable: false),
             ]),
             new TableSpec("age_effect_meta", "AgeEffectMeta",
             [
                 new ColumnSpec("organism", ColumnType.String, IsList: false, Nullable: false),
+                new ColumnSpec("effect_kind", ColumnType.String, IsList: false, Nullable: false),
+                new ColumnSpec("stage_pair", ColumnType.String, IsList: false, Nullable: true),
                 new ColumnSpec("feature_type", ColumnType.String, IsList: false, Nullable: false),
                 new ColumnSpec("feature_id", ColumnType.String, IsList: false, Nullable: false),
                 new ColumnSpec("response", ColumnType.String, IsList: false, Nullable: false),

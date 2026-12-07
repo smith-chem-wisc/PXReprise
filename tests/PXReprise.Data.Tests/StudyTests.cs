@@ -155,18 +155,20 @@ public class StudyTests
     }
 
     [Test]
-    public void TheRepositorysExampleDeliveryWritesThePythonRows()
+    public void TheRepositorysExampleDeliveryIsTheCurrentLayers()
     {
-        // examples/study_delivery as checked out: its bytes (and so its id) follow the checkout's line endings,
-        // its rows do not.
+        // Outside the parity scope: the example a producer copies is written for the layer this build carries.
+        _schema?.Dispose();
+        _schema = null;
         var example = Path.Combine(DataPaths.Examples, "study_delivery", "study.yaml");
         var store = TempStore();
         try
         {
             var result = StudyWriter.WriteStudyBundle(StudyWriter.LoadStudyManifest(example), store);
-            var pythonBundle = Path.Combine(Root, "python-0.32.0", "example", (string)Expected()["example"]!["bundle_id"]!);
-            var differences = RoundTrip.CompareBundles(pythonBundle, result.BundlePath);
-            Assert.That(differences, Is.Empty, string.Join("\n", differences));
+            var (_, effects) = ArrowTables.ReadParquet(Path.Combine(result.BundlePath, "age_effects.parquet"));
+            var (_, refusals) = ArrowTables.ReadParquet(Path.Combine(result.BundlePath, "age_effect_refusals.parquet"));
+            Assert.That(effects.Select(r => r["effect_kind"]), Is.EquivalentTo(new[] { "slope", "stage_contrast" }));
+            Assert.That(refusals.Single()["status"], Is.EqualTo("below_support:min_3_ages"));
         }
         finally
         {

@@ -45,6 +45,6 @@ tables:
   sample_ages: sample_ages.tsv
 
 notes: >
-  Two protein-group abundance effects and one refused fit, plus the two sample ages that would have
-  supported them. The refusal is `too_few_distinct_ages`, which is DEF-AGE-EFFECT v1 section 5's
-  rule working as intended: no row in age_effects, and nowhere to write a null beta.
+  Invented numbers, one row of each kind: a slope (a change per decade), a stage contrast (the old group
+  minus the young one) and a refused slope. The refusal's status is `below_support:min_3_ages`: two ages
+  cannot give a slope, so that feature has a contrast instead, and nowhere to write a null beta.

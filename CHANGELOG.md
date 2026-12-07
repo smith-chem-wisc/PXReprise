@@ -17,7 +17,10 @@ A new version of the engine never changes a finished result. Methods live in ver
 
 A question can split a deposit by cohort: separate experiments on different animals or donors that one deposit holds. The
 differential stage takes a corrected SDRF that regroups a TMT search's files into the deposit's plexes, so a fractionated
-deposit searched with one plex per file gets its statistics from the stored search.
+deposit searched with one plex per file gets its statistics from the stored search. The catalog serves a DIA dataset's
+peptides and precursors (format 19), gives each PTM site its modification's category and sequence window, and reads a
+site that was covered and never seen modified as a bound, not a measured zero (schema 0.0.19). aging's study layer moves
+to 0.8.0.
 
 **MetaMorpheus:** unchanged (1.1.16).
 
@@ -27,7 +30,11 @@ deposit searched with one plex per file gets its statistics from the stored sear
 on this release and ingests only with its datarepo: write such a block once both are live, since a question the running
 pin cannot read stops the driver.
 
-**Adopting:** a swap only. No stored bundle id moves: `split_reason` is not content.
+**Adopting:** a swap and a catalog rebuild, and **one step first for an instance that publishes a study layer: run
+`datarepo study` again with this release before its first publish.** aging's layer moves to 0.8.0, and a build refuses a
+study bundle of another layer. No stored bundle id moves and nothing is re-ingested: the build serves 0.0.17 and 0.0.18
+bundles as written. The first publish derives every deposit's catalog rows once, since the catalog format moves to 19; a
+deposit ingested or re-ingested on this release gets a new bundle id (schema 0.0.19, `cs-1.7.0`).
 
 - **A deposit can be split by cohort** (`[splits.<acc>] by = "cohort"`; aging PXR-A241, 2026-12-03). It is for a deposit
   that holds separate experiments on different animals or donors. Searched whole, its groups would be compared across the
@@ -67,6 +74,29 @@ pin cannot read stops the driver.
       them in order.
     - **Recorded:** `corrected_sdrf.condition_columns` and `condition_columns_from` (`search` or `corrected_sdrf`) say
       which.
+- **The catalog serves a DIA dataset** (catalog format 19, dataRepo G158 (c)). No catalog has held one yet.
+  - **Fixed: format 18 would serve a DIA dataset with no peptide accepted.** `peptidoforms_1pct` named no DIA rule, so it
+    passed nothing, and so did everything read through it: the peptide index, the modifications placed, the site's counts.
+    It now reads the peptide-level q-value, and a test fails on any rule the schema holds and the view does not name.
+  - **Fixed: a DIA quantity was labelled `label_free_apex`.** Its `quant_scale` is `dia_fragment_area`, so a reader who
+    never pools across scales never pools DIA with DDA.
+  - New: `precursors_1pct`, `dataset_overview.n_precursors_1pct` (its PSM counts are NULL), and four `dia` checks that run
+    where a DIA dataset is served. The site and the MCP tools say precursors where they say PSMs for DDA.
+- **A PTM site's kind of modification** (PXR-R55, Alex's issue). `ptm_sites_by_chemistry` gains `mzlib_category`, the
+  category MetaMorpheus wrote the modification under, and `sequence_window`. The build reads the category from what each
+  bundle already holds, into `modification_categories`.
+- **A covered-zero occupancy is a bound** (QuantProject v3.44, OCCZERO-Q1). N PSMs covered the site and none carried the
+  modification, so its occupancy is probably low. Four `ptm_stoichiometry` descriptions said it was a measured zero or
+  let a reader take it for one. Schema 0.0.19 says it is censored from above: never averaged in as 0, never dropped as NA.
+  No stored value changes. A new ingest (`cs-1.7.0`) copies v3.44's definition into its bundle.
+- **aging's study layer 0.8.0** (aging DATAREPO-92; `DEF-AGE-EFFECT v4`, `-META v1.6`, `DEF-LIFE-COURSE v1`). See
+  [study.md](docs/data/study.md).
+  - A deposit's old-against-young difference is an age effect of its own kind (`effect_kind = stage_contrast`), beside the
+    slopes and never pooled with them.
+  - Each effect names its species' lifespan and life stages. The view `age_effects_by_lifespan` gives a slope per tenth of
+    the species' lifespan.
+  - A refusal is a status row in QuantProject's vocabulary, so a new reason never refuses a delivery.
+  - Two rows for one effect are refused even where the key has empty cells, which a slope's always has.
 
 ## 1.1.0 (2026-12-02)
 

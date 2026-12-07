@@ -1,2 +1,2 @@
-dataset_id	organism	feature_type	feature_id	response	estimator	quant_basis	model_form	stratum	fit_refused	n_samples	n_observed	n_distinct_ages	age_span_years	definition_id
-PXD999999	NCBITaxon:9606	protein_group	O75391	abundance	intensity	mbr_included	linear	all	too_few_distinct_ages	2		1		aging:DEF-AGE-EFFECT
+dataset_id	organism	effect_kind	stage_pair	numerator	denominator	feature_type	feature_id	response	estimator	quant_basis	model_form	stratum	status	status_detail	n_samples	n_observed	n_distinct_ages	age_span_years	reference_lifespan_years	life_course_version	stage_min	stage_max	definition_id
+PXD999999	NCBITaxon:9606	slope				protein_group	O75396	abundance	n/a	mbr_kept	linear	all	below_support:min_3_ages	2 distinct ages (34 and 75 years: young_adult, old); a linear slope needs 3 (aging:DEF-AGE-EFFECT v4 section 5)	12		2	41	80	v1	young_adult	old	aging:DEF-AGE-EFFECT

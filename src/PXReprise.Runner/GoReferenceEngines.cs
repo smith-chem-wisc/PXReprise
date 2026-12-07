@@ -511,8 +511,9 @@ public static class GoReferenceEngines
             var where = $"{bundle.DatasetId} bundle {bundle.BundleId}";
             var search = CatalogBuilder.GoInputsOf(bundle);
             if (search.ProteinGroupsPath is null || search.ProteinGroupsSha256 is null)
-                throw new RunnerException(
-                    $"{where} records no `protein_group_quant` source in bundle.json, so there are no groups to resolve (an isobaric "
+                throw new RunnerException(CatalogBuilder.IsDiaBundle(bundle)
+                    ? $"{where} is a DIA search, and this engine does not read AllDiaProteinGroups.tsv yet, so its groups are not annotated."
+                    : $"{where} records no `protein_group_quant` source in bundle.json, so there are no groups to resolve (an isobaric "
                     + "search writes no AllQuantifiedProteinGroups.tsv and is not annotated, GO-D14).");
             if (search.Targets.Count == 0)
                 throw new RunnerException($"{where} records no searched target database (`protein_database:*` in bundle.json's sources).");

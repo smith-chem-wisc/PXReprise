@@ -269,8 +269,12 @@ public static partial class CatalogBuilder
     /// <c>organelle_term_categories</c>, <c>annotation_sources</c> and the new <c>go_group_status</c> are derived from them
     /// (kind <c>derived</c>), with the same rows go's definition gives. "17" was released in PXReprise 1.0.0. "18" adds the
     /// differential layer (<c>CatalogDifferential.cs</c>; our 145, PXR-R85): seven tables filled from
-    /// <c>differential.register</c>'s artefacts, in every catalog, empty when no stage is registered for a served bundle.</remarks>
-    public static string CatalogVersion => SchemaContract.IsPython0320 ? "8" : "18";
+    /// <c>differential.register</c>'s artefacts, in every catalog, empty when no stage is registered for a served bundle.
+    /// "19" serves a DIA dataset's 1% rows (<c>peptidoforms_1pct</c> reads the DIA rule, which format 18 passed nothing by;
+    /// <c>precursors_1pct</c>, <c>dataset_overview.n_precursors_1pct</c>, a <c>quant_scale</c> of its own and <c>dia</c> checks,
+    /// <c>CatalogDia.cs</c>), adds <c>modification_categories</c> with <c>mzlib_category</c> and <c>sequence_window</c> on
+    /// <c>ptm_sites_by_chemistry</c> (PXR-R55), and <c>age_effects_by_lifespan</c> over aging's layer 0.8.0.</remarks>
+    public static string CatalogVersion => SchemaContract.IsPython0320 ? "8" : "19";
 
     /// <summary>Bundle tables a catalog does not hold. PSMs are archived per deposit, never in a catalog (PXReprise's
     /// public-data contract, rule 3; D48 step 2): they are 82% of a store's bytes, and nothing served from a catalog
@@ -429,6 +433,7 @@ public static partial class CatalogBuilder
         DepositRecordsTable,
         DepositContactsTable,
         DepositReferencesTable,
+        ModificationCategoriesTable,
     ];
 
     /// <summary>Views that apply the producing search engine's acceptance rule, so no caller has to restate
@@ -461,6 +466,7 @@ public static partial class CatalogBuilder
         new("peptidoforms_1pct", SchemaContract.IsPython0320 ? PeptidoformsQValueRule : PeptidoformsConfidenceRule),
         new("protein_groups_1pct",
             "SELECT * FROM protein_groups WHERE target_decoy <> 'decoy' AND q_value <= {t}"),
+        new(PrecursorsOnePercentView, PrecursorsOnePercentRule),
     ];
 
     /// <summary><c>peptidoforms_1pct</c> up to catalog format 16 (datarepo 1.4.5), and in a parity catalog of Python
@@ -473,17 +479,19 @@ public static partial class CatalogBuilder
     /// it in <c>datasets.confidence_rule</c> and applied it to <c>peptidoform_ions</c>: a target, and the rule's test at or
     /// below the threshold (<see cref="Identifications.PassesRuleSql"/>, the one predicate ptmQtl's S7 also reads).</summary>
     /// <remarks>A NULL value fails. So does a rule this text does not name: it passes nothing rather than falling back on
-    /// another column, since a fallback would read a q-value the search's filter did not name.</remarks>
+    /// another column, since a fallback would read a q-value the search's filter did not name. A rule left out of it
+    /// serves a dataset as having no peptide at all (format 18 did, for DIA), so a test names every value of the schema's
+    /// <c>ConfidenceRule</c> here.</remarks>
     private static readonly string PeptidoformsConfidenceRule =
         "SELECT p.* FROM peptidoforms p JOIN datasets d ON d.dataset_id = p.dataset_id "
         + "WHERE p.target_decoy = 'target' AND CASE d.confidence_rule "
         + string.Concat(Identifications.RuleValues.Select(r => $"WHEN '{r}' THEN {Identifications.PassesRuleSql(r, "p.best_", "{t}")} "))
-        + "ELSE false END";
+        + DiaPeptidoformRule + "ELSE false END";
 
     /// <summary>The <see cref="AcceptedViews"/> this build creates: those over a table it holds. <c>psms_1pct</c>'s rule
     /// stays written above, as the specification the ingest's own count is tested against.</summary>
     private static IEnumerable<KeyValuePair<string, string>> CatalogedAcceptedViews =>
-        AcceptedViews.Where(kv => !LeftInBundles.Contains(kv.Key[..^"_1pct".Length]));
+        AcceptedViews.Where(kv => !LeftInBundles.Contains(kv.Key[..^"_1pct".Length]) && SchemaContract.TableInForce(kv.Key[..^"_1pct".Length]));
 
     /// <summary>Views that restate a table at a coarser grain than it is stored at, so a caller never has to.</summary>
     /// <remarks>
@@ -500,18 +508,87 @@ public static partial class CatalogBuilder
     /// <para>A site whose chemistry has no UNIMOD term groups on its name instead, so two different unmapped
     /// chemistries on one residue stay two rows. <c>_site_key_name</c> forbids ':' in a name, which is what
     /// makes <c>coalesce</c> safe: a name can never be mistaken for an accession.</para>
+    /// <para>From catalog format 19 it also carries the site's <c>sequence_window</c> and its <c>mzlib_category</c>
+    /// (PXR-R55, <see cref="ModificationCategoriesTable"/>). Each is NULL where the row's names disagree, never one
+    /// picked.</para>
     /// </remarks>
-    public static readonly IReadOnlyList<KeyValuePair<string, string>> GrainViews =
+    public static IReadOnlyList<KeyValuePair<string, string>> GrainViews =>
     [
-        new("ptm_sites_by_chemistry",
-            "SELECT dataset_id, protein_accession, position, residue, modification, "
-            + "       coalesce(modification, modification_name) AS chemistry_key, "
-            + "       count(*) AS n_names, list(DISTINCT modification_name) AS modification_names, "
-            + "       sum(n_psms) AS n_psms, min(best_q_value) AS best_q_value, "
-            + "       min(best_ambiguity_level) AS best_ambiguity_level, "
-            + "       max(target_decoy) AS target_decoy "
-            + "FROM ptm_sites "
-            + "GROUP BY dataset_id, protein_accession, position, residue, modification, chemistry_key"),
+        new("ptm_sites_by_chemistry", SchemaContract.IsPython0320
+            ? "SELECT dataset_id, protein_accession, position, residue, modification, "
+              + "       coalesce(modification, modification_name) AS chemistry_key, "
+              + "       count(*) AS n_names, list(DISTINCT modification_name) AS modification_names, "
+              + "       sum(n_psms) AS n_psms, min(best_q_value) AS best_q_value, "
+              + "       min(best_ambiguity_level) AS best_ambiguity_level, "
+              + "       max(target_decoy) AS target_decoy "
+              + "FROM ptm_sites "
+              + "GROUP BY dataset_id, protein_accession, position, residue, modification, chemistry_key"
+            : "SELECT s.dataset_id, s.protein_accession, s.position, s.residue, s.modification, "
+              + "       coalesce(s.modification, s.modification_name) AS chemistry_key, "
+              + "       CASE WHEN min(c.mzlib_category) = max(c.mzlib_category) AND count(c.mzlib_category) = count(*) "
+              + "            THEN min(c.mzlib_category) END AS mzlib_category, "
+              + "       CASE WHEN min(s.sequence_window) = max(s.sequence_window) THEN min(s.sequence_window) END AS sequence_window, "
+              + "       count(*) AS n_names, list_sort(list(DISTINCT s.modification_name)) AS modification_names, "
+              + "       sum(s.n_psms) AS n_psms, min(s.best_q_value) AS best_q_value, "
+              + "       min(s.best_ambiguity_level) AS best_ambiguity_level, "
+              + "       max(s.target_decoy) AS target_decoy "
+              + $"FROM ptm_sites s LEFT JOIN {ModificationCategoriesTable} c "
+              + "       ON c.dataset_id = s.dataset_id AND c.modification_name = s.modification_name "
+              + "GROUP BY s.dataset_id, s.protein_accession, s.position, s.residue, s.modification, chemistry_key"),
+    ];
+
+    /// <summary>Each modification name's mzLib category, per dataset (PXR-R55): the part of MetaMorpheus's own name before
+    /// the colon, <c>Common Biological</c> in <c>[Common Biological:Phosphorylation on S]</c>.</summary>
+    /// <remarks>It is read from <c>peptidoforms.engine_full_sequences</c>, which every bundle holds, so it costs no
+    /// re-ingest (D32), and it is mzLib's category, not a table of ours (D45). A site whose name no stored peptidoform
+    /// carries has none: 151 of aging's 11,454,027 sites (2026-12-07).</remarks>
+    public const string ModificationCategoriesTable = "modification_categories";
+
+    /// <summary><see cref="ModificationCategoriesTable"/>'s rows. A name may hold brackets (<c>Metal:Cu[I] on D</c>), so the
+    /// pattern takes one nested pair; a name may hold a colon (<c>Unimod:NEM:2H(5) on C</c>), so it is cut at the first.
+    /// A name in two categories in one dataset gets NULL, and a check says so (<see cref="ModificationCategoryCheck"/>).</summary>
+    private const string ModificationCategoriesSelect = @"        SELECT
+            dataset_id,
+            bundle_id,
+            substr(token, strpos(token, ':') + 1)                             AS modification_name,
+            CASE WHEN count(*) = 1
+                 THEN min(substr(token, 1, strpos(token, ':') - 1)) END       AS mzlib_category
+        FROM (
+            SELECT DISTINCT dataset_id, bundle_id,
+                   unnest(regexp_extract_all(full_sequence, '\[((?:[^\[\]]|\[[^\[\]]*\])*)\]', 1)) AS token
+            FROM (SELECT dataset_id, bundle_id, unnest(engine_full_sequences) AS full_sequence FROM peptidoforms)
+        )
+        WHERE strpos(token, ':') > 1
+        GROUP BY ALL
+";
+
+    /// <summary>The names two categories claim in one dataset: a row that always passes, so a class that cannot be decided
+    /// is said and never guessed. None on aging's 229 bundles, so there is a row only when there is something to say.</summary>
+    private static List<CatalogCheck> ModificationCategoryCheck(DuckDBConnection con)
+    {
+        if (SchemaContract.IsPython0320) return [];
+        var undecided = Query(con, $"SELECT dataset_id, modification_name FROM {ModificationCategoriesTable} WHERE mzlib_category IS NULL ORDER BY 1, 2")
+            .Select(r => $"{r[0]} {r[1]}").ToList();
+        return undecided.Count == 0 ? []
+            : [new CatalogCheck($"{ModificationCategoriesTable} (names in several mzLib categories)", "modification_category", true, undecided.Count, 0,
+                $"mzlib_category is NULL for them: {string.Join(", ", undecided)}")];
+    }
+
+    /// <summary>Views over a study layer's tables, created once they exist (catalog format 19).</summary>
+    /// <remarks><c>age_effects_by_lifespan</c> (aging DATAREPO-92, <c>aging:DEF-AGE-EFFECT-META v1.5</c> section 6.4): a slope's
+    /// change per tenth of the species' own lifespan, beside its change per decade. Slopes only: a stage contrast's
+    /// <c>beta</c> is a difference between two groups, so scaling it by a lifespan would be a wrong number.</remarks>
+    public static IReadOnlyList<KeyValuePair<string, string>> StudyViews => SchemaContract.IsPython0320 ? [] : StudyViewBodies;
+
+    /// <summary>The names of <see cref="StudyViews"/>, whatever the scope: what a catalog of the current rules holds.</summary>
+    public static IReadOnlyList<string> StudyViewNames => StudyViewBodies.Select(kv => kv.Key).ToList();
+
+    private static IReadOnlyList<KeyValuePair<string, string>> StudyViewBodies =>
+    [
+        new("age_effects_by_lifespan",
+            "SELECT *, "
+            + string.Join(", ", new[] { "beta", "se", "ci_low", "ci_high" }.Select(c => $"{c} * reference_lifespan_years / 100 AS {c}_per_tenth_lifespan"))
+            + " FROM age_effects WHERE effect_kind = 'slope'"),
     ];
 
     /// <summary>Point-lookup indexes. Built only where the column exists and is not a list: DuckDB's ART index
@@ -558,7 +635,8 @@ public static partial class CatalogBuilder
           + "`q_value_and_notch` (every MetaMorpheus up to 1.1.14): `best_q_value`, and `best_q_value_notch` where there "
           + "is one. `q_value_notch`: `best_q_value_notch` (`best_q_value` where there is none). `q_value`: `best_q_value`. "
           + "`pep_q_value`: `best_pep_q_value`. `pep_q_value_or_notch`: the PEP q-value where it is between 0 and 1, else "
-          + "the notch. A row with no value for its rule fails. It is the test the ingest applied to `peptidoform_ions`, "
+          + "the notch. `dia_q_value` (a DIA library search): `peptide_q_value`. A row with no value for its rule fails. For "
+          + "a DDA search it is the test the ingest applied to `peptidoform_ions`, "
           + "so the two hold the same peptidoforms wherever the search left the AllPeptides.psmtsv the ions are read from. "
           + "Contaminants are left out. **It is not the producer's own peptide count:** that is in `metrics` "
           + "(`name = 'peptides'`, `scope = 'dataset'`); `dataset_overview.n_peptidoforms_1pct` counts this view. For "
@@ -612,11 +690,16 @@ public static partial class CatalogBuilder
                     + "'no reason'.",
                 ["n_psms_1pct"] = "Target PSMs passing the producer's acceptance rule, as the ingest counted them "
                     + "(`bundle.json` reconciliation `psms_target_1pct`). The PSMs themselves stay in the dataset's bundle "
-                    + "(`psms.parquet`), not in the catalog. NULL when the bundle recorded no such count.",
+                    + "(`psms.parquet`), not in the catalog. NULL for a DIA dataset, which has no PSMs (count "
+                    + "`n_precursors_1pct`), and when the bundle recorded no such count.",
                 ["n_psms_all"] = "Every PSM row the dataset's bundle holds, decoys and above-threshold matches included "
-                    + "(`bundle.json`'s `psms` count).",
+                    + "(`bundle.json`'s `psms` count). NULL for a DIA dataset, which has no PSMs.",
                 ["n_peptidoforms_1pct"] = OverviewPeptidoformsDoc,
-                ["quant_scale"] = "The scale this dataset's quantities are on (DATAREPO-88 b): `label_free_apex`; for an isobaric "
+                ["n_precursors_1pct"] = "For a DIA dataset, the target precursors (a peptidoform at one charge) in "
+                    + "`precursors_1pct`, each counted once however many runs it was found in. NULL for a DDA dataset. A DIA "
+                    + "dataset's precursors and a DDA dataset's PSMs are different things: never compare the two counts.",
+                ["quant_scale"] = "The scale this dataset's quantities are on (DATAREPO-88 b): `label_free_apex` (a DDA label-free "
+                    + "search: FlashLFQ's MS1 apex); `dia_fragment_area` (a DIA search: summed MS2 fragment areas); for an isobaric "
                     + "search `reporter_ms2` or `reporter_ms3` (where every run's `runs.reporter_level` agrees), "
                     + "`reporter_level_mixed` (they differ) or `reporter_level_not_recorded` (any run's is unknown); NULL for any "
                     + "other method. **Never pool values across `quant_scale`**; effects may be combined under "
@@ -625,7 +708,8 @@ public static partial class CatalogBuilder
                 ["confidence_rule"] = "The search's 1% rule, as `datasets.confidence_rule` records it: the identification "
                     + "filter its results.txt names, which `n_peptidoforms_1pct` counted on. `q_value_and_notch` for every "
                     + "MetaMorpheus up to 1.1.14; from 1.1.15 the filter the search was set to (`q_value_notch`, `q_value`, "
-                    + "`pep_q_value`, or `pep_q_value_or_notch` where PEP trained for only some peptides). Two datasets' "
+                    + "`pep_q_value`, or `pep_q_value_or_notch` where PEP trained for only some peptides); `dia_q_value` for a "
+                    + "DIA library search. Two datasets' "
                     + "peptide counts on different rules rest on different q-values.",
                 ["n_protein_groups_1pct"] = "Protein groups at 1% group-level FDR, contaminants included.",
                 ["unique_peptides_scope"] = "What `protein_groups.unique_peptides` and `shared_peptides` count in this dataset, "
@@ -1115,6 +1199,7 @@ public static partial class CatalogBuilder
             + "`metrics`, stays canonical.",
             new Dictionary<string, string>(StringComparer.Ordinal)),
         ["peptidoforms_1pct"] = new(PeptidoformsOnePercentDoc, new Dictionary<string, string>(StringComparer.Ordinal)),
+        [PrecursorsOnePercentView] = new(PrecursorsOnePercentDoc, new Dictionary<string, string>(StringComparer.Ordinal)),
         ["protein_groups_1pct"] = new(
             "`protein_groups` at 1% group-level FDR: anything not a decoy -- CONTAMINANTS ARE "
             + "INCLUDED, because the producer counts them and they are real measurements of real "
@@ -1210,10 +1295,40 @@ public static partial class CatalogBuilder
             new Dictionary<string, string>(StringComparer.Ordinal)
             {
                 ["chemistry_key"] = "The UNIMOD accession, or the engine's name when there is none.",
+                ["mzlib_category"] = MzlibCategoryDoc + " NULL where the row's names are in several categories, or no "
+                    + "stored peptidoform carries one of them.",
+                ["sequence_window"] = "The residues around the site, as `ptm_sites.sequence_window` gives them: the key to "
+                    + "match a site across species on. NULL where the row's names disagree.",
                 ["n_names"] = "How many engine names collapsed into this row. Greater than 1 is the case "
                     + "this view exists for.",
             }),
+        [ModificationCategoriesTable] = new(
+            "One row per dataset and modification name: the category MetaMorpheus wrote it under, read at build from "
+            + "`peptidoforms.engine_full_sequences`. Join it to `ptm_sites` on (`dataset_id`, `modification_name`). "
+            + "`ptm_sites_by_chemistry` already carries it.",
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["modification_name"] = "The name as `ptm_sites.modification_name` gives it, without its category.",
+                ["mzlib_category"] = MzlibCategoryDoc + " NULL where one dataset writes the name under several.",
+            }),
+        ["age_effects_by_lifespan"] = new(
+            "`age_effects`' SLOPES, each with its change per tenth of the species' own lifespan beside its change per decade: "
+            + "8 years for a human, 2.9 months for a mouse, 3.6 months for a rat. That is the number to set beside another "
+            + "species'; `beta` is not. Computed when read, from the row's `reference_lifespan_years`; the stored `beta` stays "
+            + "per decade. Species are still never pooled. A stage contrast has no rate, so it has no row "
+            + "here: read it in `age_effects`.",
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["beta_per_tenth_lifespan"] = "`beta * reference_lifespan_years / 100`: the change per tenth of the species' "
+                    + "lifespan, in `beta`'s units. `se`, `ci_low` and `ci_high` are scaled alike.",
+            }),
     };
+
+    /// <summary>What an mzLib category is, for the two places that show one.</summary>
+    private const string MzlibCategoryDoc =
+        "The modification's category as MetaMorpheus and mzLib name it: `UniProt`, `Common Biological`, `Common Artifact`, "
+        + "`Metal`, `Common Variable`, `Common Fixed`, `Multiplex Label`, `Trypsin Digested` and others. It labels the kind of "
+        + "modification, and is not a verdict on one site.";
 
     /// <summary>The key an engine table's rows are unique on, checked across every artefact loaded.</summary>
     /// <remarks>For logs it is logs' own key (D28 U15) with the gene set's sha256 beside its release, because
@@ -1906,7 +2021,9 @@ public static partial class CatalogBuilder
                 checks = [
                     .. CheckRowCounts(con, bundles),
                     .. views ? [IntegrityCheckedAtIngest()] : CheckIntegrity(con),
+                    .. CheckDia(con),
                     .. derivedChecks,
+                    .. ModificationCategoryCheck(con),
                 ];
                 Lap("checks: bundles");
                 checks.AddRange(CheckStudy(con, study));
@@ -2424,6 +2541,7 @@ public static partial class CatalogBuilder
         taken.UnionWith(AcceptedViews.Select(kv => kv.Key));
         taken.UnionWith(GrainViews.Select(kv => kv.Key));
         taken.UnionWith(RunViews.Select(kv => kv.Key));
+        taken.UnionWith(StudyViews.Select(kv => kv.Key));
         taken.UnionWith(OrthologyTables);
         taken.UnionWith(GoReferenceTables);
         taken.UnionWith(DifferentialTables);
@@ -2453,6 +2571,7 @@ public static partial class CatalogBuilder
                 rowCounts[table] = Count(con, $"SELECT count(*) FROM \"{table}\"");
             }
         }
+        foreach (var (name, body) in StudyViews) Exec(con, $"CREATE VIEW \"{name}\" AS {body}");
         return rowCounts;
     }
 
@@ -2653,9 +2772,9 @@ public static partial class CatalogBuilder
         AddSampleNames(con);
         lap("derived: sample names");
         CreateAcceptedViews(con);
-        foreach (var (name, body) in GrainViews)
-            Exec(con, $"CREATE VIEW \"{name}\" AS {body}");
         if (derivedRoot is not null) return BuildDerivedFromDeposits(con, bundles, derivedRoot, lap, out computed, out reused, out terms);
+        if (!SchemaContract.IsPython0320) Exec(con, $"CREATE TABLE {ModificationCategoriesTable} AS {ModificationCategoriesSelect}");
+        CreateGrainViews(con);
         // A Python 0.32.0 parity catalog judges reconciliation as 0.32.0 did: by each bundle's recorded `ok`.
         if (!SchemaContract.IsPython0320)
         {
@@ -2676,6 +2795,11 @@ public static partial class CatalogBuilder
         Exec(con, $"CREATE TABLE peptide_index AS {PeptideIndexSelect}");
         lap("derived: peptide_index");
         return [];
+    }
+
+    private static void CreateGrainViews(DuckDBConnection con)
+    {
+        foreach (var (name, body) in GrainViews) Exec(con, $"CREATE VIEW \"{name}\" AS {body}");
     }
 
     /// <summary>The <see cref="CatalogedAcceptedViews"/>, with the producer's threshold written in.</summary>
@@ -2716,12 +2840,13 @@ public static partial class CatalogBuilder
             ";
 
     /// <summary>The scale a dataset's quantities are on (catalog format 17), beside its <c>quant_method</c>:
-    /// <c>label_free_apex</c>; for an isobaric search <c>reporter_ms2</c> or <c>reporter_ms3</c> when every run's
+    /// <c>label_free_apex</c>; <c>dia_fragment_area</c> for a DIA search, whose quantity is a sum of MS2 fragment areas
+    /// (QuantProject DEF-DIA-PREC; format 18 called it an apex); for an isobaric search <c>reporter_ms2</c> or <c>reporter_ms3</c> when every run's
     /// <c>reporter_level</c> says one, <c>reporter_level_mixed</c> when they differ, <c>reporter_level_not_recorded</c>
     /// when any run's is unknown; NULL for any other method. Never a guess: aging's pooling admits MS3 only.
     /// Python 0.32.0's overview had no such column.</summary>
     internal static string QuantScaleColumn => SchemaContract.IsPython0320 ? "" : @"CASE d.quant_method
-                WHEN 'label_free' THEN 'label_free_apex'
+                WHEN 'label_free' THEN CASE WHEN d.acquisition = 'DIA' THEN 'dia_fragment_area' ELSE 'label_free_apex' END
                 WHEN 'isobaric' THEN (SELECT CASE
                     WHEN count(*) = 0 OR count(*) FILTER (WHERE r.reporter_level IS NULL) > 0 THEN 'reporter_level_not_recorded'
                     WHEN count(DISTINCT r.reporter_level) > 1 THEN 'reporter_level_mixed'
@@ -2757,11 +2882,11 @@ public static partial class CatalogBuilder
                 : $"(SELECT c.n_psms_1pct FROM {psmCounts} c WHERE c.dataset_id = d.dataset_id)")} AS n_psms_1pct,
             (SELECT count(*) FROM peptidoforms_1pct pf
               WHERE pf.dataset_id = d.dataset_id) AS n_peptidoforms_1pct,
-            {ConfidenceRuleColumn}(SELECT count(*) FROM protein_groups_1pct pg
+            {ConfidenceRuleColumn}{PrecursorCountColumn}(SELECT count(*) FROM protein_groups_1pct pg
               WHERE pg.dataset_id = d.dataset_id) AS n_protein_groups_1pct,
             {(psmCounts is null
                 ? "(SELECT count(*) FROM psms p WHERE p.dataset_id = d.dataset_id)"
-                : $"(SELECT c.n_psms_all FROM {psmCounts} c WHERE c.dataset_id = d.dataset_id)")} AS n_psms_all,
+                : $"CASE WHEN {IsDiaSql} THEN NULL ELSE (SELECT c.n_psms_all FROM {psmCounts} c WHERE c.dataset_id = d.dataset_id) END")} AS n_psms_all,
             (SELECT count(*) FROM ptm_sites ps WHERE ps.dataset_id = d.dataset_id) AS n_ptm_sites,
             (SELECT count(*) FROM quant_values q WHERE q.dataset_id = d.dataset_id) AS n_quant_values,
             (SELECT count(*) FROM findings f
@@ -3043,10 +3168,11 @@ public static partial class CatalogBuilder
             {
                 if (!layerTables.Contains(table)) continue;
                 var columns = string.Join(", ", key.Select(c => $"\"{c}\""));
-                var notNull = string.Join(" AND ", key.Select(c => $"\"{c}\" IS NOT NULL"));
+                // An empty cell is a value of the key, as GROUP BY reads it: a slope has no stage pair, and is still checked.
+                var checkedRows = Integrity.EmptyCellIsAKeyValue ? "true" : string.Join(" AND ", key.Select(c => $"\"{c}\" IS NOT NULL"));
                 var (duplicates, example) = CountAndExample(con,
                     $"SELECT count(*), min(k) FROM (SELECT {columns}, min("
-                    + $"CAST(\"{key[0]}\" AS VARCHAR)) AS k FROM \"{table}\" WHERE {notNull} "
+                    + $"CAST(\"{key[0]}\" AS VARCHAR)) AS k FROM \"{table}\" WHERE {checkedRows} "
                     + $"GROUP BY {columns} HAVING count(*) > 1)");
                 checks.Add(new CatalogCheck($"{layer}.{table} ({string.Join(", ", key)})", "study-unique", duplicates == 0,
                     duplicates, 0, duplicates == 0 ? null : $"e.g. {PyStr(example)}"));
@@ -3234,11 +3360,11 @@ public static partial class CatalogBuilder
                 : "bundle";
             Exec(con, "INSERT INTO catalog_tables VALUES (?, ?, ?)", name, rowCounts.GetValueOrDefault(name, 0), kind);
         }
-        var views = CatalogedAcceptedViews.Select(kv => kv.Key).Concat(GrainViews.Select(kv => kv.Key)).Concat(RunViews.Select(kv => kv.Key))
-            .ToHashSet(StringComparer.Ordinal);
-        foreach (var name in DerivedTables.Concat(CatalogedAcceptedViews.Select(kv => kv.Key)).Concat(GrainViews.Select(kv => kv.Key)).Concat(RunViews.Select(kv => kv.Key)))
+        var viewNames = CatalogedAcceptedViews.Concat(GrainViews).Concat(RunViews).Concat(StudyViews).Select(kv => kv.Key).ToList();
+        var views = viewNames.ToHashSet(StringComparer.Ordinal);
+        foreach (var name in DerivedTables.Concat(viewNames))
         {
-            if ((name is AnnotationsTable or RunExclusionsTable or RestrictionsTable or DepositsTable || PrideTables.Contains(name)) && !AnnotationsActive) continue;
+            if ((name is AnnotationsTable or RunExclusionsTable or RestrictionsTable or DepositsTable or ModificationCategoriesTable || PrideTables.Contains(name)) && !AnnotationsActive) continue;
             var rows = Count(con, $"SELECT count(*) FROM \"{name}\"");
             Exec(con, "INSERT INTO catalog_tables VALUES (?, ?, ?)", name, rows, views.Contains(name) ? "view" : "derived");
         }

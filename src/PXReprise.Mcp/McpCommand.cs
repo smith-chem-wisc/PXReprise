@@ -145,7 +145,9 @@ public static class McpCommand
             stdout.WriteLine($"  id       {PyValues.Str(server.Identity.CatalogId)}");
             stdout.WriteLine($"  built    {PyValues.Str(server.Identity.BuiltUtc)} by {PyValues.Str(server.Identity.Builder)} {PyValues.Str(server.Identity.BuilderVersion)}");
             foreach (var row in (List<Dictionary<string, object?>>)overview["datasets"]!)
-                stdout.WriteLine($"  dataset  {PyValues.Str(row["dataset_id"]),-12} {PyValues.Thousands(row["n_psms_1pct"]),9} PSMs at 1%");
+                stdout.WriteLine(row.GetValueOrDefault("n_precursors_1pct") is { } precursors
+                    ? $"  dataset  {PyValues.Str(row["dataset_id"]),-12} {PyValues.Thousands(precursors),9} precursors at 1% (DIA)"
+                    : $"  dataset  {PyValues.Str(row["dataset_id"]),-12} {PyValues.Thousands(row["n_psms_1pct"]),9} PSMs at 1%");
             stdout.WriteLine($"  tools    {toolNames}");
             stdout.WriteLine($"  empty    {((List<string>)overview["tables_empty"]!).Count.ToString(CultureInfo.InvariantCulture)} table(s) present with no rows");
             return 0;
