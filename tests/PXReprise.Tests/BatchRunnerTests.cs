@@ -1562,7 +1562,9 @@ public class BatchRunnerTests
         // 903 before 901). The rule is in which two start first and in what follows them.
         Assert.That(started.Take(2), Is.EquivalentTo(new[] { "PXD000901", "PXD000903" }),
             "the human deposit jumps the second mouse one while a mouse search runs");
-        Assert.That(started.Skip(2), Is.EqualTo(new[] { "PXD000902", "PXD000904" }), "then queue order");
+        // The first two also end together (both wait 300 ms), and each freed slot then takes the next deposit, so the last
+        // two start together too and record in either order (master 0a617d3's CI saw 904 before 902, run 47920641296).
+        Assert.That(started.Skip(2), Is.EquivalentTo(new[] { "PXD000902", "PXD000904" }), "then the two mouse deposits left");
         Assert.That(runner.Searching, Is.Empty);
     }
 
