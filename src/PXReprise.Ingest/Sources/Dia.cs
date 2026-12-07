@@ -29,6 +29,12 @@ public static class Dia
     /// <summary>The <c>ConfidenceRule</c> of a DIA library search.</summary>
     public const string RuleName = "dia_q_value";
 
+    /// <summary>The finding on a dataset whose operator left its protein groups out (the manifest's <c>leave_out</c>).</summary>
+    public const string GroupsLeftOut = "protein_groups_left_out";
+
+    /// <summary>The finding on a dataset whose search wrote no protein groups.</summary>
+    public const string GroupsMissing = "dia_protein_groups_missing";
+
     /// <summary>The one threshold the ingest accepts: a search cut elsewhere would make its 1% rows something else.</summary>
     public const double Threshold = 0.01;
 

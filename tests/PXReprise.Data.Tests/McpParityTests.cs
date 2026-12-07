@@ -358,6 +358,11 @@ public class McpParityTests
             "One row per (site, run) where a MODIFIED form was seen; a site seen only unmodified has no row, and absence is NA, never 0 (DEF-OCC-ABSENT).",
             "One row per (site, run or sample group) with an entry: a modified form was seen there, or the site was covered and none was (`occupancy_state` `covered_zero`, which only MetaMorpheus 1.1.13 on writes). A site with no entry has no row, and absence is NA, never 0 (DEF-OCC-ABSENT).",
         }.Select(text => (new Regex(Regex.Escape(text), RegexOptions.CultureInvariant), "<ptm_stoichiometry's rows: rewritten in schema 0.0.19>")),
+        // Catalog format 19 (PXR-R98) says what a NULL protein-group count means. Each description gains a sentence at its end, which is
+        // removed, so the text both answers share is still compared.
+        (new Regex(" " + Regex.Escape(CatalogBuilder.NoProteinGroupsDoc), RegexOptions.CultureInvariant), ""),
+        (new Regex(Regex.Escape(" A dataset whose protein groups are not included has no rows here, which is not ") + @"\\""no protein\\"""
+            + Regex.Escape(": its `dataset_overview.n_protein_groups_1pct` is NULL."), RegexOptions.CultureInvariant), ""),
         // 1.5.0 also adds sdrf's word `community sdrf` to sample_characteristics.source and runs.fraction_source. Both
         // descriptions are already masked whole since schema 0.0.16 (above), so no mask is added for it.
         // 1.4.5 (PXR-R32, catalog format 16): the indexes count DEPOSITS, so their dataset columns are reworded; old and new

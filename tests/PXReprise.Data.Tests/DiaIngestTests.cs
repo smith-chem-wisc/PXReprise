@@ -63,6 +63,11 @@ public partial class DiaIngestTests
         public string Precursors => Path.Combine(Results, Dia.PrecursorFile);
         public string Record => Path.Combine(Search, "library", LibraryName + ".json");
         public string Acquisition { get; set; } = "DIA";
+        /// <summary>The entry's <c>leave_out</c> lines, as the manifest writes them.</summary>
+        public string LeaveOut { get; set; } = "";
+        public string ProteinGroups => Path.Combine(Results, Dia.ProteinGroupFile);
+        public string HumanDatabase => Path.Combine(WorkRoot, "db", "test_human.xml");
+        public string ContaminantDatabase => Path.Combine(WorkRoot, "db", "test_contaminants.xml");
         public JsonObject Fetch { get; set; } = null!;
         public JsonObject Provenance { get; set; } = null!;
         public JsonObject RecordDoc { get; set; } = null!;
@@ -164,7 +169,7 @@ public partial class DiaIngestTests
             "    quant_method: label-free",
             "    metamorpheus: \"1.1.16\"",
             "    provenance_schema: aging-provenance/3",
-            ""));
+            f.LeaveOut));
         return f;
     }
 

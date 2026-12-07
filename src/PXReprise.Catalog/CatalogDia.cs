@@ -15,6 +15,13 @@ public static partial class CatalogBuilder
     /// <summary>Whether <c>datasets</c> row <c>d</c> is a DIA library search, as its ingest recorded it.</summary>
     private const string IsDiaSql = $"d.confidence_rule = '{Dia.RuleName}'";
 
+    /// <summary>The findings on a dataset with no protein groups to serve: its operator left them out, or its search wrote none.</summary>
+    public static readonly IReadOnlyList<string> NoProteinGroupsCodes = [Dia.GroupsLeftOut, Dia.GroupsMissing];
+
+    /// <summary>The datasets <see cref="NoProteinGroupsCodes"/> name. Their protein-group counts are NULL, because a 0 would say that no
+    /// protein was found.</summary>
+    private const string NoProteinGroupsSql = $"SELECT dataset_id FROM findings WHERE code IN ('{Dia.GroupsLeftOut}', '{Dia.GroupsMissing}')";
+
     /// <summary>The search writes only rows that pass both q-values, so the cut states the rule rather than making it, and
     /// leaves the contaminants out as <c>peptidoforms_1pct</c> does.</summary>
     private const string PrecursorsOnePercentRule =
@@ -39,6 +46,11 @@ public static partial class CatalogBuilder
         + "for a DIA dataset. A precursor's quantity in a run is `quant_values` (`feature_type = 'precursor'`, `feature_id "
         + "= precursor_id`, on that run's assay): a sum of fragment areas, on `quant_scale` `dia_fragment_area`, never pooled with "
         + "a DDA intensity. A precursor with no row in a run was not identified there, which is not a quantity of 0.";
+
+    /// <summary>What a NULL protein-group count means, for each description of one.</summary>
+    internal const string NoProteinGroupsDoc =
+        "NULL, never 0, where the dataset's protein groups are not included: a DIA dataset whose operator left them out, or whose search wrote "
+        + "none (a `protein_groups_left_out` or `dia_protein_groups_missing` finding says which).";
 
     /// <summary>Whether a bundle was read from a DIA library search, from the sources it records.</summary>
     public static bool IsDiaBundle(BundleRef bundle) =>

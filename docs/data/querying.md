@@ -54,6 +54,9 @@ decoy distribution or the score tail, use the view.
 `precursors_1pct` holds them, and `dataset_overview.n_precursors_1pct` counts each once however many runs found it. Never
 compare that count with a DDA dataset's PSMs.
 
+**A DIA dataset may have no protein groups.** Its `n_protein_groups_1pct` is then NULL. Use `peptidoforms_1pct`, and don't count
+its accessions as proteins: a peptide there carries every accession it matches.
+
 The views are not a filter applied at write time — the rows are all there, and a consumer who wants
 a different threshold can have one. That is rule 4 in the [docs index](README.md): emit the data,
 let the consumer filter.

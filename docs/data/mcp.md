@@ -160,6 +160,9 @@ keyed on samples (`sample_ages`, `curated_sample_characteristics`), the result a
 **`study_tables_on_these_samples`**. A curated tissue or cell line never enters `samples`, so a
 NULL there is not "unknown" (aging 078).
 
+When the statement reads `protein_groups` or `protein_groups_1pct` and a DIA dataset's protein groups are not in the catalog,
+the result also carries **`datasets_without_protein_groups`**, which names it. No row there is not "no protein".
+
 Prefer the acceptance views — `peptidoforms_1pct`, `protein_groups_1pct`, and for a DIA dataset `precursors_1pct` — which apply
 a 1% rule once so no caller restates it. Each one states the rule it applies in its own `describe`.
 From catalog format 17, `peptidoforms_1pct` reads each search's own identification filter
@@ -236,7 +239,7 @@ are built so that "no data" stays distinguishable from "no", in four places:
 | `describe()` | `tables_empty` — every table present with zero rows |
 | `describe(table)` | per-column non-null counts, and `all_null` on a column that holds nothing |
 | `search()` | `searched` with each source's row count, `searched_but_empty`, the columns matched and which of them are entirely NULL |
-| `sql()` | `tables_touched`, `empty_tables` when any is empty, and `study_tables_on_these_samples` when a sample table has curated study rows beside it |
+| `sql()` | `tables_touched`, `empty_tables` when any is empty, `study_tables_on_these_samples` when a sample table has curated study rows beside it, and `datasets_without_protein_groups` when it reads protein groups that a DIA dataset has none of |
 
 The column-level half matters as much as the table-level half. `samples` holds 57 rows with
 `organism_part`, `cell_type`, `disease`, `condition` and `cell_line` NULL on every one, so a search

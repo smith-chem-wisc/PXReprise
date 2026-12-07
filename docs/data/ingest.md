@@ -331,6 +331,10 @@ quantity sits on a precursor where label-free's sits on a peptidoform.
   - `n_psms`, the notch and the PEP columns are NULL: the task computes none of them.
 - **Sites come from the passing precursors,** placed where the library entry put each modification. The search does not
   localize, and `n_psms` and `best_ambiguity_level` are NULL.
+- **The protein groups can be left out:** the manifest entry's `leave_out` ([operating.md](operating.md)). The group table is
+  then not read and is no source of the bundle, `protein_groups` has no rows, and `protein_groups_left_out` gives the reason.
+- **A protein's gene and species names** come from the group table. An accession in no group takes them from its own entry in
+  the searched databases, and has none where two databases name it differently.
 - **No occupancy is stored** (`occupancy_not_ingested`). For DIA it comes only from MetaMorpheus's own DIA writer, never
   from the ingest (D79).
 - **The library is part of what was measured.** Its file name and sha256 come from the search provenance's input of role
@@ -677,6 +681,7 @@ It exits 1 on any failure. Against aging's 0.9.0 bundles it fails (PXD036557: 29
 | `dia_run_skipped` | warning | The DIA search skipped this run (its provenance says why), so it has no precursor and no quantity. The run is kept. |
 | `dia_library_record_missing` | warning | The search provenance names no build record for its spectral library, or the named one was not found with its recorded sha256. |
 | `dia_library_record_unread` | info | The library's build record is copied into `sources/` and not read: its schema is not one the ingest checks against the library searched. |
+| `protein_groups_left_out` | info | The manifest entry leaves this DIA search's protein groups out (`leave_out`), and the message says why. `protein_groups` has no rows because of that, not because no protein was identified. |
 | `dia_peptides_missing`, `dia_protein_groups_missing` | warning | The DIA search wrote no `AllDiaPeptides.tsv` (no peptidoform has a `peptide_q_value`) or no `AllDiaProteinGroups.tsv` (no protein groups). |
 | `sample_quant_not_stored` | warning | A protein-group column is a design sample that belongs to no assay: not one run (several files, a file that is not a run, or a run another sample also names), and not one SDRF sample's files, which would have made it a pooled assay. Its protein-group quantities and occupancy are not stored, so a missing value there means "not stored", not "not measured". |
 

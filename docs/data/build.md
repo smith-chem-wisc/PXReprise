@@ -110,6 +110,10 @@ build runs four `dia` checks, and refuses the catalog if one fails:
 - every precursor passes both q-values;
 - every precursor quantity is in a run that identified the precursor.
 
+**A DIA dataset may have no protein groups:** its operator left them out, or its search wrote none. Then
+`dataset_overview.n_protein_groups_1pct` and its `protein_datasets.n_protein_groups` are NULL. A 0 would say that no protein
+was found.
+
 Format 18 (PXReprise 1.0.3 and 1.1.0) named no DIA rule in `peptidoforms_1pct`, so it would serve a DIA dataset as one in
 which no peptide passed. It called a DIA quantity `label_free_apex` too.
 
