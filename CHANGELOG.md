@@ -83,8 +83,14 @@ deposit ingested or re-ingested on this release gets a new bundle id (schema 0.0
   - New: `precursors_1pct`, `dataset_overview.n_precursors_1pct` (its PSM counts are NULL), and four `dia` checks that run
     where a DIA dataset is served. The site and the MCP tools say precursors where they say PSMs for DDA.
 - **A PTM site's kind of modification** (PXR-R55, Alex's issue). `ptm_sites_by_chemistry` gains `mzlib_category`, the
-  category MetaMorpheus wrote the modification under, and `sequence_window`. The build reads the category from what each
-  bundle already holds, into `modification_categories`.
+  category MetaMorpheus wrote the modification under, the list `mzlib_categories`, and `sequence_window`. The build reads
+  the category from what each bundle already holds, into `modification_categories`.
+- **Fixed: a search on MetaMorpheus's PEP filter was flagged `unexplained`** in `catalog_reconciliation`, and named in
+  `catalog_bundles.reconciliation_failed`, though its counts agree with its producer. The build recounted its PSMs on the
+  q-value rule. All 18 such deposits on aging's catalog read so. They agree from the next rebuild.
+- **Fixed: a contaminant intensity share nobody computed was stored as 0** (`metrics`,
+  `contamination_intensity_share_median` and `_max`). An ingest on `cs-1.7.0` stores none where no run has a share. A bundle
+  written before keeps its 0 until it is re-ingested: 88 of aging's 229, all 76 isobaric ones among them.
 - **A covered-zero occupancy is a bound** (QuantProject v3.44, OCCZERO-Q1). N PSMs covered the site and none carried the
   modification, so its occupancy is probably low. Four `ptm_stoichiometry` descriptions said it was a measured zero or
   let a reader take it for one. Schema 0.0.19 says it is censored from above: never averaged in as 0, never dropped as NA.

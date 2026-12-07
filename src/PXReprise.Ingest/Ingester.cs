@@ -718,7 +718,7 @@ public static partial class Ingester
         }
         // Here rather than with the other provenance metrics because the per-run rows need the deposited run
         // names, which only exist once the runs are built.
-        metrics.AddRange(Provenance.ContaminationMetricRows(searchProvenance, datasetId, runNames, searchNamespace));
+        metrics.AddRange(Provenance.ContaminationMetricRows(searchProvenance, datasetId, runNames, searchNamespace, rules));
         if (rules == IngestRules.Current)
         {
             // 1.5.0 item 7: PXReprise's per-run counts over the whole search's 1% set. The payload and the record that

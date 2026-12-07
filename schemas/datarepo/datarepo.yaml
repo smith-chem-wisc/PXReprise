@@ -700,8 +700,9 @@ classes:
       cells of the protein-group table, read with pyMzLib `read_occupancy`). Never computed here (D29):
       the ingester stores both bases MetaMorpheus writes, with everything behind each fraction, because
       this is one of the repository's central measurements. Definitions are QuantProject's
-      (`DEF-OCC-*`, register v3-v3.5). One row per (site, run) where a MODIFIED form was seen; a site
-      seen only unmodified has no row, and absence is NA, never 0 (DEF-OCC-ABSENT). The two bases are
+      (`DEF-OCC-*`, register v3-v3.5). One row per (site, run or sample group) with an entry: a modified form was seen
+      there, or the site was covered and none was (`occupancy_state` `covered_zero`, which only MetaMorpheus 1.1.13 on
+      writes). A site with no entry has no row, and absence is NA, never 0 (DEF-OCC-ABSENT). The two bases are
       authoritative in OPPOSITE halves of the cell: for counts the integers are exact and the written
       fraction is rounded to 2 decimals; for intensity the written fraction (4 decimals) is exact and
       the pair is rounded to 4 significant figures (DEF-OCC-CELL v3.2). Occupancy is MS/MS-only (MBR
@@ -718,7 +719,7 @@ classes:
       protein_group_id: {range: ProteinGroup, required: true, description: "The protein group whose cell the entry was written in."}
       mm_position: {range: integer, required: true, minimum_value: 0, description: "The position as MetaMorpheus wrote it (`pos{p}`): 1-based in the accession's sequence, 0 for the protein N-terminus, Length + 1 for the C-terminus."}
       mm_modification: {required: true, description: "The modification exactly as the cell names it (`IdWithMotif`)."}
-      occupancy_state: {range: OccupancyState, required: true, description: "quantified, floor, covered_zero, count_only or intensity_unassigned (DEF-OCC-COUNTONLY, DEF-OCC-COVERED-ZERO). Read it before any fraction or intensity column. `covered_zero` is a BOUND, not an occupancy of 0 (QuantProject v3.44): N PSMs covered the site and none carried the modification, so the occupancy is probably low. Never average it in as 0 and never drop it as NA: use it as a bound, or leave it out and say how many rows you left out. `floor` is a bound too."}
+      occupancy_state: {range: OccupancyState, required: true, description: "quantified, floor, covered_zero, count_only or intensity_unassigned (DEF-OCC-COUNTONLY, DEF-OCC-COVERED-ZERO). Read it before any fraction or intensity column. `covered_zero` is a BOUND, not an occupancy of 0 (QuantProject v3.44): N PSMs covered the site and none carried the modification, so the occupancy is probably low. Never average it in as 0 and never drop it as NA: use it as a bound, or leave it out and say how many rows you left out. `floor` is a bound too. A `definitions` text at version v3.6 still calls a covered-zero a measured zero: v3.44 withdrew that."}
       modified_fraction_count: {range: float, minimum_value: 0, maximum_value: 1, description: "Count-based occupancy AS WRITTEN (2 decimals, rounded; DEF-OCC-COUNT). For the exact value use `n_modified_psms / n_covering_psms`, which are authoritative for this basis. Kept in its own column, never merged with the intensity estimate: the two disagree threefold overall. The 0 on a `covered_zero` row is a bound, never an occupancy of 0 (`occupancy_state`)."}
       n_modified_psms: {range: integer, minimum_value: 0, description: "PSMs whose resolved form carries the modification here: the count numerator, EXACT (DEF-OCC-COUNT). Spectra, not peptides."}
       n_covering_psms: {range: integer, minimum_value: 1, description: "PSMs covering the position, modified or not: the count denominator, EXACT. An ambiguous PSM counts here for every position its base sequence covers (DEF-OCC-PSMS). This is the evidence depth; QuantProject recommends >= 5 (DEF-OCC-MINIMUM)."}

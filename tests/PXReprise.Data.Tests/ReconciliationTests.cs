@@ -38,6 +38,27 @@ public class ReconciliationTests
         });
     }
 
+    /// <summary>The recount and its bounds are the q-value and notch rule's. A search on another rule is judged by its ingest's
+    /// own count, which is on that rule: recounted, all 18 of aging's PEP-filtered deposits read <c>unexplained</c>.</summary>
+    [TestCase("pep_q_value")]
+    [TestCase("q_value")]
+    [TestCase("q_value_notch")]
+    [TestCase("pep_q_value_or_notch")]
+    public void ASearchOnAnotherRuleIsJudgedByItsIngestsOwnCount(string rule)
+    {
+        var terms = new ReconciliationTerms(70, 5, 3, 2, 1);
+        string On(string? r, string check, double observed, double expected) =>
+            CatalogBuilder.JudgeReconciliation(Bundle(Check(check, observed, expected)), terms, r).Single().Status;
+        Assert.Multiple(() =>
+        {
+            Assert.That(On(rule, "psms_target_1pct", 100, 100), Is.EqualTo("agrees"));
+            Assert.That(On(rule, "psms_target_1pct", 100, 72), Is.EqualTo("unexplained"), "inside the other rule's bound");
+            Assert.That(On(rule, "peptidoforms_target_1pct", 50, 48), Is.EqualTo("unexplained"), "inside the other rule's bound");
+            Assert.That(On("q_value_and_notch", "psms_target_1pct", 100, 72), Is.EqualTo("explained"));
+            Assert.That(On(null, "psms_target_1pct", 100, 72), Is.EqualTo("explained"), "a bundle that records no rule");
+        });
+    }
+
     [Test]
     public void TheRecountReplacesAnIngestCountThatDroppedEntrapmentTargets()
     {

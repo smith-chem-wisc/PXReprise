@@ -133,9 +133,9 @@ public class ModificationCategoryTests
                 + $"CREATE VIEW v AS {view}";
             cmd.ExecuteNonQuery();
         }
-        Assert.That(Rows(path, "SELECT position, mzlib_category, sequence_window, n_names, array_to_string(modification_names, ' ') FROM v ORDER BY 1"), Is.EqualTo(new[]
+        Assert.That(Rows(path, "SELECT position, mzlib_category, sequence_window, n_names, array_to_string(modification_names, ' '), array_to_string(mzlib_categories, ' ') FROM v ORDER BY 1"), Is.EqualTo(new[]
         {
-            new object?[] { 1, "UniProt", "W1", 2L, "a b" }, [2, null, null, 2L, "a c"], [3, null, "W1", 2L, "a unknown"],
+            new object?[] { 1, "UniProt", "W1", 2L, "a b", "UniProt" }, [2, null, null, 2L, "a c", "Metal UniProt"], [3, null, "W1", 2L, "a unknown", "UniProt"],
         }));
     }
 

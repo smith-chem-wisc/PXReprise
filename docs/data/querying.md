@@ -190,7 +190,7 @@ SELECT * FROM ptm_sites_by_chemistry LIMIT 8;
 
 The view groups one residue's modifications by Unimod accession rather than by name, because one chemistry reaches a
 dataset under several names (`Phosphorylation on S`, `Phosphoserine on S`). Columns: `dataset_id`, `protein_accession`,
-`position`, `residue`, `modification`, `chemistry_key`, `mzlib_category`, `sequence_window`, `n_names`,
+`position`, `residue`, `modification`, `chemistry_key`, `mzlib_category`, `mzlib_categories`, `sequence_window`, `n_names`,
 `modification_names`, `n_psms`, `best_q_value`, `best_ambiguity_level`, `target_decoy`. **`n_names > 1` means the same
 chemistry arrived under several spellings.**
 
@@ -198,22 +198,26 @@ chemistry arrived under several spellings.**
 `UNIMOD:7` is both deamidation and citrullination, and `UNIMOD:35` is Met oxidation and the hydroxylations. The view keeps
 them apart because each row is one residue. A query that drops `residue` merges them.
 
-`mzlib_category` and `sequence_window` are there from catalog format 19. The category is MetaMorpheus's own label for the
+The categories and `sequence_window` are there from catalog format 19. A category is MetaMorpheus's own label for the
 modification, so it separates the sites a cross-species question usually wants from the metals and artefacts, and
-`sequence_window` matches a site across species:
+`sequence_window` matches a site across species. Filter on the list, `mzlib_categories`: the single `mzlib_category` is NULL
+where a site's names are in two categories, as a phosphosite named by both UniProt and the search is.
 
 ```sql
 -- Sites of one chemistry seen at the same sequence in a human and a mouse dataset.
-SELECT h.sequence_window, h.residue, h.chemistry_key, h.mzlib_category
+SELECT h.sequence_window, h.residue, h.chemistry_key, h.mzlib_categories
 FROM ptm_sites_by_chemistry h
 JOIN ptm_sites_by_chemistry m USING (sequence_window, residue, chemistry_key)
 JOIN datasets dh ON dh.dataset_id = h.dataset_id AND dh.organisms = ['NCBITaxon:9606']
 JOIN datasets dm ON dm.dataset_id = m.dataset_id AND dm.organisms = ['NCBITaxon:10090']
-WHERE h.target_decoy = 'target' AND m.target_decoy = 'target' AND h.mzlib_category IN ('UniProt', 'Common Biological')
+WHERE h.target_decoy = 'target' AND m.target_decoy = 'target'
+  AND list_has_any(h.mzlib_categories, ['UniProt', 'Common Biological', 'Trypsin Digested'])
 GROUP BY ALL;
 ```
 
-`mzlib_category` labels the kind of modification. It is not a verdict on one site.
+`Trypsin Digested` is the GlyGly that ubiquitin leaves on lysine. A category labels the kind of modification and is not a
+verdict on one site: `UniProt` also holds deamidation and methionine sulfoxide, which handling a sample causes too. And a
+window at a protein's end is padded with `_` and holds few residues, so unrelated proteins can share one.
 
 ### A DIA dataset's quantities (catalog format 19)
 

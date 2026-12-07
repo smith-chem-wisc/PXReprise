@@ -34,7 +34,9 @@ public static partial class CatalogBuilder
         "A DIA search's target precursors at its 1% rule: one row per run and precursor (a peptidoform at one charge), with the "
         + "run q-value and the global q-value both at or below 0.01. The search writes no row that fails, so this is `precursors` "
         + "without its contaminants. Empty for a DDA dataset, whose evidence is PSMs. A precursor is in as many rows as runs found "
-        + "it, so count `DISTINCT precursor_id`. Its quantity in a run is `quant_values` (`feature_type = 'precursor'`, `feature_id "
+        + "it, so count `DISTINCT precursor_id`. It can belong to a peptide that fails the search's peptide-level cut, so for "
+        + "peptides read `peptidoforms_1pct`. The search quantifies precursors only: there is no peptide or protein-group quantity "
+        + "for a DIA dataset. A precursor's quantity in a run is `quant_values` (`feature_type = 'precursor'`, `feature_id "
         + "= precursor_id`, on that run's assay): a sum of fragment areas, on `quant_scale` `dia_fragment_area`, never pooled with "
         + "a DDA intensity. A precursor with no row in a run was not identified there, which is not a quantity of 0.";
 

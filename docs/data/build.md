@@ -130,10 +130,11 @@ this way reproduces the accession-keyed table exactly -- `n_psms` summing, `best
 minimum -- on all 35,568 groups, zero mismatches. A site with no UNIMOD term groups on its name
 instead, so two different unmapped chemistries on one residue stay two rows.
 
-From catalog format 19 the view also carries each site's `sequence_window` and its `mzlib_category`, the category
-MetaMorpheus wrote the modification under (`Common Biological`, `UniProt`, `Common Artifact`, `Metal` and others;
+From catalog format 19 the view also carries each site's `sequence_window`, its `mzlib_category` and the list
+`mzlib_categories`: the category MetaMorpheus wrote the modification under (`Common Biological`, `UniProt`, `Common Artifact`, `Metal` and others;
 PXR-R55). The build reads the category from `peptidoforms.engine_full_sequences` into `modification_categories`, one row
-per dataset and name, so no bundle is ingested again for it. A row whose names disagree has NULL, never one picked. A
+per dataset and name, so no bundle is ingested again for it. A row whose names disagree has a NULL `mzlib_category`, never one picked, and all of
+them in the list. A
 name one dataset writes under two categories has none, and a `modification_category` check names it. On aging's 229
 bundles no name did, and 151 of 11,454,027 sites have a name no stored peptidoform carries, so no category.
 

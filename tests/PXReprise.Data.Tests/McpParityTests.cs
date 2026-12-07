@@ -353,6 +353,11 @@ public class McpParityTests
         .. new[] { "modified_fraction_count", "modified_fraction_intensity" }
             .SelectMany(c => new[] { SchemaColumn("ptm_stoichiometry", c), FrozenColumn("0.0.13", "datarepo.yaml", "PtmStoichiometry", c) }.Select(text => (c, text)))
             .Select(d => (new Regex(Regex.Escape(d.text), RegexOptions.CultureInvariant), $"<{d.c}: rewritten in schema 0.0.19>")),
+        .. new[]
+        {
+            "One row per (site, run) where a MODIFIED form was seen; a site seen only unmodified has no row, and absence is NA, never 0 (DEF-OCC-ABSENT).",
+            "One row per (site, run or sample group) with an entry: a modified form was seen there, or the site was covered and none was (`occupancy_state` `covered_zero`, which only MetaMorpheus 1.1.13 on writes). A site with no entry has no row, and absence is NA, never 0 (DEF-OCC-ABSENT).",
+        }.Select(text => (new Regex(Regex.Escape(text), RegexOptions.CultureInvariant), "<ptm_stoichiometry's rows: rewritten in schema 0.0.19>")),
         // 1.5.0 also adds sdrf's word `community sdrf` to sample_characteristics.source and runs.fraction_source. Both
         // descriptions are already masked whole since schema 0.0.16 (above), so no mask is added for it.
         // 1.4.5 (PXR-R32, catalog format 16): the indexes count DEPOSITS, so their dataset columns are reworded; old and new

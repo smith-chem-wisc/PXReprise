@@ -527,6 +527,7 @@ public static partial class CatalogBuilder
               + "       coalesce(s.modification, s.modification_name) AS chemistry_key, "
               + "       CASE WHEN min(c.mzlib_category) = max(c.mzlib_category) AND count(c.mzlib_category) = count(*) "
               + "            THEN min(c.mzlib_category) END AS mzlib_category, "
+              + "       list_sort(list(DISTINCT c.mzlib_category) FILTER (c.mzlib_category IS NOT NULL)) AS mzlib_categories, "
               + "       CASE WHEN min(s.sequence_window) = max(s.sequence_window) THEN min(s.sequence_window) END AS sequence_window, "
               + "       count(*) AS n_names, list_sort(list(DISTINCT s.modification_name)) AS modification_names, "
               + "       sum(s.n_psms) AS n_psms, min(s.best_q_value) AS best_q_value, "
@@ -697,7 +698,8 @@ public static partial class CatalogBuilder
                 ["n_peptidoforms_1pct"] = OverviewPeptidoformsDoc,
                 ["n_precursors_1pct"] = "For a DIA dataset, the target precursors (a peptidoform at one charge) in "
                     + "`precursors_1pct`, each counted once however many runs it was found in. NULL for a DDA dataset. A DIA "
-                    + "dataset's precursors and a DDA dataset's PSMs are different things: never compare the two counts.",
+                    + "dataset's precursors and a DDA dataset's PSMs are different things: never compare the two counts. Nor is it "
+                    + "`metrics`' `precursors`, which counts isotope envelopes, identified or not.",
                 ["quant_scale"] = "The scale this dataset's quantities are on (DATAREPO-88 b): `label_free_apex` (a DDA label-free "
                     + "search: FlashLFQ's MS1 apex); `dia_fragment_area` (a DIA search: summed MS2 fragment areas); for an isobaric "
                     + "search `reporter_ms2` or `reporter_ms3` (where every run's `runs.reporter_level` agrees), "
@@ -1296,9 +1298,13 @@ public static partial class CatalogBuilder
             {
                 ["chemistry_key"] = "The UNIMOD accession, or the engine's name when there is none.",
                 ["mzlib_category"] = MzlibCategoryDoc + " NULL where the row's names are in several categories, or no "
-                    + "stored peptidoform carries one of them.",
+                    + "stored peptidoform carries one of them. So filter on `mzlib_categories`: a filter here drops a phosphosite "
+                    + "named by both UniProt and the search.",
+                ["mzlib_categories"] = "Every category the row's names are in, sorted. To keep a kind of modification: "
+                    + "`list_has_any(mzlib_categories, ['UniProt', 'Common Biological', 'Trypsin Digested'])`.",
                 ["sequence_window"] = "The residues around the site, as `ptm_sites.sequence_window` gives them: the key to "
-                    + "match a site across species on. NULL where the row's names disagree.",
+                    + "match a site across species on. NULL where the row's names disagree. At a protein's end it is padded with "
+                    + "`_` and holds few residues, so unrelated proteins can share one (`_______MAAAAAAG`): check the proteins there.",
                 ["n_names"] = "How many engine names collapsed into this row. Greater than 1 is the case "
                     + "this view exists for.",
             }),
@@ -1327,8 +1333,9 @@ public static partial class CatalogBuilder
     /// <summary>What an mzLib category is, for the two places that show one.</summary>
     private const string MzlibCategoryDoc =
         "The modification's category as MetaMorpheus and mzLib name it: `UniProt`, `Common Biological`, `Common Artifact`, "
-        + "`Metal`, `Common Variable`, `Common Fixed`, `Multiplex Label`, `Trypsin Digested` and others. It labels the kind of "
-        + "modification, and is not a verdict on one site.";
+        + "`Metal`, `Common Variable`, `Common Fixed`, `Multiplex Label`, `Trypsin Digested` (the GlyGly that ubiquitin leaves on "
+        + "lysine) and others. It labels the kind of modification, and is not a verdict on one site: `UniProt` also holds "
+        + "deamidation and methionine sulfoxide, which handling a sample causes too.";
 
     /// <summary>The key an engine table's rows are unique on, checked across every artefact loaded.</summary>
     /// <remarks>For logs it is logs' own key (D28 U15) with the gene set's sha256 beside its release, because
@@ -3267,13 +3274,16 @@ public static partial class CatalogBuilder
         // `reconciliation_failed` names only the unexplained ones; `catalog_reconciliation` holds every check. A Python
         // 0.32.0 parity catalog keeps 0.32.0's rule: each check's recorded `ok`.
         var judgedRows = new List<ReconciliationRow>();
+        var rules = judged
+            ? Query(con, "SELECT dataset_id, confidence_rule FROM datasets").ToDictionary(x => (string)x[0]!, x => x[1] as string, StringComparer.Ordinal)
+            : [];
         foreach (var r in bundles)
         {
             var failed = new List<string>();
             var explained = new List<string>();
             if (judged)
             {
-                var rows = JudgeReconciliation(r, reconciliationTerms!.GetValueOrDefault(r.BundleId));
+                var rows = JudgeReconciliation(r, reconciliationTerms!.GetValueOrDefault(r.BundleId), rules.GetValueOrDefault(r.DatasetId));
                 judgedRows.AddRange(rows);
                 failed.AddRange(rows.Where(x => x.Status == "unexplained").Select(x => x.Check));
                 explained.AddRange(rows.Where(x => x.Status == "explained").Select(x => x.Check));

@@ -73,8 +73,8 @@ public class ProvenanceRunsParamsDbTests
             {
                 foreach (var version in new[] { 2, 3 })
                     Expect(c[$"metric_rows/{version}/{ns}"], () => Provenance.MetricRows(doc, "PXD000001", version, ns, IngestRules.Python0320), $"{name}: metric_rows {version} {ns}");
-                Expect(c[$"contamination_metric_rows/raw/{ns}"], () => Provenance.ContaminationMetricRows(doc, "PXD000001", null, ns), $"{name}: contamination raw {ns}");
-                Expect(c[$"contamination_metric_rows/mapped/{ns}"], () => Provenance.ContaminationMetricRows(doc, "PXD000001", runNames, ns), $"{name}: contamination mapped {ns}");
+                Expect(c[$"contamination_metric_rows/raw/{ns}"], () => Provenance.ContaminationMetricRows(doc, "PXD000001", null, ns, IngestRules.Python0320), $"{name}: contamination raw {ns}");
+                Expect(c[$"contamination_metric_rows/mapped/{ns}"], () => Provenance.ContaminationMetricRows(doc, "PXD000001", runNames, ns, IngestRules.Python0320), $"{name}: contamination mapped {ns}");
             }
             checkedCount++;
         }
@@ -88,7 +88,7 @@ public class ProvenanceRunsParamsDbTests
         var c = Section("provenance").First(x => (string)x["name"]! == "layout 3, every block");
         var doc = D(c["doc"]);
         Assert.That(Py(Provenance.MetricRows(doc, "PXD000001", 3, rules: IngestRules.Python0320)), Is.EqualTo(Py(D(c["metric_rows/3/aging"])["value"])));
-        Assert.That(Py(Provenance.ContaminationMetricRows(doc, "PXD000001")), Is.EqualTo(Py(D(c["contamination_metric_rows/raw/aging"])["value"])));
+        Assert.That(Py(Provenance.ContaminationMetricRows(doc, "PXD000001", rules: IngestRules.Python0320)), Is.EqualTo(Py(D(c["contamination_metric_rows/raw/aging"])["value"])));
     }
 
     [Test]
@@ -331,7 +331,7 @@ public class ProvenanceRunsParamsDbTests
             {
                 if (c.TryGetValue($"metric_rows/{ns}", out var expectedMetrics))
                     Assert.That(Py(Provenance.MetricRows(doc, datasetId, Provenance.SchemaVersion(doc, IngestRules.Python0320), ns, IngestRules.Python0320)), Is.EqualTo(Py(expectedMetrics)), $"{dir}: metric_rows {ns}");
-                Assert.That(Py(Provenance.ContaminationMetricRows(doc, datasetId, runNames, ns)), Is.EqualTo(Py(c[$"contamination_metric_rows/{ns}"])), $"{dir}: contamination {ns}");
+                Assert.That(Py(Provenance.ContaminationMetricRows(doc, datasetId, runNames, ns, IngestRules.Python0320)), Is.EqualTo(Py(c[$"contamination_metric_rows/{ns}"])), $"{dir}: contamination {ns}");
             }
 
             var sp = D(c["search_params"]);

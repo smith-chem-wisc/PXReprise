@@ -257,23 +257,19 @@ classes:
   AgeEffect:
     description: >-
       One age effect: how one measured quantity of one feature differs with donor age, estimated WITHIN a single dataset,
-      with its uncertainty and the evidence behind it. Content is `aging:DEF-AGE-EFFECT v4`; every column below is named
-      by that definition, except `numerator` and `denominator`, which are dataRepo's (DATAREPO-92).
-      READ `effect_kind` BEFORE `beta` (layer 0.8.0). A `slope`'s `beta` is the change PER DECADE of chronological age. A
-      `stage_contrast`'s `beta` is an older group minus a younger one, with no rate in it. The two are never averaged,
-      ranked or pooled together.
+      with its uncertainty and the evidence behind it. READ `effect_kind` BEFORE `beta`. A `slope`'s `beta` is the change
+      PER DECADE of chronological age. A `stage_contrast`'s `beta` is an older group minus a younger one, with no rate in
+      it. The two are never averaged, ranked or pooled together. To set a slope beside another species', read
+      `age_effects_by_lifespan`. Content is `aging:DEF-AGE-EFFECT v4`.
       Four rules the shape enforces. A slope is PER DECADE, not per year: the datasets span 30-70 years and a
       per-year coefficient invites multiplication by a lifetime it was never fitted over. WITHIN ONE
       DATASET: raw intensities are not comparable across datasets (trap J3), so pooling happens in
       `age_effect_meta` over effect sizes only. AND A FIT THAT FAILED WRITES NO ROW: the reason goes
       to `age_effect_refusals`, because a null beta would make "no evidence" and "no effect" look
       the same.
-      ONE ORGANISM, and never corrected for it (`aging:DEF-AGE-EFFECT v1.1`, aging 039/040): a slope's `beta`
-      is per decade of chronological age within one organism. It is never expressed in lifespan
-      fractions, life stages or human-equivalent years, and the decade is ten years for every
-      organism -- a per-organism denominator is a lifespan correction wearing a different hat. The change per tenth of
-      the species' own lifespan is computed at read time, in the catalog view `age_effects_by_lifespan`, and never
-      replaces this column.
+      ONE ORGANISM, and never corrected for it: a slope's `beta` is per decade of chronological age, ten years for every
+      organism. The change per tenth of the species' own lifespan is a separate number, computed when read, in
+      `age_effects_by_lifespan`.
     attributes:
       dataset_id: {range: Dataset, required: true, description: "Dataset the fit was performed within."}
       organism: {range: uriorcurie, required: true, description: "NCBITaxon term of the organism the fit ran over. REQUIRED and denormalised (`aging:DEF-AGE-EFFECT v1.1` section 6.4): a dataset has one organism, so this is functionally dependent on `dataset_id`, but the pooling guard in `age_effect_meta` has to be checkable without a join, and a guard that needs a join is a guard somebody will skip. Not part of this table's key, because `dataset_id` already is (G40)."}
@@ -321,6 +317,8 @@ classes:
       effect for X in liver" is answered from here -- no liver dataset carries donor ages -- rather
       than by borrowing a number from another tissue. A refusal is a statement, not an absence, which
       is why it is a row.
+      A REFUSED SLOPE IS NOT "NO AGE EFFECT": a dataset with two ages gives no slope and can still give the same feature a
+      `stage_contrast`, so read `age_effects` too before saying there is none.
       From layer 0.8.0 the reason is a `status` in QuantProject's `DEF-DIFF-STATUS` vocabulary, with `status_detail`
       (`aging:DEF-AGE-EFFECT v2` section 5), both as the producer wrote them. It replaces the closed `fit_refused` list, so
       a new reason never refuses a delivery. `separated` is here too, and it is NOT an absent effect: a fraction fit whose
