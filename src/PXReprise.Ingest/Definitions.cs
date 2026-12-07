@@ -90,7 +90,7 @@ public static partial class Definitions
 
     /// <summary>The v3.6 replacements in QuantProject's occupancy text (2026-10-04): DEF-OCC-ABSENT
     /// corrected at every shipped version, DEF-OCC-COUNT amended, DEF-OCC-COVERED-ZERO added. Everything else is the
-    /// v3.2 copy, word for word; <see cref="OccupancyV36"/> refuses to build if a replacement stops matching.</summary>
+    /// v3.2 copy, word for word; <see cref="CurrentOccupancy"/> refuses to build if a replacement stops matching.</summary>
     internal static readonly (string Old, string New)[] OccupancyV36Edits =
     [
         ("DEF-OCC-CELL (v3, grammar superseded by v3.2) with ",
@@ -107,24 +107,35 @@ public static partial class Definitions
          + "tell which, and SpectralCount_ > 0 is no substitute for coverage -- NA, never 0, DEF-OCC-ABSENT v3.6). "),
     ];
 
-    private static readonly Lazy<Def> OccupancyV36Lazy = new(() =>
+    /// <summary>The v3.44 replacements in the v3.6 text (OCCZERO-Q1, 2026-12-02): DEF-OCC-COVERED-ZERO is a bound. The
+    /// bound's reading is QuantProject's, word for word.</summary>
+    internal static readonly (string Old, string New)[] OccupancyV344Edits =
+    [
+        ("DEF-OCC-COVERED-ZERO added by v3.6) with ", "DEF-OCC-COVERED-ZERO added by v3.6 and corrected by v3.44) with "),
+        ("covered-zero (count entry with numerator 0: covered and not modified, a MEASURED zero, DEF-OCC-COVERED-ZERO; ",
+         "covered-zero (count entry with numerator 0: covered, never seen modified: a bound, DEF-OCC-COVERED-ZERO v3.44. "
+         + "\"0 of N\" says the occupancy is probably low. It does not say the occupancy is 0. Don't average a covered-zero "
+         + "in as 0, and don't drop it as NA. It is censored from above; "),
+        ("[Source: QuantProject design/DATA-DEFINITIONS.md at f4bb910, definitions v3.5.]",
+         "[Source: QuantProject design/DATA-DEFINITIONS.md at f4bb910, definitions v3.5; v3.6 from QuantProject thread 009, "
+         + "2026-10-04; v3.44 at 77416a6.]"),
+    ];
+
+    private static readonly Lazy<Def> CurrentOccupancyLazy = new(() =>
     {
         var text = Occupancy.Text;
-        foreach (var (old, replacement) in OccupancyV36Edits)
+        foreach (var (old, replacement) in OccupancyV36Edits.Concat(OccupancyV344Edits))
         {
             if (!text.Contains(old, StringComparison.Ordinal))
                 throw new InvalidOperationException($"QuantProject's v3.2 occupancy text no longer contains {old}");
             text = text.Replace(old, replacement, StringComparison.Ordinal);
         }
-        text = text.Replace("[Source: QuantProject design/DATA-DEFINITIONS.md at f4bb910, definitions v3.5.]",
-            "[Source: QuantProject design/DATA-DEFINITIONS.md at f4bb910, definitions v3.5; v3.6 from QuantProject thread 009, 2026-10-04.]",
-            StringComparison.Ordinal);
-        return Occupancy with { Version = "v3.6", Text = text };
+        return Occupancy with { Version = "v3.44", Text = text };
     });
 
-    /// <summary>QuantProject's occupancy definition at v3.6, carried by bundles written under
+    /// <summary>QuantProject's occupancy definition at v3.44, carried by bundles written under
     /// <see cref="IngestRules.Current"/>; a <see cref="IngestRules.Python0320"/> bundle keeps the v3.2 copy.</summary>
-    public static Def OccupancyV36 => OccupancyV36Lazy.Value;
+    public static Def CurrentOccupancy => CurrentOccupancyLazy.Value;
 
     /// <summary>DEF-PEP for one search, versioned by the release and regime that produced its PEP values.</summary>
     /// <param name="iterative"><c>on</c>, <c>off</c> or <c>not recorded</c> (pep 005, G81); null keeps the

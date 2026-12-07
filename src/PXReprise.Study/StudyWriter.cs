@@ -354,9 +354,9 @@ public static class StudyWriter
 
     /// <summary>Key values that appear more than once, using the layer's declared natural key.</summary>
     /// <remarks>The keys were declared while the tables were empty precisely so this check could exist the
-    /// moment something filled them (<see cref="Integrity.StudyCompositeIdentifiers"/>). A key with a null
-    /// component is skipped, matching <c>integrity.check</c>: <c>age_effect_refusals</c> keys on
-    /// <c>feature_id</c> and a dataset-level refusal has none.</remarks>
+    /// moment something filled them (<see cref="Integrity.StudyCompositeIdentifiers"/>). An empty cell is a value of the
+    /// key (<see cref="Integrity.EmptyCellIsAKeyValue"/>): a slope has no <c>stage_pair</c>, and a dataset-level refusal has no
+    /// <c>feature_id</c>.</remarks>
     private static List<string> DuplicateKeys(string layer, string table, IReadOnlyList<Row> rows)
     {
         if (!Integrity.StudyCompositeIdentifiers.TryGetValue(layer, out var keys) || !keys.TryGetValue(table, out var key) || key.Length == 0)
@@ -366,8 +366,8 @@ public static class StudyWriter
         foreach (var row in rows)
         {
             var cells = key.Select(column => row.GetValueOrDefault(column)).ToList();
-            if (cells.Any(v => v is null || v is "")) continue;
-            var value = cells.Select(PyFormat.StrAny).ToArray();
+            if (!Integrity.EmptyCellIsAKeyValue && cells.Any(v => v is null or "")) continue;
+            var value = cells.Select(v => v is null ? "" : PyFormat.StrAny(v)).ToArray();
             var identity = string.Join("\0", value);
             if (!seen.Add(identity)) duplicates[identity] = value;
         }
@@ -562,7 +562,9 @@ public static class StudyWriter
             }
             prepared.Add((name, ToBatch(label, spec, rows)));
         }
-        CheckDesign(layer, prepared.ToDictionary(p => p.Name, p => RowsOf(p.Batch), StringComparer.Ordinal));
+        var written = prepared.ToDictionary(p => p.Name, p => RowsOf(p.Batch), StringComparer.Ordinal);
+        CheckDesign(layer, written);
+        CheckAgeEffects(layer, written);
 
         Directory.CreateDirectory(output);
         var rowCounts = new OrderedDictionary<string, long>(StringComparer.Ordinal);
@@ -622,17 +624,9 @@ public static class StudyWriter
     /// <exception cref="IngestException">A rule is broken. The message names it, with up to three examples.</exception>
     private static void CheckDesign(string layer, IReadOnlyDictionary<string, List<Row>> tables)
     {
-        static string? Text(Row row, string column) =>
-            row.GetValueOrDefault(column) is string s && s.Trim().Length > 0 ? s.Trim() : null;
         static bool Reserved(string value) => Sdrf.NotAvailable.Contains(value.Trim().ToLowerInvariant());
         static string Dataset(string runId) => runId.Split(':', 2)[0];
-        void Refuse(string table, string rule, IEnumerable<string> examples)
-        {
-            var found = examples.Distinct(StringComparer.Ordinal).ToList();
-            if (found.Count == 0) return;
-            throw new IngestException(
-                $"table {layer}.{table}: {found.Count} row(s) break the rule that {rule}, e.g. {string.Join("; ", found.Take(3))}");
-        }
+        void Refuse(string table, string rule, IEnumerable<string> examples) => RefuseRows(layer, table, rule, examples);
 
         var design = tables.GetValueOrDefault("curated_run_design");
         if (design is not null)
@@ -680,6 +674,68 @@ public static class StudyWriter
                     group.Select(r => (string)r["level"]!).Distinct(StringComparer.Ordinal).Count() >= 2 ? [] : [where]);
                 Refuse("curated_design_factors", "a stratum has no reference level (`is_reference` empty on every row)",
                     flags.Any(f => f is not null) ? [where] : []);
+            }
+        }
+    }
+
+    /// <summary>A cell's text without surrounding space, or null when the cell is empty.</summary>
+    private static string? Text(Row row, string column) =>
+        row.GetValueOrDefault(column) is string s && s.Trim().Length > 0 ? s.Trim() : null;
+
+    /// <summary>Refuses a delivery when any row breaks a rule, naming the rule and up to three of the rows.</summary>
+    private static void RefuseRows(string layer, string table, string rule, IEnumerable<string> examples)
+    {
+        var found = examples.Distinct(StringComparer.Ordinal).ToList();
+        if (found.Count == 0) return;
+        throw new IngestException(
+            $"table {layer}.{table}: {found.Count} row(s) break the rule that {rule}, e.g. {string.Join("; ", found.Take(3))}");
+    }
+
+    /// <summary>The columns only a stage contrast fills, by table.</summary>
+    private static readonly IReadOnlyDictionary<string, string[]> ContrastColumns = new Dictionary<string, string[]>(StringComparer.Ordinal)
+    {
+        ["age_effects"] = ["stage_pair", "numerator", "denominator"],
+        ["age_effect_meta"] = ["stage_pair"],
+    };
+
+    /// <summary>The columns only a slope fills, by table.</summary>
+    private static readonly IReadOnlyDictionary<string, string[]> SlopeColumns = new Dictionary<string, string[]>(StringComparer.Ordinal)
+    {
+        ["age_effects"] = ["model_form", "age_centre_years"],
+        ["age_effect_meta"] = [],
+    };
+
+    /// <summary>What an age effect's kind requires of its row (aging layer 0.8.0, DATAREPO-92), which no column type can say.
+    /// Each rule refuses the whole delivery. A layer before 0.8.0 has no kinds, so nothing is checked.</summary>
+    /// <exception cref="IngestException">A rule is broken. The message names it, with up to three examples.</exception>
+    private static void CheckAgeEffects(string layer, IReadOnlyDictionary<string, List<Row>> tables)
+    {
+        static bool Empty(Row row, string column) => row.GetValueOrDefault(column) is null or "";
+        static string Where(Row row) => string.Join(" ", new[] { "dataset_id", "feature_id", "effect_kind", "status" }
+            .Select(c => Text(row, c)).Where(v => v is not null));
+        foreach (var table in new[] { "age_effects", "age_effect_meta", "age_effect_refusals" })
+        {
+            if (!tables.TryGetValue(table, out var rows) || rows.Count == 0 || !rows[0].ContainsKey("effect_kind")) continue;
+            RefuseRows(layer, table, "`effect_kind` is `slope` or `stage_contrast`",
+                rows.Where(r => Text(r, "effect_kind") is { } kind && kind is not ("slope" or "stage_contrast")).Select(Where));
+            if (table == "age_effect_refusals")
+            {
+                // A fitted row here would be an age effect nobody finds.
+                RefuseRows(layer, table, "`status` is not `fitted`, which is a row of `age_effects`",
+                    rows.Where(r => Text(r, "status")?.StartsWith("fitted", StringComparison.Ordinal) == true).Select(Where));
+                continue;
+            }
+            var slopes = rows.Where(r => Text(r, "effect_kind") == "slope").ToList();
+            var contrasts = rows.Where(r => Text(r, "effect_kind") == "stage_contrast").ToList();
+            foreach (var column in ContrastColumns[table])
+            {
+                RefuseRows(layer, table, $"a `stage_contrast` has a `{column}`", contrasts.Where(r => Empty(r, column)).Select(Where));
+                RefuseRows(layer, table, $"a `slope` has no `{column}`", slopes.Where(r => !Empty(r, column)).Select(Where));
+            }
+            foreach (var column in SlopeColumns[table])
+            {
+                RefuseRows(layer, table, $"a `slope` has `{column}`", slopes.Where(r => Empty(r, column)).Select(Where));
+                RefuseRows(layer, table, $"a `stage_contrast` has no `{column}`", contrasts.Where(r => !Empty(r, column)).Select(Where));
             }
         }
     }

@@ -73,10 +73,10 @@ it is literally the same function.
 
 The definition's rules are enforced **here**, on the way in, not documented beside the column:
 
-- **A `beta` without an `se` is not an age effect.** `beta`, `se`, `age_span_years`, `covariates`,
+- **A `beta` without an `se` is not an age effect.** `beta`, `se`, `effect_kind`, `age_span_years`, `covariates`,
   `normalization`, `method` and `method_version` are NOT NULL, so a missing one is a write error.
 - **A refused fit has nowhere to write a null `beta`**, because `age_effect_refusals` has no `beta`
-  column at all. That is `DEF-AGE-EFFECT v1` §5 — no row, not a row with a null — enforced by shape.
+  column at all. That is `DEF-AGE-EFFECT` §5 — no row, not a row with a null — enforced by shape.
 - **A column the layer does not have** stops the write, naming it. A typo'd header is not silently
   dropped.
 - **A `definition_id` the delivery does not declare** stops the write. `study.yaml` carries a
@@ -87,7 +87,8 @@ The definition's rules are enforced **here**, on the way in, not documented besi
   a stricter contract than the one they agreed to, and declaring one definition opts fully in.
 - **Two rows for one fit** stop the write. The keys in `integrity.STUDY_COMPOSITE_IDENTIFIERS` were
   declared in 0.6.0 while the tables were still empty, precisely so this check existed the moment
-  something filled them. Which of two answers is right is the producer's call, not the ingester's.
+  something filled them. Which of two answers is right is the producer's call, not the ingester's. An empty
+  key cell is a value of the key: a slope has no `stage_pair`, and two slopes for one fit are still refused.
 
 ## Content addressing
 
@@ -234,6 +235,28 @@ only, with one method term per dataset.**
 - `age_effect_refusals.fit_refused` gains `no_channel_design` and `method_term_not_estimable`.
 - Nothing converts: the three age-effect tables held no rows when the layer moved. A 0.6.0 study bundle is refused
   by a 1.5.0 build, so deliver again with `datarepo study`.
+
+## Stage contrasts, lifespans and refusals (layer 0.8.0)
+
+`aging:DEF-AGE-EFFECT v4`, `-META v1.6` and `DEF-LIFE-COURSE v1` (aging DATAREPO-92).
+
+- **Two kinds of age effect, in one table.** `effect_kind` says what `beta` is. A `slope` is the change per decade of age.
+  A `stage_contrast` is an older group minus a younger one. A deposit with two age groups gives contrasts alone, and one with
+  three or more gives them beside its slope. The two kinds are never averaged or pooled together.
+  - A contrast fills `stage_pair` (the younger stage first, `young_adult|old`), `numerator` (the older level) and
+    `denominator` (the younger). `beta` is always the numerator minus the denominator. Those three are in the key, since
+    two contrasts of one dataset can share a stage pair.
+  - A contrast leaves `model_form` and `age_centre_years` empty, since it fits no shape and centres nothing. A slope fills
+    both, and leaves the contrast's three empty. `datarepo study` refuses a row that does otherwise.
+- **`reference_lifespan_years`, `life_course_version`, `stage_min` and `stage_max`** are required on every age effect.
+- **A refusal is a status row.** `status` and `status_detail` replace `fit_refused` and its closed list. They hold
+  QuantProject's `DEF-DIFF-STATUS` words and aging's own, as written, so a new reason never refuses a delivery. A status
+  that starts with `fitted` is refused: that row is an age effect.
+- **`age_effect_meta`** is keyed by `effect_kind` and `stage_pair` as well.
+- **`age_effects_by_lifespan`**, a catalog view, scales each slope to a tenth of its species' lifespan
+  (`beta * reference_lifespan_years / 100`, and `se`, `ci_low` and `ci_high` alike). It holds no contrast, which has no rate.
+- Nothing converts: the three tables held no rows when the layer moved. A 0.7.0 study bundle is refused by a build of this
+  layer, so run `datarepo study` again before the first publish.
 
 ## Not in the study path yet
 

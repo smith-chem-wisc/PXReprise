@@ -29,11 +29,12 @@ public static partial class CatalogBuilder
 
     /// <summary>The per-deposit files, in the order they are written.</summary>
     private static readonly string[] DepositFiles =
-        ["dataset_overview", "protein_datasets", "protein_partials", "search_modifications_placed", "peptide_partials", "reconciliation_terms"];
+        ["dataset_overview", "protein_datasets", "protein_partials", "search_modifications_placed", "peptide_partials", "reconciliation_terms",
+         ModificationCategoriesTable];
 
     /// <summary>The bundle tables the per-deposit SQL reads.</summary>
     private static readonly string[] DepositInputs =
-        ["datasets", "runs", "samples", "assays", "findings", "proteins", "protein_groups", "peptidoforms", "ptm_sites", "quant_values", "psms"];
+        ["datasets", "runs", "samples", "assays", "findings", "proteins", "protein_groups", "peptidoforms", "precursors", "ptm_sites", "quant_values", "psms"];
 
     /// <summary>Per (dataset, accession), what <see cref="ProteinIndexSelect"/>'s aggregates need from one deposit: the same
     /// joined rows, reduced so that an aggregate over every deposit's rows gives the corpus build's index.</summary>
@@ -103,7 +104,8 @@ public static partial class CatalogBuilder
         var text = new StringBuilder($"catalog/{CatalogVersion}\nschema/{SchemaContract.Version}\nduckdb/{duckdb}\n"
             + $"threshold/{PyFormat.FloatRepr(Identifications.ProducerThreshold)}\n");
         foreach (var (name, body) in CatalogedAcceptedViews) text.Append($"view/{name}\n{body}\n");
-        foreach (var sql in new[] { OverviewSelect(DepositPsmCounts), ProteinDatasetsSelect, ProteinPartialSelect, ModificationsPlacedSelect, PeptidePartialSelect, ReconciliationTermsSql })
+        foreach (var sql in new[] { OverviewSelect(DepositPsmCounts), ProteinDatasetsSelect, ProteinPartialSelect, ModificationsPlacedSelect, PeptidePartialSelect, ReconciliationTermsSql,
+                     ModificationCategoriesSelect })
             text.Append(sql).Append('\n');
         return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(text.ToString())))[..16];
     }
@@ -152,6 +154,9 @@ public static partial class CatalogBuilder
         Exec(con, $"CREATE TABLE dataset_overview AS SELECT * FROM read_parquet({Files("dataset_overview")}, union_by_name = true)");
         Exec(con, $"CREATE VIEW protein_datasets AS SELECT * FROM read_parquet({Files("protein_datasets")}, union_by_name = true)");
         Exec(con, $"CREATE VIEW search_modifications_placed AS SELECT * FROM read_parquet({Files("search_modifications_placed")}, union_by_name = true)");
+        // Copied: one row per dataset and name, joined by a view over every site.
+        Exec(con, $"CREATE TABLE {ModificationCategoriesTable} AS SELECT * FROM read_parquet({Files(ModificationCategoriesTable)}, union_by_name = true)");
+        CreateGrainViews(con);
         lap("derived: per-deposit tables");
         Exec(con, $"CREATE TABLE protein_index AS {ProteinIndexFromPartials.Replace("{files}", Files("protein_partials"))}");
         lap("derived: protein_index");
@@ -233,6 +238,7 @@ public static partial class CatalogBuilder
                 Write("search_modifications_placed", ModificationsPlacedSelect);
                 Write("peptide_partials", PeptidePartialSelect);
                 Write("reconciliation_terms", ReconciliationTermsSql);
+                Write(ModificationCategoriesTable, ModificationCategoriesSelect);
 
                 var record = new SortedDictionary<string, object?>(StringComparer.Ordinal)
                 {

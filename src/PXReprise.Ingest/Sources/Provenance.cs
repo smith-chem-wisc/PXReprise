@@ -236,7 +236,11 @@ public static class Provenance
     /// <param name="runNames">To resolve the calibrated names the block is keyed by back to the deposited run.
     /// A file that will not resolve gets no row rather than a row under a <c>run_id</c> that matches no run.</param>
     /// <param name="ns">The record's definitions namespace (D37).</param>
-    public static List<Row> ContaminationMetricRows(IReadOnlyDictionary<string, object?> doc, string datasetId, RunNameMap? runNames = null, string ns = Definitions.DefaultNamespace)
+    /// <param name="rules">Under the current rules a summary of no per-run value is not stored. The producer writes a median and
+    /// a maximum of 0 where no run has a share (an isobaric search, for one), and a 0 read as a measurement says "no
+    /// contaminant": 88 of aging's 229 deposits said so.</param>
+    public static List<Row> ContaminationMetricRows(IReadOnlyDictionary<string, object?> doc, string datasetId, RunNameMap? runNames = null,
+        string ns = Definitions.DefaultNamespace, IngestRules rules = IngestRules.Current)
     {
         var block = DictOrEmpty(Get(doc, "contamination"), "contamination");
         var rows = new List<Row>();
@@ -265,6 +269,7 @@ public static class Provenance
             Add("run", $"{datasetId}:{runBase}", "contamination_intensity_share", value, intensityDefinition,
                 "provenance.json contamination.intensity_share_per_file");
         }
+        if (rules == IngestRules.Current && perFile.Values.All(v => v is null)) return rows;
         foreach (var summary in new[] { "median", "min", "max" })
             Add("dataset", datasetId, $"contamination_intensity_share_{summary}", Get(block, $"intensity_share_{summary}"),
                 intensityDefinition,

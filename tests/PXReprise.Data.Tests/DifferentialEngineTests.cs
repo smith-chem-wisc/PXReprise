@@ -464,7 +464,7 @@ public class DifferentialEngineTests
             Is.EqualTo(new[] { $"differential.register|{artefact.ArtefactId}" }));
         Assert.That(built.Checks.Where(c => c.Name.StartsWith($"differential.register/{artefact.ArtefactId}/", StringComparison.Ordinal)).Select(c => c.Ok).ToList(),
             Has.Count.EqualTo(7).And.All.True, "each of the artefact's tables whole");
-        Assert.That(Rows(built.Path, "SELECT catalog_version FROM catalog_meta").Single(), Is.EqualTo("18"));
+        Assert.That(Rows(built.Path, "SELECT catalog_version FROM catalog_meta").Single(), Is.EqualTo("19"));
 
         var folder = Build(Path.Combine(_root, "folder"));
         Assert.That(Rows(folder.Path, "SELECT count(*) FROM differential_results").Single(), Is.EqualTo("12"), "the folder layout's view reads the artefact's file");

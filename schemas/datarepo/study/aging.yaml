@@ -1,4 +1,5 @@
-# aging study layer, v0.7.0 (2026-11-12: `age_effect_meta` keyed by `method_scope` and `age_effect_method_terms`,
+# aging study layer, v0.8.0 (2026-12-07: stage contrasts, the lifespan and life stages, and refusals as status rows,
+# aging 144/146 DATAREPO-92, `aging:DEF-AGE-EFFECT v4`, `-META v1.6`, `DEF-LIFE-COURSE v1`; v0.7.0 2026-11-12: `age_effect_meta` keyed by `method_scope` and `age_effect_method_terms`,
 # aging 126/135 DATAREPO-88 c, `aging:DEF-AGE-EFFECT-META v1.4`; v0.6.0 2026-10-19: `CuratedRunDesign` and `CuratedDesignFactor`, aging 102
 # DATAREPO-79 as amended by DATAREPO-82 (aging 108), with ptmQtl's A1-A4; v0.5.0 2026-09-29:
 # `CuratedSampleCharacteristic`, aging 078 REQ-DATAREPO-6; v0.4.0 2026-09-26: `SampleAge.age_source`,
@@ -9,8 +10,8 @@
 # beside this one.
 #
 # WHO OWNS WHAT. aging owns the CONTENT of `age_effect`, `age_effect_meta` and `age_effect_refusals`
-# -- their columns are transcribed from `aging:DEF-AGE-EFFECT v1` (aging/design/DEF_AGE_EFFECT.md,
-# published 2026-09-20) and none of them is dataRepo's invention. dataRepo owns the SHAPE: which
+# -- their columns are transcribed from `aging:DEF-AGE-EFFECT v4` (aging/design/DEF_AGE_EFFECT.md) and
+# only `numerator` and `denominator` are dataRepo's invention. dataRepo owns the SHAPE: which
 # table a column lives in, what is nullable, and what is a key. Where the definition does not name a
 # column this schema does not add one; where it names a thing this schema cannot express, the
 # question is asked in `design/OPEN_QUESTIONS.md` rather than guessed (D7). Every such place is
@@ -27,7 +28,7 @@ description: >-
   effects and their refusals, the cross-dataset pooled effect, organelle-level summaries, age clocks
   and cross-species age mapping. aging owns the content; every table is keyed on core identifiers and
   no core table is altered.
-version: 0.7.0
+version: 0.8.0
 license: https://creativecommons.org/licenses/by/4.0/
 
 prefixes:
@@ -56,11 +57,11 @@ enums:
       abundance:
         description: log2 intensity. Benchmark D1, K1.
       modified_fraction:
-        description: PTM occupancy, logit-transformed. Benchmark K1, K13.
+        description: PTM occupancy, as log2 odds. Benchmark K1, K13.
       isoform_ratio:
         description: log2 ratio between isoforms. Benchmark O4.
       glycoform_fraction:
-        description: logit-transformed glycoform share. Benchmark T3.
+        description: Glycoform share, as log2 odds. Benchmark T3.
 
   AgeSource:
     description: >-
@@ -125,33 +126,15 @@ enums:
       spline:
       breakpoint:
 
-  FitRefusal:
+  EffectKind:
     description: >-
-      Why a fit was not performed. Closed list, from `aging:DEF-AGE-EFFECT v1` section 5. When a
-      minimum-evidence requirement fails, NO row is written to `age_effect` -- not a row with a null
-      beta -- because an absent age effect and an age effect of zero are different facts.
+      What an age effect's `beta` is (`aging:DEF-AGE-EFFECT v4` section 4). Closed, because it decides what the number
+      means: a kind this layer does not name is a new layer. Added in layer 0.8.0.
     permissible_values:
-      n_too_small:
-        description: Fewer than 8 samples in the fit.
-      age_span_too_narrow:
-        description: Age span under 10 years; a per-decade coefficient from less than a decade is fiction.
-      too_few_distinct_ages:
-        description: Fewer than 5 distinct ages; a group comparison wearing a regression's clothes.
-      too_missing:
-        description: Non-missing values under 60% of samples, or under 6.
-      batch_confounded:
-        description: Batch is confounded with age and the dataset carries no batch term.
-      no_age_metadata:
-        description: The dataset carries no donor ages at all. This is the value that answers trap J6.
-      no_channel_design:
-        description: >-
-          An isobaric dataset with no curated channel design, so it stays out of every pool (`aging:DEF-AGE-EFFECT-META
-          v1.4` section 6.5 item 2). Added in layer 0.7.0.
-      method_term_not_estimable:
-        description: >-
-          An isobaric dataset kept out of the `method_scope = all` row: its method term could not be estimated or failed
-          QuantProject's entry check, or it was read at MS2, whose correction has not passed (`aging:DEF-AGE-EFFECT-META
-          v1.4` section 6.5 items 2-3). It stays in the `isobaric` row. Added in layer 0.7.0.
+      slope:
+        description: The change per decade of age, fitted over three or more ages.
+      stage_contrast:
+        description: An older group minus a younger one, from a dataset's own age groups. Never a rate.
 
   MethodScope:
     description: >-
@@ -273,44 +256,51 @@ classes:
 
   AgeEffect:
     description: >-
-      The estimated change in one measured quantity, for one feature, per DECADE of donor age,
-      fitted WITHIN a single dataset, with its uncertainty and the evidence behind it. Content is
-      `aging:DEF-AGE-EFFECT v1`; every column below is named by that definition.
-      Four rules the shape enforces. PER DECADE, not per year: the datasets span 30-70 years and a
+      One age effect: how one measured quantity of one feature differs with donor age, estimated WITHIN a single dataset,
+      with its uncertainty and the evidence behind it. READ `effect_kind` BEFORE `beta`. A `slope`'s `beta` is the change
+      PER DECADE of chronological age. A `stage_contrast`'s `beta` is an older group minus a younger one, with no rate in
+      it. The two are never averaged, ranked or pooled together. To set a slope beside another species', read
+      `age_effects_by_lifespan`. Content is `aging:DEF-AGE-EFFECT v4`.
+      Four rules the shape enforces. A slope is PER DECADE, not per year: the datasets span 30-70 years and a
       per-year coefficient invites multiplication by a lifetime it was never fitted over. WITHIN ONE
       DATASET: raw intensities are not comparable across datasets (trap J3), so pooling happens in
       `age_effect_meta` over effect sizes only. AND A FIT THAT FAILED WRITES NO ROW: the reason goes
       to `age_effect_refusals`, because a null beta would make "no evidence" and "no effect" look
       the same.
-      ONE ORGANISM, and never corrected for it (`aging:DEF-AGE-EFFECT v1.1`, aging 039/040): `beta`
-      is per decade of chronological age within one organism. It is never expressed in lifespan
-      fractions, life stages or human-equivalent years, and the decade is ten years for every
-      organism -- a per-organism denominator is a lifespan correction wearing a different hat. Any
-      cross-species comparison is a separate, named quantity computed at read time from `beta` and
-      `age_mappings`, never a different meaning for this column.
+      ONE ORGANISM, and never corrected for it: a slope's `beta` is per decade of chronological age, ten years for every
+      organism. The change per tenth of the species' own lifespan is a separate number, computed when read, in
+      `age_effects_by_lifespan`.
     attributes:
       dataset_id: {range: Dataset, required: true, description: "Dataset the fit was performed within."}
       organism: {range: uriorcurie, required: true, description: "NCBITaxon term of the organism the fit ran over. REQUIRED and denormalised (`aging:DEF-AGE-EFFECT v1.1` section 6.4): a dataset has one organism, so this is functionally dependent on `dataset_id`, but the pooling guard in `age_effect_meta` has to be checkable without a join, and a guard that needs a join is a guard somebody will skip. Not part of this table's key, because `dataset_id` already is (G40)."}
-      age_centre_years: {range: float, required: true, description: "The age the model was centred on, in years: `age_decades = (age_years - age_centre_years) / 10`. REQUIRED, with no n/a (`aging:DEF-AGE-EFFECT v1.1`, aging 040 section 3). It was a literal 50 in the model formula, a human constant that put every mouse observation near -4.8 decades. Centring does not change `beta`, only the intercept -- but the intercept and the knots of a `spline` or `breakpoint` fit are expressed relative to it, so a row with no centre cannot have either interpreted. 50 for human."}
+      effect_kind: {range: EffectKind, required: true, description: "What `beta` is: a `slope` (per decade of age) or a `stage_contrast` (an older group minus a younger one). Read it first: the two are never averaged, ranked or pooled together (`aging:DEF-AGE-EFFECT v4` section 5.1). Part of the key. Added in layer 0.8.0."}
+      stage_pair: {description: "A `stage_contrast`'s two life stages, the younger group's first, e.g. `young_adult|old` (`aging:DEF-LIFE-COURSE`). NULL for a slope: read `stage_min` and `stage_max`. Part of the key. Added in layer 0.8.0."}
+      numerator: {description: "A `stage_contrast`'s OLDER group, as the deposit's design names the level. `beta` is always `numerator` minus `denominator`, whichever way the differential row it was copied from was written. NULL for a slope. Part of the key, because two contrasts of one dataset can share a `stage_pair`: groups at 3, 6 and 24 months of a mouse give two `young_adult|old`. Added in layer 0.8.0."}
+      denominator: {description: "A `stage_contrast`'s YOUNGER group, as the deposit's design names the level. NULL for a slope. Part of the key. Added in layer 0.8.0."}
+      age_centre_years: {range: float, description: "The age a slope's model was centred on, in years: `age_decades = (age_years - age_centre_years) / 10`. Required for a slope, with no n/a (`aging:DEF-AGE-EFFECT v1.1`, aging 040 section 3); NULL for a `stage_contrast`, which centres nothing (layer 0.8.0). It was a literal 50 in the model formula, a human constant that put every mouse observation near -4.8 decades. Centring does not change `beta`, only the intercept -- but the intercept and the knots of a `spline` or `breakpoint` fit are expressed relative to it, so a slope with no centre cannot have either interpreted. 50 for human."}
       feature_type: {range: FeatureType, required: true, description: "Which table feature_id points into. ASK: the definition's section 4 writes `glycosite`, which the core FeatureType enum does not have -- it has `glycopeptide`. Using the core enum rather than forking it, and asked as DATAREPO-20."}
       feature_id: {required: true, description: "Identifier of the feature in the table named by feature_type."}
       response: {range: AgeResponse, required: true, description: "What changes with age. Part of the key."}
       estimator: {range: AgeEstimator, required: true, description: "Which estimator produced the response. Part of the key, because count- and intensity-based occupancy must never be averaged."}
       quant_basis: {range: QuantBasis, required: true, description: "Whether MBR-transferred peaks counted as present. Part of the key: both are computed and both are stored, so DEF-Q4 being open does not block the fit."}
-      model_form: {range: ModelForm, required: true, description: "Linear, spline or breakpoint. Part of the key."}
-      stratum: {required: true, description: "Which samples the fit ran over: `all`, `sex=female`, `sex=male` (D13), or `incl_censored` for the sensitivity fit that includes right-censored ages at face value (definition section 5). ASK: left as a string rather than an enum because the definition's own section 5 adds a value its section 2 table does not list, so the vocabulary is demonstrably open. DATAREPO-20 asks whether to close it."}
-      beta: {range: float, required: true, description: "The coefficient on `age_decades = (age_years - age_centre_years) / 10`: change PER DECADE of chronological age, within one organism, in the units of the response's transform -- log2 fold change for abundance and isoform_ratio, logit change for the fractions. Required, because a row exists only when a fit succeeded."}
+      model_form: {range: ModelForm, description: "A slope's shape in age: linear, spline or breakpoint. Required for a slope; NULL for a `stage_contrast`, which fits no shape (layer 0.8.0). Part of the key."}
+      stratum: {required: true, description: "Which samples the fit ran over: `all`, a kind of sample such as `organism part=liver` (`DEF-DIFF-STRATUM`), or `incl_censored` for the sensitivity fit that includes right-censored ages at face value (definition section 5). Never a sex: sex is a covariate (`aging:DEF-AGE-EFFECT v2`). A string rather than an enum, because the vocabulary is open."}
+      beta: {range: float, required: true, description: "The effect, whose meaning `effect_kind` gives. For a `slope`: the coefficient on `age_decades = (age_years - age_centre_years) / 10`, the change PER DECADE of chronological age within one organism. For a `stage_contrast`: the older group minus the younger (`numerator` minus `denominator`), never divided by the age gap. Both in the units of the response's transform: log2 fold change for abundance and isoform_ratio, log2 odds for the fractions. Required, because a row exists only when a fit succeeded."}
       se: {range: float, required: true, description: "Standard error of `beta`. REQUIRED: the definition's section 4 says a beta without an se is not an age effect."}
       ci_low: {range: float, description: "Lower bound of the confidence interval on `beta`."}
       ci_high: {range: float, description: "Upper bound of the confidence interval on `beta`."}
       p_value: {range: float, minimum_value: 0, maximum_value: 1, description: "Unadjusted p-value for `beta`."}
-      q_value: {range: float, minimum_value: 0, maximum_value: 1, description: "Benjamini-Hochberg q-value WITHIN (dataset_id, response, estimator, quant_basis, model_form, stratum). The family is the set of features tested together and nothing else, so a q-value here may not be compared with one from another family."}
+      q_value: {range: float, minimum_value: 0, maximum_value: 1, description: "Benjamini-Hochberg q-value WITHIN (dataset_id, response, estimator, quant_basis, model_form, stratum), and for a `stage_contrast` within the contrast. The family is the set of features tested together and nothing else, so a q-value here may not be compared with one from another family."}
       n_samples: {range: integer, required: true, description: "Samples that entered the fit. At least 8, or no row was written."}
       n_observed: {range: integer, description: "Samples with a non-missing value for this feature."}
       n_missing: {range: integer, description: "Samples with a missing value. Missing is NA and is OMITTED from the fit, never imputed -- imputation is a modelling choice with its own definition and it is not this one."}
       age_min: {range: float, description: "Youngest donor age in the fit, in years."}
       age_max: {range: float, description: "Oldest donor age in the fit, in years."}
       age_span_years: {range: float, required: true, description: "The span the effect was fitted over. REQUIRED, and it is the column that stops a reader treating a per-decade effect from a 12-year span as evidence about a lifetime."}
+      reference_lifespan_years: {range: float, required: true, description: "The species' lifespan, from `aging:DEF-LIFE-COURSE`: 80 human, 2.4 mouse, 3.0 rat. `age_span_years` is at least one eighth of it, or no row was written. Added in layer 0.8.0."}
+      life_course_version: {required: true, description: "The `aging:DEF-LIFE-COURSE` version the lifespan and the life stages came from, e.g. `v1`. Added in layer 0.8.0."}
+      stage_min: {required: true, description: "The life stage of the youngest age fitted: `juvenile`, `young_adult`, `middle_age`, `old` or `very_old` (`aging:DEF-LIFE-COURSE` section 3). A row that starts at `juvenile` is mostly development, not ageing. Added in layer 0.8.0."}
+      stage_max: {required: true, description: "The life stage of the oldest age fitted, in the same five words. Never `stage_min`'s: two ages inside one stage are refused (`aging:DEF-AGE-EFFECT v4` section 5). Added in layer 0.8.0."}
       n_age_lower_bound: {range: integer, description: "How many donor ages were right-censored. Excluded from a primary fit; see `stratum = incl_censored` for the sensitivity fit."}
       covariates: {range: string, required: true, description: "The terms ACTUALLY FITTED, semicolon-separated. REQUIRED, and read strictly: a row whose covariates do not list a term did not adjust for it, whatever the protocol said. `sex` is not optional where the dataset has two levels with at least two samples each, and a dataset with more than one condition must carry a disease/condition term or the age effect absorbs the group difference."}
       normalization: {required: true, description: "What was applied before fitting, e.g. `median_log2_per_run`. Required because `DEF-PROT-INT` is un-normalized when FlashLFQ's Normalize is off, which is what every run in the instance used, so a fit that does not say what it normalized cannot be read."}
@@ -319,7 +309,7 @@ classes:
       n_covering_psms_median: {range: float, description: "modified_fraction rows only. Median PSM depth covering the site across samples -- QuantProject's own recommended filter, and what separates a real occupancy change from a depth artifact."}
       intensity_is_floor_frac: {range: float, minimum_value: 0, maximum_value: 1, description: "modified_fraction + estimator=intensity only. Fraction of the observations that were DEF-OCC-INT-ZERO floors rather than measured values. A row where this is high is mostly censored data."}
       mbr_kept_frac: {range: float, minimum_value: 0, maximum_value: 1, description: "Fraction of the values that came from a match-between-runs transferred peak."}
-      definition_id: {range: Definition, required: true, description: "`aging:DEF-AGE-EFFECT v1.1` (v1.1 added `organism` and `age_centre_years`). A change to the model, the covariate rule, the transform or the section 5 thresholds is a new version, not an edit."}
+      definition_id: {range: Definition, required: true, description: "`aging:DEF-AGE-EFFECT v4` (v4 added stage contrasts; v3 the lifespan and the life stages; v1.1 `organism` and `age_centre_years`). A change to the model, the covariate rule, the transform or the section 5 thresholds is a new version, not an edit."}
 
   AgeEffectRefusal:
     description: >-
@@ -327,32 +317,45 @@ classes:
       effect for X in liver" is answered from here -- no liver dataset carries donor ages -- rather
       than by borrowing a number from another tissue. A refusal is a statement, not an absence, which
       is why it is a row.
-      ASK: `aging:DEF-AGE-EFFECT v1` names this table and its `fit_refused` vocabulary but does not
-      enumerate its columns, so the shape below is dataRepo's and is asked as DATAREPO-20. Its key
-      mirrors AgeEffect's so a caller can look up the refusal for the exact fit they asked for; the
+      A REFUSED SLOPE IS NOT "NO AGE EFFECT": a dataset with two ages gives no slope and can still give the same feature a
+      `stage_contrast`, so read `age_effects` too before saying there is none.
+      From layer 0.8.0 the reason is a `status` in QuantProject's `DEF-DIFF-STATUS` vocabulary, with `status_detail`
+      (`aging:DEF-AGE-EFFECT v2` section 5), both as the producer wrote them. It replaces the closed `fit_refused` list, so
+      a new reason never refuses a delivery. `separated` is here too, and it is NOT an absent effect: a fraction fit whose
+      log odds are infinite, quoted from the counts in `status_detail`.
+      Its key mirrors AgeEffect's so a caller can look up the refusal for the exact fit they asked for; the
       feature columns are nullable because a `no_age_metadata` refusal is dataset-level and has no
       feature to name.
     attributes:
       dataset_id: {range: Dataset, required: true, description: "Dataset the fit would have run within."}
       organism: {range: uriorcurie, required: true, description: "NCBITaxon term of the organism the fit would have run over. REQUIRED and denormalised, as on `age_effects` (aging 042 section 2): a refusal row is what someone reads when asking why there is no mouse estimate for a feature, and if answering that needs a join back to `datasets` it will sometimes be answered wrongly. Not part of the key, because `dataset_id` already is."}
+      effect_kind: {range: EffectKind, description: "Which effect was refused, a `slope` or a `stage_contrast`. NULL for a dataset-level refusal such as no_age_metadata. Part of the key. Added in layer 0.8.0."}
+      stage_pair: {description: "A refused `stage_contrast`'s two life stages, the younger first, where both are known. Part of the key. Added in layer 0.8.0."}
+      numerator: {description: "A refused `stage_contrast`'s older level. For `not_estimable:unoriented`, which could not tell the older from the younger, the numerator as the differential row wrote it. Part of the key. Added in layer 0.8.0."}
+      denominator: {description: "A refused `stage_contrast`'s younger level; for `not_estimable:unoriented`, the denominator as the differential row wrote it. Part of the key. Added in layer 0.8.0."}
       feature_type: {range: FeatureType, description: "Null for a dataset-level refusal such as no_age_metadata."}
       feature_id: {description: "Null for a dataset-level refusal such as no_age_metadata."}
       response: {range: AgeResponse, required: true, description: "The response that was not fitted."}
       estimator: {range: AgeEstimator, required: true, description: "The estimator that was not used."}
       quant_basis: {range: QuantBasis, required: true, description: "The quantification basis that was not used."}
-      model_form: {range: ModelForm, required: true, description: "The model form that was not fitted."}
+      model_form: {range: ModelForm, description: "The model form that was not fitted; NULL for a `stage_contrast`, which has none (layer 0.8.0)."}
       stratum: {required: true, description: "The stratum that was not fitted."}
-      fit_refused: {range: FitRefusal, required: true, description: "Why. Closed list from the definition's section 5."}
+      status: {required: true, description: "Why, in QuantProject's `DEF-DIFF-STATUS` vocabulary plus aging's own, as the producer wrote it: e.g. `below_support:min_3_ages`, `below_support:min_eighth_lifespan_span`, `below_support:same_life_stage`, `not_estimable:confounded`, `not_estimable:unoriented`, `no_life_course`, `no_age_metadata`, `no_channel_design`, `method_term_not_estimable`, `separated`. An open list: read `status_detail` for one you do not know. Never `fitted`, which is a row of `age_effects`. Added in layer 0.8.0, in place of `fit_refused`."}
+      status_detail: {description: "The rule that failed, its threshold and what it saw, as free text ending with the rule's basis. Most of the thresholds are aging's own conventions with no published source, and this says so (`aging:DEF-AGE-EFFECT v4` section 5). Added in layer 0.8.0."}
       n_samples: {range: integer, description: "Samples available, where that is what failed."}
       n_observed: {range: integer, description: "Non-missing values available, where that is what failed."}
       n_distinct_ages: {range: integer, description: "Distinct donor ages available, where that is what failed."}
       age_span_years: {range: float, description: "Age span available, where that is what failed."}
-      definition_id: {range: Definition, required: true, description: "`aging:DEF-AGE-EFFECT v1`, whose section 5 sets the thresholds this row failed."}
+      reference_lifespan_years: {range: float, description: "The species' lifespan from `aging:DEF-LIFE-COURSE`, where it has one; NULL for `no_life_course`. Added in layer 0.8.0."}
+      life_course_version: {description: "The `aging:DEF-LIFE-COURSE` version it came from. Added in layer 0.8.0."}
+      stage_min: {description: "The life stage of the youngest age, where it is known. Added in layer 0.8.0."}
+      stage_max: {description: "The life stage of the oldest age, where it is known. Added in layer 0.8.0."}
+      definition_id: {range: Definition, required: true, description: "`aging:DEF-AGE-EFFECT v4`, whose section 5 sets the thresholds this row failed."}
 
   AgeEffectMeta:
     description: >-
       The pooled age effect for one feature ACROSS datasets. Content is
-      `aging:DEF-AGE-EFFECT-META v1.4`; a separate table from AgeEffect because combining datasets is a
+      `aging:DEF-AGE-EFFECT-META v1.6`; a separate table from AgeEffect because combining datasets is a
       different operation with different failure modes.
       The pooling is RANDOM-EFFECTS (DerSimonian-Laird), not fixed: these are different cohorts,
       tissues and instruments, and a fixed-effect model would assert one true effect. The
@@ -365,6 +368,8 @@ classes:
       species-specific and happens to keep a human and a mouse effect apart, but an
       orthology-resolved feature id (`logs`) spans species by construction, and the moment one
       enters this table the accession stops being the guard.
+      NOR ACROSS KINDS OF EFFECT (layer 0.8.0, v1.6 section 6.6): slopes pool only with slopes, and a stage contrast only
+      with contrasts of the same `stage_pair`.
       `n_datasets = 1` is a legitimate row carrying a null `i_squared`. It is not a meta-analysis; it
       is an honest statement that one dataset exists, which is the state of this repository for every
       tissue it holds.
@@ -376,6 +381,8 @@ classes:
       the `label_free` and `isobaric` rows disagree in sign, report both and not the `all` row.
     attributes:
       organism: {range: uriorcurie, required: true, description: "NCBITaxon term. FIRST component of the key and a hard stratification (`aging:DEF-AGE-EFFECT-META v1.2` section 6.4): every contributing `age_effects` row carries this organism, and a pooled estimate over two organisms is not written. Pooling across species on purpose is a different, named operation that does not exist yet."}
+      effect_kind: {range: EffectKind, required: true, description: "What this row pools: slopes, or stage contrasts. Never both (`aging:DEF-AGE-EFFECT-META v1.6` section 6.6). Part of the key. Added in layer 0.8.0."}
+      stage_pair: {description: "The life stages a pooled `stage_contrast` compares, the younger first, e.g. `young_adult|old`: only contrasts of one pair pool. NULL for slopes. Part of the key. Added in layer 0.8.0."}
       feature_type: {range: FeatureType, required: true, description: "Which kind of feature this row pools. ASK (DATAREPO-20): the definition's section 6 key omits feature_type, but without it `feature_id` cannot be interpreted -- and a dataset-scoped identifier such as a protein_group_id cannot be a cross-dataset key at all, so the cross-dataset identity of a feature is itself the question."}
       feature_id: {required: true, description: "Identifier of the feature, in whatever vocabulary is cross-dataset for its type. ASK (DATAREPO-20): see feature_type."}
       response: {range: AgeResponse, required: true, description: "What changes with age. Part of the key."}
@@ -385,7 +392,7 @@ classes:
       tissue: {range: uriorcurie, required: true, description: "UBERON term. Part of the key, and a hard stratification: D4 asks whether the lysosome shows the same trend in brain as in muscle, which is two rows."}
       acquisition: {range: Acquisition, required: true, description: "Part of the key, and a hard stratification: H6 and I3 ask whether DDA and DIA agree."}
       method_scope: {range: MethodScope, required: true, description: "Part of the key (layer 0.7.0, replacing `quant_method`): `all`, `label_free` or `isobaric`, the methods this row combines. An isobaric dataset enters `all` only when read at MS3 and its method term passes QuantProject's entry check; otherwise it is in `isobaric` alone, with a `method_term_not_estimable` refusal row."}
-      beta_meta: {range: float, required: true, description: "Random-effects (DerSimonian-Laird) pooled effect, per decade, in the response's transform units."}
+      beta_meta: {range: float, required: true, description: "Random-effects (DerSimonian-Laird) pooled effect, in the response's transform units: per decade of age for slopes, the older group minus the younger for stage contrasts (`effect_kind`)."}
       se_meta: {range: float, required: true, description: "Standard error of the pooled effect. Required for the same reason `se` is on AgeEffect."}
       ci_low: {range: float, description: "Lower bound of the confidence interval on `beta_meta`."}
       ci_high: {range: float, description: "Upper bound of the confidence interval on `beta_meta`."}
@@ -400,7 +407,7 @@ classes:
       n_direction_agree: {range: integer, description: "Contributing datasets whose effect has the same sign as the pooled one. H6 and I3 want direction agreement rather than a pooled p-value."}
       n_direction_disagree: {range: integer, description: "Contributing datasets whose effect has the opposite sign."}
       leave_one_out_max_delta: {range: float, description: "The largest change in `beta_meta` from dropping any single dataset. C2 asks whether the age effect is driven by one dataset, and this answers it as a number rather than a judgement. Null when n_datasets = 1."}
-      definition_id: {range: Definition, required: true, description: "`aging:DEF-AGE-EFFECT-META v1.4` (v1.2 added `organism` to the key and the never-pool-across-organism rule; v1.3 the method term; v1.4 one term per isobaric dataset, and MS3 only in `all`)."}
+      definition_id: {range: Definition, required: true, description: "`aging:DEF-AGE-EFFECT-META v1.6` (v1.2 added `organism` to the key and the never-pool-across-organism rule; v1.3 the method term; v1.4 one term per isobaric dataset, and MS3 only in `all`; v1.5 the lifespan view; v1.6 stage contrasts pooled by stage pair)."}
 
   AgeEffectMethodTerm:
     description: >-

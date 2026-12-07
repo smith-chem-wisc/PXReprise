@@ -390,6 +390,8 @@ public static partial class SiteGenerator
         var o = One(con, keys + "SELECT count(DISTINCT k.accession), sum(o.n_runs), sum(o.n_psms_1pct), sum(o.n_ptm_sites) "
             + "FROM dataset_overview o JOIN deposit_keys k USING (dataset_id)");
         var (nDatasets, runs, psms, sites) = (o[0], o[1], o[2], o[3]);
+        var nDia = Columns(con, "dataset_overview").Contains("confidence_rule")
+            ? One(con, "SELECT count(*) FROM dataset_overview WHERE confidence_rule = 'dia_q_value'")[0] : 0L;
         o = One(con,
             keys + "SELECT sum(m.value), count(DISTINCT k.accession) FROM metrics m JOIN deposit_keys k USING (dataset_id) " +
             "WHERE m.scope = 'dataset' AND m.name = 'ms2'");
@@ -451,7 +453,8 @@ public static partial class SiteGenerator
             Merit("Datasets", nDatasets, "public PRIDE datasets, each reanalysed from its raw files"),
             Merit("Raw files searched", runs, "LC-MS/MS runs"),
             Merit("Spectra searched", spectra, ms2Note),
-            Merit("PSMs at 1% FDR", psms, "target peptide-spectrum matches, as the search engine counts them"),
+            Merit("PSMs at 1% FDR", psms, "target peptide-spectrum matches, as the search engine counts them"
+                + (Equals(nDia, 0L) ? "" : "; a DIA search has none")),
             Merit("Unique peptides at 1% FDR", uniquePeptides,
                 (geneUnique
                     ? "peptide sequences found in a single gene's proteins in the searched databases, in every dataset "

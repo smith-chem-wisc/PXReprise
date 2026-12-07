@@ -57,7 +57,7 @@ public class PeptidoformsOnePercentTests
         con.Open();
         Exec(con, "CREATE TABLE datasets (dataset_id VARCHAR, confidence_rule VARCHAR)");
         Exec(con, "CREATE TABLE peptidoforms (dataset_id VARCHAR, peptidoform_id VARCHAR, target_decoy VARCHAR, "
-                  + "best_q_value DOUBLE, best_q_value_notch DOUBLE, best_pep_q_value DOUBLE)");
+                  + "best_q_value DOUBLE, best_q_value_notch DOUBLE, best_pep_q_value DOUBLE, peptide_q_value DOUBLE)");
         var expected = new HashSet<string>(StringComparer.Ordinal);
         var rows = new List<string>();
         for (var d = 0; d < Rules.Length; d++)
@@ -71,7 +71,7 @@ public class PeptidoformsOnePercentTests
                         foreach (var pepQ in Values)
                         {
                             var id = $"{dataset}:{n++}";
-                            rows.Add($"('{dataset}', '{id}', '{status}', {Sql(q)}, {Sql(notch)}, {Sql(pepQ)})");
+                            rows.Add($"('{dataset}', '{id}', '{status}', {Sql(q)}, {Sql(notch)}, {Sql(pepQ)}, 0.0)");
                             var row = new Row
                             {
                                 ["target_decoy"] = status, ["best_q_value"] = q, ["best_q_value_notch"] = notch, ["best_pep_q_value"] = pepQ,
@@ -97,6 +97,32 @@ public class PeptidoformsOnePercentTests
         });
     }
 
+    /// <summary>A DIA search's rule reads the peptide-level q-value alone: a peptide whose precursors pass and whose own q-value
+    /// is missing or above 0.01 fails, whatever its other q-values say.</summary>
+    [Test]
+    public void ADiaPeptidePassesOnItsPeptideQValueAlone()
+    {
+        using var con = new DuckDBConnection("DataSource=:memory:");
+        con.Open();
+        Exec(con, "CREATE TABLE datasets AS SELECT 'PXD1' AS dataset_id, 'dia_q_value' AS confidence_rule");
+        Exec(con, "CREATE TABLE peptidoforms (dataset_id VARCHAR, peptidoform_id VARCHAR, target_decoy VARCHAR, "
+                  + "best_q_value DOUBLE, best_q_value_notch DOUBLE, best_pep_q_value DOUBLE, peptide_q_value DOUBLE)");
+        var expected = new HashSet<string>(StringComparer.Ordinal);
+        var rows = new List<string>();
+        foreach (var status in Statuses)
+            foreach (var other in Values)
+                foreach (var peptide in Values)
+                {
+                    var id = $"p{rows.Count}";
+                    rows.Add($"('PXD1', '{id}', '{status}', {Sql(other)}, {Sql(other)}, {Sql(other)}, {Sql(peptide)})");
+                    if (status == "target" && peptide is <= 0.01) expected.Add(id);
+                }
+        Exec(con, "INSERT INTO peptidoforms VALUES " + string.Join(", ", rows));
+        Exec(con, $"CREATE VIEW peptidoforms_1pct AS {ViewBody()}");
+        Assert.That(expected, Is.Not.Empty);
+        Assert.That(Ids(con, "SELECT peptidoform_id FROM peptidoforms_1pct"), Is.EquivalentTo(expected));
+    }
+
     /// <summary>The view's columns are <c>peptidoforms</c>' own, in order, whatever it joins to read the rule.</summary>
     [Test]
     public void TheViewHasThePeptidoformsColumns()
@@ -105,7 +131,7 @@ public class PeptidoformsOnePercentTests
         con.Open();
         Exec(con, "CREATE TABLE datasets (dataset_id VARCHAR, bundle_id VARCHAR, confidence_rule VARCHAR)");
         Exec(con, "CREATE TABLE peptidoforms (dataset_id VARCHAR, bundle_id VARCHAR, peptidoform_id VARCHAR, target_decoy VARCHAR, "
-                  + "best_q_value DOUBLE, best_q_value_notch DOUBLE, best_pep_q_value DOUBLE)");
+                  + "best_q_value DOUBLE, best_q_value_notch DOUBLE, best_pep_q_value DOUBLE, peptide_q_value DOUBLE)");
         Exec(con, $"CREATE VIEW peptidoforms_1pct AS {ViewBody()}");
         Assert.That(Strings(con, "SELECT column_name FROM information_schema.columns WHERE table_name = 'peptidoforms_1pct' ORDER BY ordinal_position"),
             Is.EqualTo(Strings(con, "SELECT column_name FROM information_schema.columns WHERE table_name = 'peptidoforms' ORDER BY ordinal_position")));
