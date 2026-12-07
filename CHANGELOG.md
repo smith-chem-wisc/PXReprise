@@ -150,7 +150,8 @@ whether to search them again is a separate choice.
   - **Peptidoform counts on every cell.** Every stored cell now takes the engine's covering and modified peptidoform
     counts for its run, not only count-only cells: a one-form cell enters as its count, and the detection link is fitted
     on every cell's counts. Type A reads them only on count-only cells, so its rows do not change. A one-form cell the
-    engine does not see has no count, and is counted in `left_out`.
+    engine does not see has no count, and is counted in `left_out`. So is a cell whose counts show another form, such as
+    a ceiling (modified only) the engine counted as 0 of N: those counts are not taken (ptmQtl G68).
   - **Covariates.** Every column of `--input traits` past `dataset`, `run`, `replicate`, `trait_id` and `value` is a
     categorical covariate named by its header (for example `sex`, `acquisition_batch`). The engine codes it as
     indicators against the level that sorts first, and names each term `<column>=<level>`. Every run needs a value, and

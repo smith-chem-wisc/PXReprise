@@ -248,6 +248,45 @@ public class PtmQtlEngineTests
         });
     }
 
+    /// <summary>G68: a stored cell takes the engine's peptidoform counts only where they show every form the cell saw, and
+    /// none modified for a covered zero. Otherwise a ceiling would enter a site-trait fit as 0 of N, the opposite bound.
+    /// The engine reads run U as unmodified only, M as modified only, B as both, and run N not at all.</summary>
+    [TestCase(OccupancyState.Quantified, true, "B", TestName = "{m}(measured)")]
+    [TestCase(OccupancyState.Quantified, false, "M,B", TestName = "{m}(ceiling)")]
+    [TestCase(OccupancyState.Floor, true, "B", TestName = "{m}(floor)")]
+    [TestCase(OccupancyState.CountOnly, false, "M,B", TestName = "{m}(count-only)")]
+    [TestCase(OccupancyState.NotDetected, true, "U", TestName = "{m}(covered zero)")]
+    public void AStoredCellTakesTheCountsThatKeepItsForm(OccupancyState state, bool unmodifiedQuantified, string kept)
+    {
+        const string Phospho = "Common Biological:Phosphorylation on S";
+        string[] runs = ["U", "M", "B", "N"];
+        PeptidoformObservation Saw(string run, string sequence) => new(run, sequence, "P1", 11, 16, 1e6);
+        const string Plain = "PEPTSK", Modified = $"PEPTS[{Phospho}]K";
+        var dataset = new PtmQtlDataset("T", "mouse", [Saw("U", Plain), Saw("M", Modified), Saw("B", Plain), Saw("B", Modified)], [],
+            runs.ToDictionary(r => r), new Dictionary<string, string>(), false) { SearchEngineVersion = "1.1.16" };
+        var site = new ModificationSite("P1", 15, 'S', Phospho);
+        var stored = runs.Select(r => new SiteRunOccupancy(site, r, state, 1e6, 2e6, unmodifiedQuantified)).ToList();
+        var left = new Dictionary<string, long>(StringComparer.Ordinal);
+
+        var cells = PtmQtlCore.WithEngineBounds(dataset, stored, new HashSet<(string, int, string, string)>(), left);
+
+        var engine = new Dictionary<string, (int?, int?)> { ["U"] = (0, 1), ["M"] = (1, 1), ["B"] = (1, 2) };
+        var keptRuns = kept.Split(',');
+        Assert.Multiple(() =>
+        {
+            Assert.That(cells.Select(c => c.Run), Is.EqualTo(runs), "every stored cell stays");
+            foreach (var c in cells)
+                Assert.That((c.ModifiedPeptidoforms, c.CoveringPeptidoforms), Is.EqualTo(keptRuns.Contains(c.Run) ? engine[c.Run] : (null, null)), c.Run);
+            var measured = state == OccupancyState.Quantified && unmodifiedQuantified;
+            var other = 3 - keptRuns.Length;
+            Assert.That(left["v3 bounds: one-form stored cells whose peptidoform counts show another form (left out of site-trait fits)"], Is.EqualTo(measured ? 0 : other));
+            Assert.That(left["v3 bounds: measured cells whose peptidoform counts miss a form (left out of the detection link)"], Is.EqualTo(measured ? other : 0));
+            Assert.That(left["v3 bounds: one-form stored cells with no peptidoform counts (left out of site-trait fits)"], Is.EqualTo(measured ? 0 : 1), "run N");
+            Assert.That(left["v3 bounds: count-only cells given peptidoform counts"], Is.EqualTo(state == OccupancyState.CountOnly ? keptRuns.Length : 0));
+            Assert.That(left["v3 bounds: other stored cells given peptidoform counts (site-trait fits)"], Is.EqualTo(state == OccupancyState.CountOnly ? 0 : keptRuns.Length));
+        });
+    }
+
     /// <summary>D78 in the run records: <c>site_pairs</c> stores the null's counts, and <c>pool_pairs</c> reads the label
     /// back to flag a depth-like dataset's pooled rows. A deposit with no real call stores no share.</summary>
     [Test]

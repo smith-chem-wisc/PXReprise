@@ -237,18 +237,24 @@ List<SiteRunOccupancy> TypeACells(string ds)
     var cells = readBack.Where(x => x.ds == ds).Select(x => x.cell).ToList();
     var siteOf = cells.Select(c => c.Site).Distinct().ToDictionary(s => (s.ProteinAccession, s.Position, Idm(s.Modification)));
     var storedAt = cells.Select(c => (c.Site, c.Run)).ToHashSet();
-    var counts = new Dictionary<(ModificationSite, string), (int?, int?)>();
-    var every = new Dictionary<(ModificationSite, string), (int?, int?)>();       // v4: every cell's counts, for the site-trait fit
+    var every = new Dictionary<(ModificationSite, string), (int Covering, int Modified)>();       // v4: every cell's counts, for the site-trait fit
     var added = new List<SiteRunOccupancy>();
     foreach (var e in SiteOccupancyCalculator.Calculate(obs.Where(x => x.ds == ds).Select(x => x.o), Biological))
     {
         if (!siteOf.TryGetValue((e.Site.ProteinAccession, e.Site.Position, Idm(e.Site.Modification)), out var site)) continue;
-        every[(site, e.Run)] = (e.CoveringPeptidoforms, e.ModifiedPeptidoforms);
-        if (e.State != OccupancyState.NotDetected) counts[(site, e.Run)] = (e.CoveringPeptidoforms, e.ModifiedPeptidoforms);
-        else if (!WritesCoveredZero(ds) && !storedAt.Contains((site, e.Run))) added.Add(e with { Site = site });
+        every[(site, e.Run)] = (e.CoveringPeptidoforms!.Value, e.ModifiedPeptidoforms!.Value);
+        if (e.State == OccupancyState.NotDetected && !WritesCoveredZero(ds) && !storedAt.Contains((site, e.Run))) added.Add(e with { Site = site });
     }
-    return cells.Select(c => (c.State == OccupancyState.CountOnly ? counts : every).TryGetValue((c.Site, c.Run), out var k)
-        ? c with { CoveringPeptidoforms = k.Item1, ModifiedPeptidoforms = k.Item2 } : c).Concat(added).ToList();
+    // G68: the counts are taken only where they show every form the stored cell saw, and none modified for a covered zero.
+    bool KeepsForm(SiteRunOccupancy c, int covering, int modified) => c.State switch
+    {
+        OccupancyState.NotDetected => modified == 0,
+        OccupancyState.CountOnly => modified > 0,
+        OccupancyState.Quantified when !c.UnmodifiedQuantified => modified > 0,
+        _ => modified > 0 && modified < covering,
+    };
+    return cells.Select(c => every.TryGetValue((c.Site, c.Run), out var k) && KeepsForm(c, k.Covering, k.Modified)
+        ? c with { CoveringPeptidoforms = k.Covering, ModifiedPeptidoforms = k.Modified } : c).Concat(added).ToList();
 }
 
 // D40: each sample's depth, log2 of the target PSMs over all its runs.

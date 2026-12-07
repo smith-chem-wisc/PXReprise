@@ -326,6 +326,10 @@ public static class PtmQtlCore
     /// <item><b>Every other stored cell</b> takes them too, for DEF-SITE-TRAIT v3: a one-form cell enters the fit as its
     /// count, and the detection link is fitted on every cell's counts. Type A never reads them. A one-form cell the
     /// engine does not see has no count, and is counted.</item>
+    /// <item><b>Counts of another form are not taken</b> (<see cref="CountsKeepForm"/>; G68), and each cell that gets none
+    /// for that reason is counted. MetaMorpheus's cell and the engine read the same search under different rules (the
+    /// engine takes unambiguous peptidoforms of one protein), so they can see different forms; a ceiling whose engine
+    /// counts are 0 of N would enter the fit as the opposite bound.</item>
     /// <item>An engine cell that saw the modified form where nothing is stored is counted, never added.</item>
     /// </list>
     /// </remarks>
@@ -352,38 +356,65 @@ public static class PtmQtlCore
         var byName = cells.Select(c => c.Site).Distinct().GroupBy(s => (s.ProteinAccession, s.Position, IdWithMotif(s.Modification))).ToList();
         var siteOf = byName.Where(g => g.Count() == 1).ToDictionary(g => g.Key, g => g.Single());
         var seen = cells.Select(c => (c.Site, c.Run)).ToHashSet();
-        var countsOf = new Dictionary<(ModificationSite, string), (int? Covering, int? Modified)>();
-        var everyCount = new Dictionary<(ModificationSite, string), (int? Covering, int? Modified)>();
+        var engineCounts = new Dictionary<(ModificationSite, string), (int Covering, int Modified)>();
         var added = new List<SiteRunOccupancy>();
         long modifiedNotStored = 0;
         foreach (var e in engine)
         {
             var name = (e.Site.ProteinAccession, e.Site.Position, IdWithMotif(e.Site.Modification));
             if (!siteOf.TryGetValue(name, out var site)) continue;
-            everyCount[(site, e.Run)] = (e.CoveringPeptidoforms, e.ModifiedPeptidoforms);
-            if (e.State != OccupancyState.NotDetected) countsOf[(site, e.Run)] = (e.CoveringPeptidoforms, e.ModifiedPeptidoforms);
+            engineCounts[(site, e.Run)] = (e.CoveringPeptidoforms!.Value, e.ModifiedPeptidoforms!.Value);
             if (seen.Contains((site, e.Run)) || unassigned.Contains((name.ProteinAccession, name.Position, name.Item3, e.Run))) continue;
             if (e.State != OccupancyState.NotDetected) modifiedNotStored++;
             else if (engineCoveredZeros) added.Add(e with { Site = site });
         }
         // A count-only cell takes the counts by which type A ranks it. Every other stored cell takes the engine's counts
         // too, which type A never reads: under DEF-SITE-TRAIT v3 a one-form cell enters as its count, and the detection
-        // link is fitted on the counts of every cell, measured ones included.
-        var result = cells.Select(c => (c.State == OccupancyState.CountOnly ? countsOf : everyCount).TryGetValue((c.Site, c.Run), out var k)
-            ? c with { CoveringPeptidoforms = k.Covering, ModifiedPeptidoforms = k.Modified } : c).ToList();
+        // link is fitted on the counts of every cell, measured ones included. Counts of another form are not taken (G68).
+        var result = new List<SiteRunOccupancy>(cells.Count + added.Count);
+        long countOnly = 0, others = 0, noCounts = 0, otherForm = 0, measuredMissingForm = 0;
+        foreach (var c in cells)
+        {
+            var measured = c.State == OccupancyState.Quantified && c.UnmodifiedQuantified;
+            if (!engineCounts.TryGetValue((c.Site, c.Run), out var k))
+            {
+                if (!measured) noCounts++;
+                result.Add(c);
+            }
+            else if (!CountsKeepForm(c, k.Covering, k.Modified))
+            {
+                if (measured) measuredMissingForm++; else otherForm++;
+                result.Add(c);
+            }
+            else
+            {
+                if (c.State == OccupancyState.CountOnly) countOnly++; else others++;
+                result.Add(c with { CoveringPeptidoforms = k.Covering, ModifiedPeptidoforms = k.Modified });
+            }
+        }
         result.AddRange(added);
         leftOut["v3 bounds: covered-zero cells from MetaMorpheus"] = cells.LongCount(c => c.State == OccupancyState.NotDetected);
         leftOut["v3 bounds: covered-zero cells added from the engine's coverage"] = added.Count;
-        leftOut["v3 bounds: count-only cells given peptidoform counts"] = cells.LongCount(c => c.State == OccupancyState.CountOnly && countsOf.ContainsKey((c.Site, c.Run)));
-        leftOut["v3 bounds: other stored cells given peptidoform counts (site-trait fits)"] =
-            cells.LongCount(c => c.State != OccupancyState.CountOnly && everyCount.ContainsKey((c.Site, c.Run)));
-        leftOut["v3 bounds: one-form stored cells with no peptidoform counts (left out of site-trait fits)"] =
-            cells.LongCount(c => !(c.State == OccupancyState.Quantified && c.UnmodifiedQuantified)
-                && !(c.State == OccupancyState.CountOnly ? countsOf : everyCount).ContainsKey((c.Site, c.Run)));
+        leftOut["v3 bounds: count-only cells given peptidoform counts"] = countOnly;
+        leftOut["v3 bounds: other stored cells given peptidoform counts (site-trait fits)"] = others;
+        leftOut["v3 bounds: one-form stored cells with no peptidoform counts (left out of site-trait fits)"] = noCounts;
+        leftOut["v3 bounds: one-form stored cells whose peptidoform counts show another form (left out of site-trait fits)"] = otherForm;
+        leftOut["v3 bounds: measured cells whose peptidoform counts miss a form (left out of the detection link)"] = measuredMissingForm;
         leftOut["v3 bounds: engine saw the modified form, nothing stored (not added)"] = modifiedNotStored;
         leftOut["v3 bounds: site names two stored sites share (gain nothing)"] = byName.Count(g => g.Count() > 1);
         return result;
     }
+
+    /// <summary>Whether the engine's peptidoform counts keep a stored cell's form (D37, G68): they show every form the cell
+    /// saw (both for a measured cell and a floor, the modified one for a ceiling and a count-only cell), and none modified
+    /// for a covered zero.</summary>
+    private static bool CountsKeepForm(SiteRunOccupancy stored, int covering, int modified) => stored.State switch
+    {
+        OccupancyState.NotDetected => modified == 0,
+        OccupancyState.CountOnly => modified > 0,
+        OccupancyState.Quantified when !stored.UnmodifiedQuantified => modified > 0,
+        _ => modified > 0 && modified < covering,
+    };
 
     /// <summary>S5: one physical site under several accessions is one site within a dataset. MetaMorpheus
     /// writes a site on a peptide shared by isoforms or paralogs once per accession with identical cells; counted apart,
