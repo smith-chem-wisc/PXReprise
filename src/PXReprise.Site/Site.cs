@@ -172,6 +172,10 @@ public static partial class SiteGenerator
     private static string PsmCell(Dict ds) =>
         IsDia(ds) ? "<span title=\"a DIA search has no PSMs\">none (DIA)</span>" : N(ds["n_psms_1pct"]);
 
+    /// <summary>A count of protein groups, in words where the catalog has none to count (PXR-R98): a DIA dataset whose groups were left out
+    /// or never written. Not "0", which would say no protein was found, and not "unknown".</summary>
+    private static string Groups(Dict ds) => ds["n_protein_groups_1pct"] is null ? "not included" : N(ds["n_protein_groups_1pct"]);
+
     private static string? RuleWords(Dict ds) => ds.GetValueOrDefault("confidence_rule") switch
     {
         "q_value_and_notch" => "q-value and notch q-value",
@@ -206,7 +210,7 @@ public static partial class SiteGenerator
         if (engine.Length > 0) parts.Add($"It was reanalysed with {engine}.");
         parts.Add(RuleWords(ds) is { } rule
             ? $"At 1% FDR the search {(IsDia(ds) ? $"finds {N(ds.GetValueOrDefault("n_precursors_1pct"))} target precursors" : $"reports {N(ds["n_psms_1pct"])} PSMs")} " +
-              $"and {N(ds["n_protein_groups_1pct"])} protein groups; " +
+              (ds["n_protein_groups_1pct"] is null ? "(its protein groups are not included); " : $"and {Groups(ds)} protein groups; ") +
               $"{N(ds["n_peptidoforms_1pct"])} peptidoforms pass 1% on its {rule}, and the repository holds " +
               $"{N(ds["n_ptm_sites"])} PTM sites for it."
             : $"At 1% FDR the search reports {N(ds["n_psms_1pct"])} PSMs, " +
@@ -649,7 +653,7 @@ public static partial class SiteGenerator
                 $"<td>{E(EnrichmentCell(ds))}</td>" +
                 $"<td class=\"num\">{N(ds["n_runs"])}</td>" +
                 $"<td class=\"num\">{PsmCell(ds)}</td>" +
-                $"<td class=\"num\">{N(ds["n_protein_groups_1pct"])}</td>" +
+                $"<td class=\"num\">{Groups(ds)}</td>" +
                 $"<td class=\"num\">{N(ds["n_ptm_sites"])}</td>" +
                 $"<td>{FindingsCell(ds)}</td>" +
                 "</tr>");
@@ -729,13 +733,13 @@ public static partial class SiteGenerator
         {
             IsDia(ds) ? ("Precursors at 1% FDR (DIA)", ds.GetValueOrDefault("n_precursors_1pct")) : ("PSMs at 1% FDR", ds["n_psms_1pct"]),
             (RuleWords(ds) is { } rule ? $"Peptidoforms at 1% ({rule})" : "Peptidoforms at 1% FDR", ds["n_peptidoforms_1pct"]),
-            ("Protein groups at 1% FDR", ds["n_protein_groups_1pct"]),
+            ("Protein groups at 1% FDR", ds["n_protein_groups_1pct"] ?? Groups(ds)),
             ("PTM sites", ds["n_ptm_sites"]),
             ("Quantitative values", ds["n_quant_values"]),
             ("PSMs, all (including decoys and sub-threshold)", ds["n_psms_all"]),
         };
         // A DIA search has no PSMs to count: its last row would read "unknown".
-        var countRows = string.Join("\n", (IsDia(ds) ? counts[..^1] : counts).Select(c => $"<tr><td>{E(c.Label)}</td><td class=\"num\">{N(c.Value)}</td></tr>"));
+        var countRows = string.Join("\n", (IsDia(ds) ? counts[..^1] : counts).Select(c => $"<tr><td>{E(c.Label)}</td><td class=\"num\">{(c.Value as string ?? N(c.Value))}</td></tr>"));
         var metrics = (Dict)ds["metrics"]!;
         foreach (var (name, label) in new[] { ("id_rate", "MS2 identification rate"), ("contamination_psm_share", "Contaminant share of PSMs") })
         {
@@ -901,7 +905,7 @@ public static partial class SiteGenerator
             $"<td>{E(EnrichmentCell(ds))}</td>" +
             $"<td class=\"num\">{N(ds["n_runs"])}</td>" +
             $"<td class=\"num\">{PsmCell(ds)}</td>" +
-            $"<td class=\"num\">{N(ds["n_protein_groups_1pct"])}</td>" +
+            $"<td class=\"num\">{Groups(ds)}</td>" +
             $"<td class=\"num\">{N(ds["n_ptm_sites"])}</td>" +
             "</tr>"));
         var body = Lf.Text($"""

@@ -18,7 +18,7 @@ A new version of the engine never changes a finished result. Methods live in ver
 A question can split a deposit by cohort: separate experiments on different animals or donors that one deposit holds. The
 differential stage takes a corrected SDRF that regroups a TMT search's files into the deposit's plexes, so a fractionated
 deposit searched with one plex per file gets its statistics from the stored search. The catalog serves a DIA dataset's
-peptides and precursors (format 19), gives each PTM site its modification's category and sequence window, and reads a
+peptides and precursors (format 19), with or without its protein groups, gives each PTM site its modification's category and sequence window, and reads a
 site that was covered and never seen modified as a bound, not a measured zero (schema 0.0.19). aging's study layer moves
 to 0.8.0.
 
@@ -92,6 +92,17 @@ deposit ingested or re-ingested on this release gets a new bundle id (schema 0.0
     never pools across scales never pools DIA with DDA.
   - New: `precursors_1pct`, `dataset_overview.n_precursors_1pct` (its PSM counts are NULL), and four `dia` checks that run
     where a DIA dataset is served. The site and the MCP tools say precursors where they say PSMs for DDA.
+- **A DIA dataset can be served without its protein groups** (PXR-R98). MetaMorpheus writes them for every DIA search; a new
+  manifest key says not to store them, and why:
+  `leave_out: {protein_groups: <reason>}` ([operating.md](docs/data/operating.md)).
+  - Its peptides, precursors, sites and quantities are unchanged. The reason is a finding, `protein_groups_left_out`.
+  - **Not 0:** `dataset_overview.n_protein_groups_1pct` and `protein_datasets.n_protein_groups` are NULL, the site says "not
+    included", and an MCP answer read from protein groups names the dataset. A DIA search that wrote no groups reads the same.
+  - **The site's protein counts leave it out.** With no parsimony, a peptide counts for every accession it matches.
+  - The key is in the bundle id. An entry without it keeps its id. Any other part, and any non-DIA entry, is refused.
+    datarepo 1.1.0 and earlier ignore the key and store the groups, so ingest such a deposit on this release.
+- **A DIA dataset's proteins take their gene and species names from the searched databases** where the protein-group table
+  names none. Only the members of a protein group had them.
 - **A PTM site's kind of modification** (PXR-R55, Alex's issue). `ptm_sites_by_chemistry` gains `mzlib_category`, the
   category MetaMorpheus wrote the modification under, the list `mzlib_categories`, and `sequence_window`. The build reads
   the category from what each bundle already holds, into `modification_categories`.

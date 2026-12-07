@@ -399,10 +399,14 @@ public static partial class SiteGenerator
         // Per dataset, because the contaminant label is: human albumin is a target in a human search and a
         // contaminant in a rodent one, and a corpus-wide flag dropped it from every count. An
         // accession counts in a dataset where it was accepted and was not a contaminant, and a deposit once.
+        // A dataset whose protein groups are not included (NULL, PXR-R98) is left out of both protein counts: with no parsimony a peptide
+        // counts for every accession it matches, so its accessions are more than its proteins.
+        const string noGroups = "SELECT dataset_id FROM dataset_overview WHERE n_protein_groups_1pct IS NULL";
+        var nNoGroups = (long)One(con, keys + $"SELECT count(DISTINCT accession) FROM deposit_keys WHERE dataset_id IN ({noGroups})")[0]!;
         var spread = Rows(con,
             keys + "SELECT n, count(*) FROM (" +
             "  SELECT p.protein_accession, count(DISTINCT k.accession) AS n FROM protein_datasets p JOIN deposit_keys k USING (dataset_id) " +
-            "  WHERE (p.n_protein_groups > 0 OR p.n_peptidoforms > 0) " +
+            "  WHERE p.n_protein_groups IS NOT NULL AND (p.n_protein_groups > 0 OR p.n_peptidoforms > 0) " +
             "    AND NOT coalesce(p.is_contaminant, false) AND p.protein_accession NOT LIKE 'DECOY%' " +
             "  GROUP BY 1) GROUP BY 1")
             .Select(r => r.Values.ToArray()).Select(a => ((long)a[0]!, (long)a[1]!)).ToList();
@@ -427,11 +431,11 @@ public static partial class SiteGenerator
             "SELECT count(DISTINCT p.protein_accession) FROM protein_datasets p " +
             "JOIN datasets d USING (dataset_id) " +
             "WHERE d.enrichment = ['none'] AND NOT coalesce(d.enrichment_mixed, false) " +
-            "AND (p.n_protein_groups > 0 OR p.n_peptidoforms > 0) " +
+            "AND p.n_protein_groups IS NOT NULL AND (p.n_protein_groups > 0 OR p.n_peptidoforms > 0) " +
             "AND NOT coalesce(p.is_contaminant, false) AND p.protein_accession NOT LIKE 'DECOY%'")[0];
         var nWhole = One(con,
             keys + "SELECT count(DISTINCT k.accession) FROM datasets d JOIN deposit_keys k USING (dataset_id) "
-            + "WHERE d.enrichment = ['none'] AND NOT coalesce(d.enrichment_mixed, false)")[0];
+            + $"WHERE d.enrichment = ['none'] AND NOT coalesce(d.enrichment_mixed, false) AND d.dataset_id NOT IN ({noGroups})")[0];
         var kinds = One(con,
             "SELECT count(DISTINCT modification_name) FROM ptm_sites WHERE target_decoy = 'target'")[0];
         // By UNIMOD accession, not name: "Phosphoserine on S" (UniProt) and "Phosphorylation on S" (the
@@ -463,9 +467,11 @@ public static partial class SiteGenerator
                 "sequences in all"),
             Merit("Proteins identified", proteins,
                 "accessions with 1%-FDR evidence, decoys and contaminants excluded"
-                + (sharedIn is not null ? $"; {PyText.Thousands(shared)} of them in {sharedIn} or more datasets" : "")),
+                + (sharedIn is not null ? $"; {PyText.Thousands(shared)} of them in {sharedIn} or more datasets" : "")
+                + (nNoGroups > 0 ? $"; leaves out {PyText.Thousands(nNoGroups)} dataset{(nNoGroups == 1 ? "" : "s")} without protein groups" : "")),
             Merit("Proteins, whole-proteome datasets", whole,
-                $"the same count over the {PyText.Thousands(nWhole!)} datasets with no enrichment step; an " +
+                $"the same count over the {PyText.Thousands(nWhole!)} datasets with no enrichment step"
+                + (nNoGroups > 0 ? " and with protein groups" : "") + "; an " +
                 "enriched dataset (pull-down, probe, IP) says nothing about the proteome"),
             Merit("PTM sites", sites,
                 $"modified residues on proteins, {PyText.Thousands(Or0(kinds))} kinds of modification; on " +

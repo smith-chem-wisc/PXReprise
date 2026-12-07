@@ -273,7 +273,8 @@ public static partial class CatalogBuilder
     /// "19" serves a DIA dataset's 1% rows (<c>peptidoforms_1pct</c> reads the DIA rule, which format 18 passed nothing by;
     /// <c>precursors_1pct</c>, <c>dataset_overview.n_precursors_1pct</c>, a <c>quant_scale</c> of its own and <c>dia</c> checks,
     /// <c>CatalogDia.cs</c>), adds <c>modification_categories</c> with <c>mzlib_category</c> and <c>sequence_window</c> on
-    /// <c>ptm_sites_by_chemistry</c> (PXR-R55), and <c>age_effects_by_lifespan</c> over aging's layer 0.8.0.</remarks>
+    /// <c>ptm_sites_by_chemistry</c> (PXR-R55), adds <c>age_effects_by_lifespan</c> over aging's layer 0.8.0, and counts the
+    /// protein groups of a DIA dataset that has none stored as NULL, not 0 (PXR-R98).</remarks>
     public static string CatalogVersion => SchemaContract.IsPython0320 ? "8" : "19";
 
     /// <summary>Bundle tables a catalog does not hold. PSMs are archived per deposit, never in a catalog (PXReprise's
@@ -713,7 +714,7 @@ public static partial class CatalogBuilder
                     + "`pep_q_value`, or `pep_q_value_or_notch` where PEP trained for only some peptides); `dia_q_value` for a "
                     + "DIA library search. Two datasets' "
                     + "peptide counts on different rules rest on different q-values.",
-                ["n_protein_groups_1pct"] = "Protein groups at 1% group-level FDR, contaminants included.",
+                ["n_protein_groups_1pct"] = "Protein groups at 1% group-level FDR, contaminants included. " + NoProteinGroupsDoc,
                 ["unique_peptides_scope"] = "What `protein_groups.unique_peptides` and `shared_peptides` count in this dataset, "
                     + "decided by the MetaMorpheus release that searched it: `database` before 1.1.13 (a peptide no other "
                     + "protein in the searched databases has), `protein_group` from 1.1.13 (no other protein GROUP has it; "
@@ -769,7 +770,7 @@ public static partial class CatalogBuilder
             new Dictionary<string, string>(StringComparer.Ordinal)
             {
                 ["n_protein_groups"] = "Accepted protein groups in that dataset containing the "
-                    + "accession. Zero means no group passed, not that it was absent from the search.",
+                    + "accession. Zero means no group passed, not that it was absent from the search. " + NoProteinGroupsDoc,
                 ["n_peptidoforms"] = "Accepted peptidoforms mapping to it in that dataset.",
                 ["best_q_value"] = "Lowest accepted group q-value; NULL when no group passed.",
                 ["is_contaminant"] = "The contaminant label IN THIS DATASET, from the database the "
@@ -1206,7 +1207,9 @@ public static partial class CatalogBuilder
             "`protein_groups` at 1% group-level FDR: anything not a decoy -- CONTAMINANTS ARE "
             + "INCLUDED, because the producer counts them and they are real measurements of real "
             + "molecules. Filter `target_decoy` yourself if you want them out. This is the table to "
-            + "query for protein-level identification; `protein_index.n_datasets_1pct` is looser.",
+            + "query for protein-level identification; `protein_index.n_datasets_1pct` is looser. A dataset whose "
+            + "protein groups are not included has no rows here, which is not \"no protein\": its "
+            + "`dataset_overview.n_protein_groups_1pct` is NULL.",
             new Dictionary<string, string>(StringComparer.Ordinal)),
         [DepositRecordsTable] = new(
             "One row per deposit whose PRIDE record the operator fetched (`datarepo pride`), keyed by the bare accession: "
@@ -2889,8 +2892,8 @@ public static partial class CatalogBuilder
                 : $"(SELECT c.n_psms_1pct FROM {psmCounts} c WHERE c.dataset_id = d.dataset_id)")} AS n_psms_1pct,
             (SELECT count(*) FROM peptidoforms_1pct pf
               WHERE pf.dataset_id = d.dataset_id) AS n_peptidoforms_1pct,
-            {ConfidenceRuleColumn}{PrecursorCountColumn}(SELECT count(*) FROM protein_groups_1pct pg
-              WHERE pg.dataset_id = d.dataset_id) AS n_protein_groups_1pct,
+            {ConfidenceRuleColumn}{PrecursorCountColumn}CASE WHEN d.dataset_id IN ({NoProteinGroupsSql}) THEN NULL ELSE (SELECT count(*) FROM protein_groups_1pct pg
+              WHERE pg.dataset_id = d.dataset_id) END AS n_protein_groups_1pct,
             {(psmCounts is null
                 ? "(SELECT count(*) FROM psms p WHERE p.dataset_id = d.dataset_id)"
                 : $"CASE WHEN {IsDiaSql} THEN NULL ELSE (SELECT c.n_psms_all FROM {psmCounts} c WHERE c.dataset_id = d.dataset_id) END")} AS n_psms_all,
@@ -2901,7 +2904,7 @@ public static partial class CatalogBuilder
         FROM datasets d
 ";
 
-    private const string ProteinDatasetsSelect = @"        WITH observed AS (
+    private const string ProteinDatasetsSelect = $@"        WITH observed AS (
             SELECT DISTINCT dataset_id, protein_accession, is_contaminant FROM proteins
         ),
         in_groups AS (
@@ -2917,7 +2920,7 @@ public static partial class CatalogBuilder
             o.dataset_id,
             o.protein_accession,
             o.is_contaminant,
-            count(DISTINCT g.protein_group_id) AS n_protein_groups,
+            CASE WHEN o.dataset_id IN ({NoProteinGroupsSql}) THEN NULL ELSE count(DISTINCT g.protein_group_id) END AS n_protein_groups,
             count(DISTINCT p.peptidoform_id)   AS n_peptidoforms,
             min(g.q_value)                     AS best_q_value
         FROM observed o
