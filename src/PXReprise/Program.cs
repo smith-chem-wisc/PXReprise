@@ -21,13 +21,14 @@ public static class Program
     public static async Task<int> Main(string[] argv) => await RunAsync(argv, Console.Out, CancellationToken.None);
 
     public static async Task<int> RunAsync(string[] argv, TextWriter stdout, CancellationToken ct,
-        Func<IProjectSearch>? searchFactory = null, Func<Census.IRankSource>? rankSource = null)
+        Func<IProjectSearch>? searchFactory = null, Func<Census.IRankSource>? rankSource = null, Func<Fetch.IMassiveFiles>? massiveFiles = null,
+        Func<Search.DiaLibrary.Predictors>? diaPredictors = null)
     {
         try
         {
             var args = new Arguments(argv, new HashSet<string>(StringComparer.Ordinal) { "queue", "write" });
             if (args.Words.Count == 0) throw new UsageException($"a verb is required: {string.Join(", ", Verbs)}");
-            object? data = await Dispatch(args, ct, searchFactory, rankSource).ConfigureAwait(false);
+            object? data = await Dispatch(args, ct, searchFactory, rankSource, massiveFiles, diaPredictors).ConfigureAwait(false);
             return Envelope.Ok(stdout, data);
         }
         catch (Exception e)
@@ -37,7 +38,8 @@ public static class Program
         }
     }
 
-    private static async Task<object?> Dispatch(Arguments args, CancellationToken ct, Func<IProjectSearch>? searchFactory, Func<Census.IRankSource>? rankSource = null)
+    private static async Task<object?> Dispatch(Arguments args, CancellationToken ct, Func<IProjectSearch>? searchFactory, Func<Census.IRankSource>? rankSource = null,
+        Func<Fetch.IMassiveFiles>? massiveFiles = null, Func<Search.DiaLibrary.Predictors>? diaPredictors = null)
     {
         switch (args.Words[0])
         {
@@ -292,7 +294,8 @@ public static class Program
             case "fetch":
             {
                 string accession = Positional(args, 1)[0];
-                args.AllowOnly("out", "machine", "pick", "max-files", "max-file-mb", "parallel", "attempts", "include", "exclude");
+                args.AllowOnly("out", "machine", "pick", "max-files", "max-file-mb", "parallel", "attempts", "include", "exclude", "repository");
+                string repository = FetchRepository(args.Option("repository"));
                 var select = FileSelection(args.Option("include"), args.Option("exclude"));
                 var machine = Machine.Load(args.Required("machine"));
                 var pick = ProfileLoader.ParseEnum<Fetch.Pick>("--pick", "pick", args.Option("pick") ?? "all");
@@ -305,6 +308,14 @@ public static class Program
                     Aspera: machine.AsperaAscp is { } ascp ? new Fetch.AsperaClient(ascp, machine.AsperaKey!, machine.AsperaAttempts, StartGap: TimeSpan.FromSeconds(10),
                         Stall: TimeSpan.FromMinutes(machine.FetchStallMinutes)) : null,
                     Https: Fetch.PrideHosts.Parse(machine.PrideHttps));
+                if (repository == "massive")
+                {
+                    // The MassIVE source (4b): a deposit MassIVE hosts, into the same folders and records. PRIDE's SHA-1s,
+                    // Aspera and Globus above are PRIDE's, and MassiveFetch does not use them.
+                    var fetched = await Fetch.MassiveFetch.RunAsync(request, massiveFiles?.Invoke() ?? new Fetch.MassiveFiles(), ct).ConfigureAwait(false);
+                    return new { accession, repository = Fetch.MassiveFetch.Repository, files = fetched["files"]!.AsArray().Count,
+                        manifest = Path.GetFullPath(Path.Combine(request.OutDir, "fetch_manifest.json")) };
+                }
                 using var client = new PrideArchiveClient();
                 var manifest = await Fetch.FetchStage.RunAsync(request, new Fetch.PrideFiles(client), ct).ConfigureAwait(false);
                 return new { accession, files = manifest["files"]!.AsArray().Count, manifest = Path.GetFullPath(Path.Combine(request.OutDir, "fetch_manifest.json")) };
@@ -334,7 +345,7 @@ public static class Program
             {
                 Positional(args, 0);
                 args.AllowOnly("spectra", "qc", "out", "organism", "profile", "profile-file", "profiles", "machine",
-                    "extra-db", "exclude", "run-date", "accession", "design", "condition-columns", "enriched", "probe-offsets");
+                    "extra-db", "exclude", "run-date", "accession", "design", "condition-columns", "enriched", "probe-offsets", "dia-library");
                 var profile = ResolveProfile(args);
                 if (args.Option("design") is { } given && !File.Exists(given)) throw new UsageException($"--design {given} does not exist");
                 // D84: a probe's measured precursor offsets, as the batch passes them to a profile with
@@ -352,7 +363,9 @@ public static class Program
                     CuratedDesign: args.Option("design"), DesignConditionColumns: args.Option("condition-columns") is null ? null : List(args.Option("condition-columns")),
                     // v0.4.45: a profile that reads each deposit's chemistry takes it from --design's SDRF here.
                     Chemistry: Search.SearchStage.ChemistryOutsideTheBatch(profile, args.Required("spectra"), args.Option("design")),
-                    LibraryRouteClasses: enriched.Count > 0 ? enriched : null, ProbePrecursorOffsets: probeOffsets);
+                    LibraryRouteClasses: enriched.Count > 0 ? enriched : null, ProbePrecursorOffsets: probeOffsets,
+                    // Decision 0072: the prepared .msl a DIA profile (dia@1) searches.
+                    DiaLibrary: args.Option("dia-library"));
                 return await Search.SearchStage.RunAsync(request, ct).ConfigureAwait(false);
             }
 
@@ -514,13 +527,30 @@ public static class Program
                 // 2026-11-11, with the machine's spectral_library_remote (the chains shared through the cloud):
                 //   pxreprise library pull <chain> --machine m.toml   fetch the cloud's newer versions and make the newest current
                 //   pxreprise library seed <chain> --machine m.toml   start the cloud's copy of a chain from this machine
+                // 2026-11-30 (PR-D2, design/PLAN_dia-1.md):
+                //   pxreprise library dia <chain> --machine m.toml --databases a.xml,b.xml --out <folder> [--version N]
+                //     [--dissociation HCD]   a DIA search's targets from the chain and the searches that built it
+                //     (Search/DiaLibrary.cs). It reads the chain, never writes it, and makes no decoys yet.
                 var rest = args.Words.Skip(1).ToList();
-                if (!(rest is ["list"] || rest is ["repair", _] || rest is ["pull", _] || rest is ["seed", _]))
-                    throw new UsageException("usage: pxreprise library list --machine m.toml, library repair <organism> --machine m.toml --reason \"...\" [--databases a.xml,b.xml] [--remove-deposits PXD1,PXD2], library pull <chain> --machine m.toml, or library seed <chain> --machine m.toml");
-                args.AllowOnly("machine", "reason", "databases", "profiles", "remove-deposits");
+                if (!(rest is ["list"] || rest is ["repair", _] || rest is ["pull", _] || rest is ["seed", _] || rest is ["dia", _]))
+                    throw new UsageException("usage: pxreprise library list --machine m.toml, library repair <organism> --machine m.toml --reason \"...\" [--databases a.xml,b.xml] [--remove-deposits PXD1,PXD2], library pull <chain> --machine m.toml, library seed <chain> --machine m.toml, or library dia <chain> --machine m.toml --databases a.xml,b.xml --out <folder> [--version N] [--dissociation HCD]");
+                args.AllowOnly("machine", "reason", "databases", "profiles", "remove-deposits", "out", "version", "dissociation");
                 var libMachine = Machine.Load(args.Required("machine"));
                 string root = libMachine.SpectralLibraryRoot;
                 if (rest[0] == "list") return Search.SpectralLibrary.List(root);
+                if (rest[0] == "dia")
+                {
+                    var diaDatabases = (args.Option("databases") ?? throw new UsageException("library dia needs --databases: the organism's target databases, which give an accession to a target its searches named none for"))
+                        .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                        .Select(x => Path.IsPathRooted(x) ? x : Path.Combine(libMachine.DatabaseDir, x)).ToList();
+                    int? diaVersion = args.Option("version") is { } vs
+                        ? int.TryParse(vs, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out int vn) && vn > 0 ? vn
+                            : throw new UsageException($"--version {vs}: a chain version is a positive whole number")
+                        : null;
+                    var predictors = diaPredictors?.Invoke() ?? Search.DiaLibrary.Koina(ct);
+                    return Search.DiaLibrary.FromRegistry(root, rest[1], diaVersion, diaDatabases, args.Required("out"),
+                        Search.DiaLibrary.ParseDissociation(args.Option("dissociation")), predictors, Console.Error);
+                }
                 using var libCloud = Search.LibraryCloud.Open(libMachine.SpectralLibraryRemote);
                 if (rest[0] is "pull" or "seed")
                 {
@@ -616,6 +646,15 @@ public static class Program
         }
         return offsets;
     }
+
+    /// <summary><c>fetch --repository</c>: where the deposit is hosted, <c>pride</c> (the default) or <c>massive</c>
+    /// (the MassIVE source, 4b). Anything else is a usage error, raised before the machine file is read.</summary>
+    internal static string FetchRepository(string? option) => (option ?? "pride").ToLowerInvariant() switch
+    {
+        "pride" => "pride",
+        "massive" => "massive",
+        _ => throw new UsageException($"--repository is pride (the default) or massive, not '{option}'"),
+    };
 
     /// <summary>
     /// <c>fetch --include / --exclude</c>: the raw files to download, as a question's <c>include_files</c> and

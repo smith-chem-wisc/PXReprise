@@ -28,7 +28,8 @@ namespace PXReprise.Differential;
 /// <see cref="IsobaricObservationTable.Build"/>, on the channels of <c>TmtDesign.txt</c>. Reporter values are passed as
 /// written: 0 is no value.</para>
 /// <para><b>Samples:</b> the design's condition is the only factor; the individual comes from
-/// <c>characteristics[individual]</c> of the SDRF the search wrote; the plex stays the isobaric batch; no strata, no
+/// <c>characteristics[individual]</c> of the SDRF the search wrote, or of the corrected SDRF (<c>--sdrf</c>) when one is
+/// given; the plex stays the isobaric batch; no strata, no
 /// covariates. A sample whose condition is <c>not available</c> or <c>not applicable</c> is left out first, and listed
 /// (until mzLib's follow-up does it, 155 step 4).</para>
 /// <para><b>Findings, not failures:</b> a search that cannot be analysed (one condition, no replicates, a design or request
@@ -103,7 +104,10 @@ public static class DifferentialStage
         string started = Now();
         searchDir = Path.GetFullPath(searchDir);
         string mm = Path.Combine(searchDir, "mm");
-        string task = (Directory.Exists(mm) ? Directory.EnumerateDirectories(mm, "Task*SearchTask").Order(StringComparer.Ordinal).LastOrDefault() : null)
+        // Decision 0072: a DIA search's tables are not DDA's, and their statistics are not built yet.
+        if (Search.DiaSearch.TaskFolder(mm) is { } diaTask)
+            throw new InvalidDataException($"{diaTask} is a DIA search's: its differential statistics are not built yet");
+        string task = Search.DiaSearch.DdaTaskFolders(mm).Order(StringComparer.Ordinal).LastOrDefault()
                       ?? throw new InvalidDataException($"no Task*SearchTask under {mm}: the search has not run");
         string searchProvFile = Path.Combine(searchDir, "provenance.json");
         if (!File.Exists(searchProvFile)) throw new InvalidDataException($"{searchProvFile} does not exist: not a finished search");
@@ -166,21 +170,35 @@ public static class DifferentialStage
     }
 
     /// <summary>
-    /// The channel design an isobaric search's corrected SDRF gives (155: a pooled standard written <c>pooled</c>), written by
-    /// mzLib's <see cref="SdrfIsobaricDesign"/> as the search's own was, and checked against the search's
-    /// <c>TmtDesign.txt</c>: every column but <c>Sample Type</c> must be equal, file by file and channel by channel.
-    /// MetaMorpheus normalizes nothing, so the sample type changes no search value (155), only which channels the
-    /// differential step reads as references.
+    /// The channel design an isobaric search's corrected SDRF gives, written by mzLib's <see cref="SdrfIsobaricDesign"/> as
+    /// the search's own was, and checked against the search's <c>TmtDesign.txt</c> by its keys: every (file, channel) of the
+    /// search must be in it, and nothing else. Every other column may change: the sample type (QuantProject 155: a pooled
+    /// standard written <c>pooled</c>), and the plex, sample name, condition, replicates and fraction (QuantProject 210,
+    /// PXR-T38: a search designed with one plex per file, regrouped into the deposit's plexes of fractions). The stage reads
+    /// each PSM's reporter values per file and groups channels into plexes itself, and MetaMorpheus normalizes nothing by
+    /// plex (155), so a (file, channel)'s stored values are the same whatever plex the design puts it in: the stage given the
+    /// corrected design computes what a search run with it would. A design that adds or leaves out a (file, channel) is not
+    /// covered by the stored values.
+    /// <para>The condition is built from <paramref name="conditionColumns"/>, the search's, when the corrected SDRF has every
+    /// one of them, so a correction of a curated design keeps its conditions. Otherwise, or when none is given (the caller
+    /// gives none for a search the engine's default designed: one group, <c>factor value[group]</c> = <c>all</c>), from the
+    /// corrected SDRF's own factor value columns, as mzLib chooses them (AGING-D19: age, treatment).</para>
     /// </summary>
-    /// <returns>The rows to analyse: the search's own, with the corrected SDRF's sample types.</returns>
-    /// <exception cref="UsageException">The SDRF gives no design, or a design that differs beyond the sample type.</exception>
-    internal static List<TmtRow> CorrectedDesign(string correctedSdrf, IReadOnlyList<TmtRow> searchRows, string kit,
-        IReadOnlyList<string>? conditionColumns, string writeTo)
+    /// <returns>The rows to analyse: the corrected design's, under the search's file names and in the search's order; per
+    /// column, how many (file, channel)s the correction changed; and the columns the condition was built from, with where
+    /// they came from (<c>search</c> or <c>corrected_sdrf</c>).</returns>
+    /// <exception cref="UsageException">The SDRF gives no design, or a design that adds or leaves out a (file, channel).</exception>
+    internal static (List<TmtRow> Rows, SortedDictionary<string, int> Changed, IReadOnlyList<string> ConditionColumns, string ConditionSource)
+        CorrectedDesign(string correctedSdrf, IReadOnlyList<TmtRow> searchRows, string kit, IReadOnlyList<string>? conditionColumns, string writeTo)
     {
         // The SDRF names the raw files; the search's design names the calibrated ones it read.
         var searched = searchRows.Select(r => Normalize(r.File)).Distinct(StringComparer.OrdinalIgnoreCase).Select(s => s + ".raw").ToList();
         string none = Path.Combine(Path.GetDirectoryName(writeTo)!, "no-deposit-sdrfs");
-        var d = Search.DesignStage.FindIsobaric(none, searched, correctedSdrf, conditionColumns, kit, out var rec);
+        // Run has checked that the file exists.
+        var header = string.Concat(File.ReadLines(correctedSdrf).Take(1)).TrimStart('﻿').TrimEnd('\r').Split('\t')
+            .Select(h => h.Trim()).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        bool searchs = conditionColumns is { Count: > 0 } && conditionColumns.All(header.Contains);
+        var d = Search.DesignStage.FindIsobaric(none, searched, correctedSdrf, searchs ? conditionColumns : null, kit, out var rec);
         if (d is null)
             throw new UsageException($"--sdrf {correctedSdrf} gives no channel design: "
                 + string.Join(" | ", rec["sdrfs_refused"]?.AsArray().SelectMany(x => x!["refusals"]!.AsArray()).Select(x => x!.GetValue<string>()) ?? []));
@@ -190,26 +208,32 @@ public static class DifferentialStage
 
         string Key(TmtRow r) => $"{Normalize(r.File)}\t{r.Channel}";
         var byKey = corrected.ToDictionary(Key, StringComparer.OrdinalIgnoreCase);
-        var differences = new List<string>();
+        var searchKeys = searchRows.Select(Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var notCovered = searchRows.Where(s => !byKey.ContainsKey(Key(s)))
+            .Select(s => $"{Path.GetFileName(s.File)} channel {s.Channel}: not in the corrected design")
+            .Concat(corrected.Where(c => !searchKeys.Contains(Key(c))).Select(c => $"{Path.GetFileName(c.File)} channel {c.Channel}: not in the search's design"))
+            .ToList();
+        if (notCovered.Count > 0)
+            throw new UsageException($"--sdrf {correctedSdrf} does not name this search's files and channels, so the stored values do not cover its design: "
+                + string.Join("; ", notCovered.Take(5)) + (notCovered.Count > 5 ? $"; and {notCovered.Count - 5} more" : ""));
+
+        var changed = new SortedDictionary<string, int>(StringComparer.Ordinal);
         foreach (var s in searchRows)
         {
-            if (!byKey.TryGetValue(Key(s), out var c)) { differences.Add($"{Path.GetFileName(s.File)} channel {s.Channel}: not in the corrected design"); continue; }
-            foreach (var (name, a, b) in new[]
+            var c = byKey[Key(s)];
+            foreach (var (name, same) in new[]
                      {
-                         ("Plex", s.Plex, c.Plex), ("Sample Name", s.SampleName, c.SampleName), ("Condition", s.Condition, c.Condition),
-                         ("Biological Replicate", s.Biorep.ToString(CultureInfo.InvariantCulture), c.Biorep.ToString(CultureInfo.InvariantCulture)),
-                         ("Fraction", s.Fraction.ToString(CultureInfo.InvariantCulture), c.Fraction.ToString(CultureInfo.InvariantCulture)),
-                         ("Technical Replicate", s.Techrep.ToString(CultureInfo.InvariantCulture), c.Techrep.ToString(CultureInfo.InvariantCulture)),
+                         ("Plex", string.Equals(s.Plex, c.Plex, StringComparison.Ordinal)),
+                         ("Sample Name", string.Equals(s.SampleName, c.SampleName, StringComparison.Ordinal)),
+                         ("Condition", string.Equals(s.Condition, c.Condition, StringComparison.Ordinal)),
+                         ("Biological Replicate", s.Biorep == c.Biorep), ("Fraction", s.Fraction == c.Fraction),
+                         ("Technical Replicate", s.Techrep == c.Techrep),
+                         ("Sample Type", ParseType(writeTo, s.SampleType) == ParseType(writeTo, c.SampleType)),
                      })
-                if (!string.Equals(a, b, StringComparison.Ordinal))
-                    differences.Add($"{Path.GetFileName(s.File)} channel {s.Channel}: {name} '{a}' in the search, '{b}' corrected");
+                if (!same) changed[name] = changed.GetValueOrDefault(name) + 1;
         }
-        var searchKeys = searchRows.Select(Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        differences.AddRange(corrected.Where(c => !searchKeys.Contains(Key(c))).Select(c => $"{Path.GetFileName(c.File)} channel {c.Channel}: not in the search's design"));
-        if (differences.Count > 0)
-            throw new UsageException($"--sdrf {correctedSdrf} changes more than the Sample Type, so it is not this search's design: "
-                + string.Join("; ", differences.Take(5)) + (differences.Count > 5 ? $"; and {differences.Count - 5} more" : ""));
-        return searchRows.Select(s => s with { SampleType = byKey[Key(s)].SampleType }).ToList();
+        return (searchRows.Select(s => byKey[Key(s)] with { File = s.File }).ToList(), changed, d.ConditionColumns.ToList(),
+            searchs ? "search" : "corrected_sdrf");
     }
 
     /// <summary>A table's file cell without its folder, whichever separator it was written with (CI runs on Linux).</summary>
@@ -400,7 +424,11 @@ public static class DifferentialStage
         public JsonObject IndividualsRecord { get; private set; } = new() { ["source"] = null };
         public bool? MatchBetweenRuns { get; private set; }
         private bool _individualsUsed;
+        /// <summary>The corrected SDRF the individuals are read from; null reads the SDRF the search wrote.</summary>
+        private string? _individualsSdrf;
         public Dictionary<string, FileEntry> Inputs { get; } = new(StringComparer.Ordinal);
+
+        private static int Plexes(IEnumerable<TmtRow> rows) => rows.Select(r => r.Plex).Distinct(StringComparer.OrdinalIgnoreCase).Count();
 
         private static readonly DesignSpec Spec = new() { Factors = new[] { new FactorSpec(AnalysisSample.ConditionFactor) } };
 
@@ -474,14 +502,27 @@ public static class DifferentialStage
             if (correctedSdrf is not null)
             {
                 string written = Path.Combine(outDir, CorrectedDesignFileName);
-                var columns = searchProv["experimental_design"]?["condition_columns"]?.AsArray().Select(x => x!.GetValue<string>()).ToList();
-                rows = CorrectedDesign(correctedSdrf, rows, kit, columns, written);
+                // The engine's default design puts every channel in one group: its column says nothing of the deposit, so a
+                // corrected SDRF of a default-designed search builds its condition from its own factors (AGING-D19).
+                var columns = searchProv["experimental_design"]?["source"]?.GetValue<string>() == Search.DesignStage.DefaultSource ? null
+                    : searchProv["experimental_design"]?["condition_columns"]?.AsArray().Select(x => x!.GetValue<string>()).ToList();
+                int searchPlexes = Plexes(rows);
+                (rows, var changed, var conditionColumns, string conditionSource) = CorrectedDesign(correctedSdrf, rows, kit, columns, written);
+                // The corrected SDRF is the design analysed, so it names the individuals too (210: Keele's 20 mice, each in
+                // every tissue's plex).
+                _individualsSdrf = Path.GetFullPath(correctedSdrf);
                 Corrected = new JsonObject
                 {
                     ["sdrf"] = Path.GetFullPath(correctedSdrf), ["sdrf_sha256"] = Input(correctedSdrf).Sha256,
                     ["design"] = written, ["design_sha256"] = RunRecord.Entry(written).Sha256,
                     ["references"] = new JsonArray(rows.Where(r => ParseType(written, r.SampleType) == ChannelType.Reference)
                         .Select(r => (JsonNode?)$"{Normalize(r.File)} {r.Channel}").ToArray()),
+                    // 210: which columns the correction changed, in how many (file, channel)s, and the plexes before and after.
+                    ["changed"] = new JsonObject(changed.Select(kv => KeyValuePair.Create(kv.Key, (JsonNode?)kv.Value))),
+                    ["plexes"] = new JsonObject { ["search"] = searchPlexes, ["corrected"] = Plexes(rows) },
+                    // The columns the condition was built from: the search's, or the corrected SDRF's own when it lacks them.
+                    ["condition_columns"] = new JsonArray(conditionColumns.Select(c => (JsonNode?)c).ToArray()),
+                    ["condition_columns_from"] = conditionSource,
                 };
                 inputs.Add(Role("corrected_sdrf", correctedSdrf));
             }
@@ -515,7 +556,7 @@ public static class DifferentialStage
                     }).ToArray()),
                 });
             inputs.AddRange(new[] { Role("isobaric_raw_quant", raw), Role("psms", psmsFile), Role("protein_groups", groupsFile) });
-            if (_individualsUsed) inputs.Add(Role("written_sdrf", Path.Combine(task, "experiment.sdrf.tsv")));
+            if (_individualsUsed && _individualsSdrf is null) inputs.Add(Role("written_sdrf", Path.Combine(task, "experiment.sdrf.tsv")));
             IsobaricObservationTable table;
             try { table = IsobaricObservationTable.Build(design, psms, groups); }
             catch (ArgumentException e) { throw new InvalidDataException($"{raw} does not fit {Path.GetFileName(designFile)}: {e.Message}", e); }
@@ -573,14 +614,16 @@ public static class DifferentialStage
         }
 
         /// <summary>
-        /// Each sample's individual from <c>characteristics[individual]</c> of the SDRF the search wrote, joined by file (and,
-        /// isobaric, channel). Null when the SDRF names none. A sample with two, or a deposit naming some samples' and not
-        /// others', is refused: the runner takes an individual on every sample or none.
+        /// Each sample's individual from <c>characteristics[individual]</c> of the SDRF the search wrote, or of the corrected
+        /// SDRF when the stage was given one (210), joined by file (and, isobaric, channel). Null when the SDRF names none. A
+        /// sample with two, or a deposit naming some samples' and not others', is refused: the runner takes an individual on
+        /// every sample or none.
         /// </summary>
         private Dictionary<string, string>? Individuals(IReadOnlyList<ISampleInfo> entries, IsobaricMassTag? tag)
         {
             bool isobaric = tag is not null;
-            string sdrf = Path.Combine(task, "experiment.sdrf.tsv");
+            string sdrf = _individualsSdrf ?? Path.Combine(task, "experiment.sdrf.tsv");
+            string source = _individualsSdrf is null ? "written_sdrf" : "corrected_sdrf";
             if (!File.Exists(sdrf)) { IndividualsRecord = new JsonObject { ["source"] = null, ["reason"] = "the search wrote no SDRF" }; return null; }
             var lines = File.ReadAllLines(sdrf).Where(l => l.Length > 0).Select(l => l.Split('\t')).ToList();
             int Col(string name) => Array.FindIndex(lines[0], h => h.Trim().Equals(name, StringComparison.OrdinalIgnoreCase));
@@ -606,7 +649,7 @@ public static class DifferentialStage
                 string key = Normalize(e.FullFilePathWithExtension) + (e is IsobaricQuantSampleInfo c ? "\t" + c.ChannelLabel : "");
                 if (byKey.TryGetValue(key, out var found)) set.UnionWith(found);
             }
-            IndividualsRecord = new JsonObject { ["source"] = "written_sdrf", ["sdrf"] = sdrf, ["column"] = "characteristics[individual]" };
+            IndividualsRecord = new JsonObject { ["source"] = source, ["sdrf"] = sdrf, ["column"] = "characteristics[individual]" };
             if (bySample.Values.All(s => s.Count == 0)) { IndividualsRecord["source"] = null; IndividualsRecord["reason"] = "every individual is not available"; return null; }
             if (bySample.FirstOrDefault(kv => kv.Value.Count > 1) is { Key: not null } two)
                 throw new StageRefusal("individual_conflict", $"sample {two.Key} is individual {string.Join(" and ", two.Value.Order(StringComparer.Ordinal))} in different runs; every run of one sample must give one individual");

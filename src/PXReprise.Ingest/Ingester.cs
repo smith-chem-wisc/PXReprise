@@ -36,7 +36,7 @@ public sealed record IngestResult(
 /// the provenance decides how its numbers are read; only then are the result files parsed. Nothing is inferred
 /// from directory names, and nothing the producer marked unfit is loaded. Ported from <c>ingest.py</c>.
 /// </remarks>
-public static class Ingester
+public static partial class Ingester
 {
     /// <summary>The ingest path a <see cref="IngestRules.Python0320"/> run hashes into its ids: marked, never a release.</summary>
     public const string Python0320ParityPath = "parity-python-0.32.0";
@@ -343,7 +343,8 @@ public static class Ingester
         // A file the search left out is not a run, so a run map or SDRF assay naming it is dropped with it rather
         // than refused: both were written about the deposit, before the search chose.
         var excludedStems = excluded.Select(Path.GetFileNameWithoutExtension).ToHashSet(StringComparer.Ordinal);
-        if (sdrfChoice.ChosenBy == "operator_sdrf")
+        // An isobaric search's operator SDRF is checked against its TmtDesign.txt once that is read (below).
+        if (sdrfChoice.ChosenBy == "operator_sdrf" && !(rules == IngestRules.Current && Isobaric.Wrote(resultsDir)))
             CheckOperatorSdrf(sdrf, sdrfPath!, runRows, resultsDir, datasetId, log, rules);
         var enrichmentMixed = Runs.AssignEnrichment(
             runRows, datasetId, entry.Enrichment, entry.MixedEnrichment,
@@ -431,6 +432,8 @@ public static class Ingester
             writer.AddDeclaration("isobaric_reader", Isobaric.ReaderVersion);
             writer.AddSource(designPath, "isobaric_design", Isobaric.DesignFileName);
             isobaric = Isobaric.ReadDesign(designPath, datasetId, reagent, runNames, log);
+            if (sdrfChoice.ChosenBy == "operator_sdrf")
+                Isobaric.CheckOperatorSdrf(isobaric, datasetId, sdrf.Assays, Path.GetFileName(sdrfPath!));
             int fromSdrf;
             (assays, samples, characteristics, fromSdrf) = Isobaric.PlaceAssays(isobaric, datasetId, assays, samples, characteristics, DatasetEntry.Text(entry.Organism));
             findings.AddRange(IsobaricDesignFindings(isobaric, fromSdrf, sdrfPath is not null, entry.LabellingPlex, datasetId));
@@ -474,6 +477,21 @@ public static class Ingester
                 "The deposited SDRF carries no biological annotation: organism part, cell "
                 + "type, disease and individual are all absent. Sample-level questions cannot "
                 + "be answered for this dataset until it is curated."));
+        }
+
+        // --- a DIA library search: its own tables and its own rule (schema 0.0.18, G158 (b)) ------------------
+        // The ingest routes on the entry's acquisition, and refuses a folder that disagrees with it.
+        if (rules == IngestRules.Current)
+        {
+            var declaredDia = string.Equals(DatasetEntry.Text(entry.Acquisition), "DIA", StringComparison.Ordinal);
+            if (declaredDia != Dia.Wrote(resultsDir))
+                throw new IngestException(declaredDia
+                    ? $"{datasetId}: the manifest says acquisition DIA, and {resultsDir} holds no {Dia.PrecursorFile}. Name the DIA task's folder as the entry's search_results."
+                    : $"{datasetId}: {resultsDir} holds a DIA library search's {Dia.PrecursorFile}, and the manifest says acquisition {S(entry.Acquisition)}. A DIA search is read only as DIA.");
+            if (declaredDia)
+                return IngestDia(new DiaContext(manifest, entry, writer, log, datasetId, runDir, searchDir, resultsDir, searchProvenance,
+                    searchProvenanceSha256, searchNamespace, provenanceRows, findings, metrics, registry, settings, proforma, runRows,
+                    samples, characteristics, assays, sdrfStatus, sdrf, runNames, engineVersion, enrichmentMixed, overwrite));
         }
 
         // --- identifications ------------------------------------------------------------------------------
@@ -552,7 +570,8 @@ public static class Ingester
         var tc = SearchParams.TcAmbiguity(taskFiles, rules);
         if (rules == IngestRules.Current) sequences.KeepSearched(tc);
         var unplaced = new OrderedDictionary<string, long>(StringComparer.Ordinal);
-        var ptmSites = Identifications.PtmSiteRows(psmColumns, datasetId, proforma, sequences, unplaced);
+        // PXR-R86 (schema 0.0.18): a PSM places sites when it passes the search's own rule, as the search accepted it.
+        var ptmSites = Identifications.PtmSiteRows(psmColumns, datasetId, proforma, sequences, unplaced, rule: rule);
         var siteCheck = Identifications.VerifySiteResidues(ptmSites, sequences);
         if (rules == IngestRules.Current) Identifications.AddSequenceWindows(ptmSites, sequences);
 

@@ -45,7 +45,7 @@ public static partial class CatalogBuilder
     private static void SelectPtmQtl(string store, IReadOnlyList<BundleRef> bundles, List<ArtefactRef> chosen, List<CatalogCheck> checks)
     {
         var byBundle = bundles.ToDictionary(b => b.BundleId, StringComparer.Ordinal);
-        List<ArtefactRef> Current(string engine) => Runner.DiscoverArtefacts(store, engine).Where(a => a.SchemaVersion == SchemaContract.Version).ToList();
+        List<ArtefactRef> Current(string engine) => Runner.ServedArtefacts(Runner.DiscoverArtefacts(store, engine)).Served;
 
         var pairs = new List<ArtefactRef>();
         foreach (var group in Current(Runner.PtmQtlSitePairs).Where(a => byBundle.ContainsKey(a.Inputs.GetValueOrDefault("bundle") ?? ""))

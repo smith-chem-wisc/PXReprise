@@ -122,6 +122,332 @@ public class BatchRunnerTests
         return (new BatchRunner(question, Profiles, machine, files, search, "2026-09-28") { Sha1Source = NoSha1 }, search, files, dir);
     }
 
+    // D95, D100 (the user, 2026-11-26: "add the reagent probe to the worker when the cysteine count is suspicious"): a probe
+    // whose cysteines are suspicious runs the reagent probe on the same files. The reagent it names (iodoethanol, which the
+    // words left as the default carbamidomethyl, as on PXD057499) is recorded in the state, which a worker's package carries,
+    // and is the chemistry the search uses.
+    private const string ReagentAcc = "PXD057499";
+
+    /// <summary>The probe's PSMs: <paramref name="withoutC"/> peptides without C and <paramref name="withC"/> with one.</summary>
+    private static string ProbePsms(int withoutC, int withC) => ProbeSearchTests.Psms(
+        Enumerable.Range(0, withoutC).Select(i => ProbeSearchTests.Row("r1", "PEPTIDEK" + new string('A', i)))
+            .Concat(Enumerable.Range(0, withC).Select(i => ProbeSearchTests.Row("r1", "PEPCK" + new string('A', i)))));
+
+    /// <summary>The reagent probe's PSMs: one C each, carrying ethanolyl, NBF or nothing.</summary>
+    private static string ReagentPsms(int ethanolyl, int nbf, int free)
+    {
+        string Mod(string unimod) => ChemistryDetector.MetaMorpheusModId(unimod, 'C')!.Replace('\t', ':');
+        var forms = Enumerable.Repeat(Mod("UNIMOD:278"), ethanolyl).Concat(Enumerable.Repeat(Mod("UNIMOD:2079"), nbf)).Concat(Enumerable.Repeat((string?)null, free).Select(x => x!));
+        return ProbeSearchTests.Psms(forms.Select((m, i) => ProbeSearchTests.Row("r1", "PEPCK" + new string('A', i % 9),
+            full: m is null ? null : $"PEPC[{m}]K{new string('A', i % 9)}")));
+    }
+
+    /// <summary>
+    /// ProbeSearchAsync on one Orbitrap file of <see cref="ReagentAcc"/>, read as the default carbamidomethyl, with a search
+    /// that answers the probe with <paramref name="probe"/> and the reagent probe with <paramref name="reagent"/>.
+    /// </summary>
+    private static async Task<(BatchRunner Runner, string Dir, List<string> Searched, JsonNode Entry)> ProbeWithTheReagentProbe(string probe, string reagent, string extraQuestion = "")
+    {
+        string dir = TestSupport.TempDir();
+        var question = QuestionLoader.Load(TestSupport.WriteFile(dir, "question.toml",
+            TestSupport.MinimalQuestion + "\n[batch]\nrun_root = \"runs\"\nstate_dir = \"state\"\nqueue = \"queue.json\"\n" + extraQuestion));
+        var machine = Machine.Load(TestSupport.WriteFile(dir, "machine.toml", $"work_root = '{dir}'\nmin_free_gb = 0\n[metamorpheus]\n\"1.1.16\" = 'C:/nowhere/CMD.exe'\n"));
+        var searched = new List<string>();
+        var runner = new BatchRunner(question, Profiles, machine, new FakeFiles(), new FakeSearch(), "2026-11-26")
+        {
+            Sha1Source = NoSha1,
+            ProbePanelAccessions = (p, m) => new HashSet<string>(),
+            ProbeSearchRunner = (p, m, spectra, chem, fr, outDir, ct) =>
+            {
+                searched.Add(chem!.Alkylation.Source);
+                return Task.FromResult(chem.Alkylation.Source == "cysteine_probe" ? reagent : probe);
+            },
+        };
+        const string acc = ReagentAcc;
+        string spectra = Path.Combine(dir, "runs", acc, "02_fetch", "spectra");
+        Directory.CreateDirectory(spectra);
+        File.WriteAllText(Path.Combine(spectra, "r1.raw"), "raw");
+        var qc = new JsonObject { ["r1.raw"] = new JsonObject { ["fragmentation"] = new JsonObject { ["dissociation_type"] = "HCD", ["low_res"] = false, ["evidence"] = "Orbitrap MS2" } } };
+        var words = new DepositChemistry(new("trypsin", ChemistrySource.Default), null, new("Carbamidomethyl", ChemistrySource.Default),
+            [new CysMod("Carbamidomethyl", "UNIMOD:4", true)], new("label-free", ChemistrySource.Default), null);
+        var acq = new Acquisition(AcquisitionMode.Dda, Labelling.LabelFree, InstrumentClass.OrbitrapHcdOnly, "none", new Dictionary<string, int> { [".raw"] = 1 }, null);
+
+        await runner.ProbeSearchAsync(new QueueEntry(acc, "t", "mouse"), Profiles["label-free-dda@16"], acq, words, qc, new ExperimentRecord(acc), CancellationToken.None);
+        return (runner, dir, searched, runner.State()["datasets"]![acc]!);
+    }
+
+    [Test]
+    public async Task ASuspiciousProbeRunsTheReagentProbe_AndTheReagentItNamesIsRecordedForTheSearch()
+    {
+        const string acc = ReagentAcc;
+        var (runner, dir, searched, entry) = await ProbeWithTheReagentProbe(ProbePsms(40, 2), ReagentPsms(110, 0, 10));
+        Assert.Multiple(() =>
+        {
+            Assert.That(runner.CachedChemistry(acc)!.Alkylation.Source, Is.EqualTo(ChemistrySource.ProbeSpectra), "the chemistry the search takes");
+            Assert.That(runner.CachedChemistry(acc)!.CysMods.Select(m => (m.Name, m.Fixed)), Is.EqualTo(new[] { ("Ethanolyl", false) }));
+            Assert.That(searched, Is.EqualTo(new[] { "default", "cysteine_probe" }), "the probe, then the reagent probe");
+            Assert.That(entry[Qc.ReagentProbe.StateKey]!["verdict"]!.GetValue<string>(), Is.EqualTo(Qc.ReagentProbe.Reagent));
+            Assert.That(entry[Qc.ReagentProbe.StateKey]!["family"]!.GetValue<string>(), Is.EqualTo("ethanolyl"));
+            Assert.That(entry[Qc.ReagentProbe.AlkylationKey]!["value"]!.GetValue<string>(), Is.EqualTo("Ethanolyl"));
+            Assert.That(entry[Qc.ReagentProbe.AlkylationKey]!["cys_mods"]![0]!["fixed"]!.GetValue<bool>(), Is.False, "110 of 120: variable");
+            Assert.That(File.Exists(Path.Combine(dir, "runs", acc, "02d_reagent_probe", "reagent_probe.json")), Is.True);
+            Assert.That(File.ReadAllText(Path.Combine(dir, "state", "batch.log")), Does.Contain($"{acc} REAGENT PROBE (reagent): 120 cysteines counted"));
+        });
+    }
+
+    [Test]
+    public async Task AProbeWhoseCysteinesLookNormalRunsNoReagentProbe()
+    {
+        var (runner, _, searched, entry) = await ProbeWithTheReagentProbe(ProbePsms(30, 10), ReagentPsms(110, 0, 10));
+        Assert.Multiple(() =>
+        {
+            Assert.That(searched, Is.EqualTo(new[] { "default" }), "25% of the probe's peptides carry C");
+            Assert.That(entry[Qc.ReagentProbe.StateKey], Is.Null);
+            Assert.That(runner.CachedChemistry(ReagentAcc), Is.Null, "nothing to change: the search reads the chemistry as before");
+        });
+    }
+
+    [Test]
+    public async Task AMixedCallIsRecordedAndChangesNothing()
+    {
+        var (runner, dir, _, entry) = await ProbeWithTheReagentProbe(ProbePsms(40, 2), ReagentPsms(60, 55, 5));
+        Assert.Multiple(() =>
+        {
+            Assert.That(entry[Qc.ReagentProbe.StateKey]!["verdict"]!.GetValue<string>(), Is.EqualTo(Qc.ReagentProbe.Mixed));
+            Assert.That(entry[Qc.ReagentProbe.AlkylationKey], Is.Null);
+            Assert.That(runner.CachedChemistry(ReagentAcc), Is.Null);
+            Assert.That(File.ReadAllText(Path.Combine(dir, "state", "batch.log")), Does.Contain($"{ReagentAcc} REAGENT PROBE (mixed):"));
+        });
+    }
+
+    // G143 (the user, 2026-11-27: "it could run three separate 1 file runs ... we don't need the three together
+    // necesseraily"): each probe file is searched on its own, so a file that fails or runs out of time loses only itself.
+    // PXD031710's three ion-trap probe files ran out of time together at 240 min on 2026-11-05.
+    private const string PerFileAcc = "PXD031710";
+
+    /// <summary>One probe file's PSMs: 45 peptides without C and 15 with one (25%, so the reagent probe stays out).</summary>
+    private static string FilePsms(string run) => ProbeSearchTests.Psms(
+        Enumerable.Range(0, 45).Select(i => ProbeSearchTests.Row(run, "PEPTIDEK" + new string('A', i)))
+            .Concat(Enumerable.Range(0, 15).Select(i => ProbeSearchTests.Row(run, "PEPCK" + new string('A', i)))));
+
+    /// <summary>The fake probe search of <see cref="PerFileRunner"/>: how it answers a file (by its name without extension),
+    /// and every call's spectra and output folder.</summary>
+    private sealed class FileSearch
+    {
+        public Func<string, string> Answer = FilePsms;
+        public readonly List<(string[] Spectra, string OutDir)> Calls = new();
+    }
+
+    /// <summary>The chemistry <see cref="ProbeThreeFiles"/> probes with: one object, so a head start under it serves the probe.</summary>
+    private static readonly DepositChemistry PerFileWords = new(new("trypsin", ChemistrySource.Default), null, new("Carbamidomethyl", ChemistrySource.Default),
+        [new CysMod("Carbamidomethyl", "UNIMOD:4", true)], new("label-free", ChemistrySource.Default), null);
+
+    /// <summary>A runner with three Orbitrap probe files, r1 to r3, of <see cref="PerFileAcc"/>, and a fake probe search.</summary>
+    private static (BatchRunner Runner, string Dir, FileSearch Search) PerFileRunner(
+        Func<string, Profile, (bool, IReadOnlyDictionary<string, Qc.FragmentationCall>?)>? headStartQc = null)
+    {
+        string dir = TestSupport.TempDir();
+        var question = QuestionLoader.Load(TestSupport.WriteFile(dir, "question.toml",
+            TestSupport.MinimalQuestion + "\n[batch]\nrun_root = \"runs\"\nstate_dir = \"state\"\nqueue = \"queue.json\"\n"));
+        var machine = Machine.Load(TestSupport.WriteFile(dir, "machine.toml", $"work_root = '{dir}'\nmin_free_gb = 0\n[metamorpheus]\n\"1.1.16\" = 'C:/nowhere/CMD.exe'\n"));
+        var search = new FileSearch();
+        var runner = new BatchRunner(question, Profiles, machine, new FakeFiles(), new FakeSearch(), "2026-11-27")
+        {
+            Sha1Source = NoSha1,
+            ProbePanelAccessions = (p, m) => new HashSet<string>(),
+            ProbeSearchRunner = (p, m, spectra, chem, fr, outDir, ct) =>
+            {
+                lock (search.Calls) search.Calls.Add((spectra.Select(s => Path.GetFileName(s)).ToArray(), outDir));
+                return Task.FromResult(search.Answer(Path.GetFileNameWithoutExtension(spectra.Single())));
+            },
+            HeadStartQcForTest = headStartQc,
+        };
+        string spectraDir = Path.Combine(dir, "runs", PerFileAcc, "02_fetch", "spectra");
+        Directory.CreateDirectory(spectraDir);
+        foreach (string r in new[] { "r1", "r2", "r3" }) File.WriteAllText(Path.Combine(spectraDir, r + ".raw"), "raw");
+        return (runner, dir, search);
+    }
+
+    /// <summary>ProbeSearchAsync on <see cref="PerFileRunner"/>'s three files: whether the deposit went on, its state entry and
+    /// batch.log.</summary>
+    private static async Task<(bool Continued, JsonNode Entry, string Log)> ProbeThreeFiles(BatchRunner runner, string dir)
+    {
+        var qc = new JsonObject();
+        foreach (string r in new[] { "r1", "r2", "r3" })
+            qc[r + ".raw"] = new JsonObject { ["fragmentation"] = new JsonObject { ["dissociation_type"] = "HCD", ["low_res"] = false, ["evidence"] = "Orbitrap MS2" } };
+        var acq = new Acquisition(AcquisitionMode.Dda, Labelling.LabelFree, InstrumentClass.OrbitrapHcdOnly, "none", new Dictionary<string, int> { [".raw"] = 3 }, null);
+        bool continued = await runner.ProbeSearchAsync(new QueueEntry(PerFileAcc, "t", "mouse"), Profiles["label-free-dda@16"], acq, PerFileWords, qc,
+            new ExperimentRecord(PerFileAcc), CancellationToken.None);
+        return (continued, runner.State()["datasets"]![PerFileAcc]!, File.ReadAllText(Path.Combine(dir, "state", "batch.log")));
+    }
+
+    [Test]
+    public async Task EachProbeFileIsSearchedOnItsOwn_AndTheRunsAreTheUnionOfTheirs()
+    {
+        var (runner, dir, search) = PerFileRunner();
+        var (continued, entry, log) = await ProbeThreeFiles(runner, dir);
+        Assert.Multiple(() =>
+        {
+            Assert.That(continued, Is.True, "60 PSMs a run, a quarter with C: nothing parks");
+            Assert.That(search.Calls.Select(c => c.Spectra), Is.EqualTo(new[] { new[] { "r1.raw" }, new[] { "r2.raw" }, new[] { "r3.raw" } }), "one search per file, in order");
+            Assert.That(search.Calls.Select(c => Path.GetFileName(c.OutDir)), Is.EqualTo(new[] { "r1", "r2", "r3" }), "each into its own folder");
+            Assert.That(search.Calls.Select(c => Path.GetFileName(Path.GetDirectoryName(c.OutDir))).Distinct(), Is.EqualTo(new[] { "02c_probe_search" }));
+            Assert.That(entry[BatchRunner.ProbeUnfinishedKey], Is.Null, "every file finished");
+            Assert.That(log, Does.Contain($"{PerFileAcc} PROBE SEARCH file 1 of 3 (r1.raw): 60 PSMs at 1% in "));
+            Assert.That(log, Does.Contain($"{PerFileAcc} PROBE SEARCH file 3 of 3 (r3.raw): 60 PSMs at 1% in "));
+            Assert.That(log, Does.Contain("r1: psms=60").And.Contain("r2: psms=60").And.Contain("r3: psms=60"), "the summary holds every file's run");
+            Assert.That(log, Does.Not.Contain("judged on"));
+        });
+    }
+
+    [Test]
+    public async Task AFileWhoseSearchFailsLosesOnlyItself_AndAFullProbeLaterClearsItsName()
+    {
+        var (runner, dir, search) = PerFileRunner();
+        search.Answer = run => run == "r2" ? throw new InvalidOperationException("the probe search did not finish (exit 1)") : FilePsms(run);
+        var (continued, entry, log) = await ProbeThreeFiles(runner, dir);
+        Assert.Multiple(() =>
+        {
+            Assert.That(continued, Is.True);
+            Assert.That(search.Calls.Select(c => c.Spectra.Single()), Is.EqualTo(new[] { "r1.raw", "r2.raw", "r3.raw" }), "a failure is not a timeout: r3 is still searched");
+            Assert.That(entry[BatchRunner.ProbeUnfinishedKey]!.AsArray().Select(n => n!.GetValue<string>()).Single(),
+                Does.StartWith("r2.raw: failed after ").And.Contain("InvalidOperationException: the probe search did not finish (exit 1)"));
+            Assert.That(log, Does.Contain($"{PerFileAcc} PROBE SEARCH file 2 of 3 (r2.raw) FAILED after "));
+            Assert.That(log, Does.Contain($"{PerFileAcc} PROBE SEARCH judged on 2 of 3 probe file(s); not finished: r2.raw: failed"));
+            Assert.That(log, Does.Contain("r1: psms=60").And.Contain("r3: psms=60").And.Not.Contain("r2: psms="));
+        });
+
+        search.Answer = FilePsms;
+        var (again, entryAgain, _) = await ProbeThreeFiles(runner, dir);
+        Assert.That(again, Is.True);
+        Assert.That(entryAgain[BatchRunner.ProbeUnfinishedKey], Is.Null, "a re-probe whose every file finished clears the name");
+    }
+
+    [Test]
+    public async Task AFileThatRunsOutOfTimeEndsTheSearching_AndTheProbeIsJudgedOnWhatFinished()
+    {
+        var (runner, dir, search) = PerFileRunner();
+        search.Answer = run => run == "r2" ? throw new TimeoutException("the probe search did not finish (exit -1, timed out)") : FilePsms(run);
+        var (continued, entry, log) = await ProbeThreeFiles(runner, dir);
+        var unfinished = entry[BatchRunner.ProbeUnfinishedKey]!.AsArray().Select(n => n!.GetValue<string>()).ToList();
+        Assert.Multiple(() =>
+        {
+            Assert.That(continued, Is.True, "r1 finished, with 60 PSMs");
+            Assert.That(search.Calls.Select(c => c.Spectra.Single()), Is.EqualTo(new[] { "r1.raw", "r2.raw" }), "r3 is alike, so it would run out of time too");
+            Assert.That(unfinished[0], Does.StartWith("r2.raw: ran out of time after "));
+            Assert.That(unfinished[1], Is.EqualTo("r3.raw: not searched, since an earlier file's search ran out of time"));
+            Assert.That(log, Does.Contain($"{PerFileAcc} PROBE SEARCH file 2 of 3 (r2.raw) RAN OUT OF TIME after ").And.Contain("judged on 1 of 3 probe file(s)"));
+            Assert.That(entry["status"]?.GetValue<string>(), Is.Not.EqualTo("probe_search_failed"));
+        });
+    }
+
+    [Test]
+    public async Task AProbeNoneOfWhoseFilesFinishedFailsAsBefore_NamingEachFile()
+    {
+        var (runner, dir, search) = PerFileRunner();
+        search.Answer = _ => throw new TimeoutException("the probe search did not finish (exit -1, timed out)");
+        var (continued, entry, _) = await ProbeThreeFiles(runner, dir);
+        Assert.Multiple(() =>
+        {
+            Assert.That(continued, Is.False);
+            Assert.That(search.Calls, Has.Count.EqualTo(1), "the first file ran out of time, so no other was searched");
+            Assert.That(entry["status"]!.GetValue<string>(), Is.EqualTo("probe_search_failed"));
+            Assert.That(entry["detail"]!.GetValue<string>(), Does.StartWith("no probe file's search finished: r1.raw: ran out of time after ")
+                .And.Contain("r2.raw: not searched").And.Contain("r3.raw: not searched"));
+        });
+    }
+
+    // G143, part 2: a file searched while the others downloaded is not searched again, when it was searched as the probe
+    // searches it. Otherwise it is set aside, and searched again.
+    private static ProbeHeadStart StartedEarly(BatchRunner runner, string dir, string profileKey)
+    {
+        var early = runner.StartHeadStart(PerFileAcc, Profiles[profileKey], PerFileWords, CancellationToken.None);
+        foreach (string r in new[] { "r1", "r2", "r3" }) early.Ready(Path.Combine(dir, "runs", PerFileAcc, "02_fetch", "spectra", r + ".raw"));
+        return early;
+    }
+
+    [Test]
+    public async Task FilesSearchedWhileTheOthersDownloadedAreNotSearchedAgain()
+    {
+        var (runner, dir, search) = PerFileRunner(headStartQc: (file, p) => (true, null));
+        StartedEarly(runner, dir, "label-free-dda@16");
+        var (continued, entry, log) = await ProbeThreeFiles(runner, dir);
+        Assert.Multiple(() =>
+        {
+            Assert.That(continued, Is.True);
+            Assert.That(search.Calls.Select(c => Path.GetFileName(c.OutDir)), Is.EqualTo(new[] { "r1", "r2", "r3" }), "each file once, early");
+            Assert.That(log, Does.Contain($"{PerFileAcc} PROBE SEARCH head start: r1.raw: searching while the other probe files download"));
+            Assert.That(log, Does.Contain($"{PerFileAcc} PROBE SEARCH file 1 of 3 (r1.raw): 60 PSMs at 1% in "));
+            Assert.That(log, Does.Contain(" min, while the other probe files downloaded"));
+            Assert.That(entry[BatchRunner.ProbeUnfinishedKey], Is.Null);
+        });
+    }
+
+    [Test]
+    public async Task AFileSearchedEarlyWithAnotherFragmentationIsSearchedAgain_TheOthersAreNot()
+    {
+        var hcd = new Dictionary<string, Qc.FragmentationCall> { ["r2.raw"] = new("HCD", false, null, "Orbitrap MS2") };
+        var (runner, dir, search) = PerFileRunner(headStartQc: (file, p) => (true, Path.GetFileName(file) == "r2.raw" ? hcd : null));
+        StartedEarly(runner, dir, "label-free-dda@16");
+        var (continued, _, log) = await ProbeThreeFiles(runner, dir);
+        Assert.Multiple(() =>
+        {
+            Assert.That(continued, Is.True);
+            Assert.That(search.Calls.Select(c => Path.GetFileName(c.OutDir)), Is.EqualTo(new[] { "r1", "r2", "r3", "r2" }),
+                "the probe's QC gives r2 no per-file fragmentation under this profile, so r2's early search is set aside");
+            Assert.That(log, Does.Match(@"file 2 of 3 \(r2\.raw\): 60 PSMs at 1% in [0-9.]+ min\r?\n"), "r2's result is its new search");
+        });
+    }
+
+    [Test]
+    public async Task EarlySearchesUnderAnotherProfileAreSetAside_AndEveryFileIsSearchedAgain()
+    {
+        var (runner, dir, search) = PerFileRunner(headStartQc: (file, p) => (true, null));
+        StartedEarly(runner, dir, "label-free-dda@17");
+        var (continued, entry, log) = await ProbeThreeFiles(runner, dir);
+        Assert.Multiple(() =>
+        {
+            Assert.That(continued, Is.True);
+            Assert.That(log, Does.Contain($"{PerFileAcc} PROBE SEARCH: the early searches used label-free-dda@17 and the chemistry read before the download, "
+                + "but the probe searches under label-free-dda@16 with the chemistry it has now; every file is searched again"));
+            Assert.That(search.Calls.TakeLast(3).Select(c => Path.GetFileName(c.OutDir)), Is.EqualTo(new[] { "r1", "r2", "r3" }));
+            Assert.That(log, Does.Not.Contain(", while the other probe files downloaded"));
+            Assert.That(entry[BatchRunner.ProbeUnfinishedKey], Is.Null);
+        });
+    }
+
+    // G143: only a search that used its whole time limit is a timeout. One killed for using no CPU hung, and the next file
+    // may well run.
+    [Test]
+    public void OnlyASearchThatUsedItsWholeTimeLimitIsATimeout()
+    {
+        static Search.RunResult Run(int exit, bool timedOut, bool stalled = false) => new(exit, timedOut, 60, 60, 1, [], stalled);
+        Assert.Multiple(() =>
+        {
+            Assert.That(Search.ProbeSearch.NotFinished(Run(-1, true), true, "log"), Is.TypeOf<TimeoutException>()
+                .And.Message.EqualTo("the probe search did not finish (exit -1, timed out); see log"));
+            Assert.That(Search.ProbeSearch.NotFinished(Run(-1, true, stalled: true), true, "log"), Is.TypeOf<InvalidOperationException>()
+                .And.Message.Contains("stalled"));
+            Assert.That(Search.ProbeSearch.NotFinished(Run(1, false), true, "log"), Is.TypeOf<InvalidOperationException>());
+            Assert.That(Search.ProbeSearch.NotFinished(Run(0, false), false, "log"), Is.TypeOf<InvalidOperationException>(), "no AllPSMs.psmtsv");
+            Assert.That(Search.ProbeSearch.NotFinished(Run(0, false), true, "log"), Is.Null);
+        });
+    }
+
+    // v0.4.15's question exception is a person's word, and outranks the spectra as it outranks every source the words give.
+    [Test]
+    public async Task TheQuestionsNoAlkylationExceptionStillOutranksTheReagentProbe()
+    {
+        var (runner, _, _, entry) = await ProbeWithTheReagentProbe(ProbePsms(40, 2), ReagentPsms(110, 0, 10),
+            $"\n[exceptions.{ReagentAcc}]\nreason = \"the lab says it never alkylated\"\nalkylation = \"none\"\n");
+        Assert.Multiple(() =>
+        {
+            Assert.That(entry[Qc.ReagentProbe.AlkylationKey]!["value"]!.GetValue<string>(), Is.EqualTo("Ethanolyl"), "the spectra's call is kept, for the record");
+            Assert.That(runner.CachedChemistry(ReagentAcc)!.Alkylation.Source, Is.EqualTo(ChemistrySource.QuestionException));
+            Assert.That(runner.CachedChemistry(ReagentAcc)!.CysMods, Is.Empty);
+        });
+    }
+
     // D34: QC refusing a whole downloaded deposit used to log one line and set it aside, with no decisions row. PXD005035, 2026-11-07:
     // 142 files and 280 GB waited on one raw file flagged "still being acquired", which matches PRIDE's checksum, and nobody was told.
     [Test]
@@ -281,6 +607,37 @@ public class BatchRunnerTests
         Assert.That(ds["PXD000202"]!["status"]!.GetValue<string>(), Is.EqualTo("waiting_tmt_dda_1"));
         Assert.That(files.Downloads, Is.Zero, "nothing is downloaded for a deposit no profile takes");
         Assert.That(runner.Settled("PXD000201"), Is.EqualTo("waiting_dia"));
+    }
+
+    /// <summary>A deposit PRIDE has no record of was tried again every pass for ever. ProteomeXchange names its host: one at
+    /// another repository settles by name; one PRIDE hosts (not public yet), or one ProteomeXchange cannot be asked about,
+    /// is tried again.</summary>
+    [Test]
+    public async Task ADepositAnotherRepositoryHostsSettlesByNameInsteadOfRetryingForEver()
+    {
+        var (runner, search, files, dir) = Runner();
+        search.ProteomeXchange["PXD057243"] = FakeSearch.PxXml("PXD057243", "MassIVE");
+        search.ProteomeXchange["PXD000301"] = FakeSearch.PxXml("PXD000301", "PRIDE");
+        search.ProteomeXchangeFailures["PXD000302"] = new HttpRequestException("x", null, System.Net.HttpStatusCode.ServiceUnavailable);
+
+        foreach (var acc in new[] { "PXD057243", "PXD000301", "PXD000302", "PXD000303" })
+            Assert.That(await runner.ProbeAsync(new QueueEntry(acc, "t", "human"), CancellationToken.None), Is.Null);
+
+        var ds = runner.State()["datasets"]!;
+        string log = File.ReadAllText(Path.Combine(dir, "state", "batch.log"));
+        Assert.Multiple(() =>
+        {
+            Assert.That(ds["PXD057243"]!["status"]!.GetValue<string>(), Is.EqualTo(BatchRunner.OtherRepositoryStatus));
+            Assert.That(ds["PXD057243"]!["hosting_repository"]!.GetValue<string>(), Is.EqualTo("MassIVE"));
+            Assert.That(ds["PXD057243"]!["detail"]!.GetValue<string>(), Does.Contain("ProteomeXchange names MassIVE"));
+            Assert.That(runner.Settled("PXD057243"), Is.EqualTo(BatchRunner.OtherRepositoryStatus));
+            foreach (var acc in new[] { "PXD000301", "PXD000302", "PXD000303" })
+                Assert.That(runner.Settled(acc), Is.Empty, $"{acc} is tried again next pass");
+            Assert.That(log, Does.Contain("PXD000301 screen: PRIDE returned no record (ProteomeXchange names PRIDE as its host); retry next pass"));
+            Assert.That(log, Does.Contain("PXD000302 screen: PRIDE has no record and ProteomeXchange is unavailable"));
+            Assert.That(log, Does.Contain("PXD000303 screen: PRIDE returned no record; retry next pass"));
+            Assert.That(files.Downloads, Is.Zero, "nothing is downloaded for a deposit PRIDE has no record of");
+        });
     }
 
     [Test]
@@ -778,6 +1135,40 @@ public class BatchRunnerTests
     [TestCase("PXD027754-Rat", "PXD027754-Rat", null)]
     public void ASearchKeyNamesItsDepositAndGroup(string key, string accession, string? group) =>
         Assert.That((SearchKey.Accession(key), SearchKey.Group(key)), Is.EqualTo((accession, group)));
+
+    /// <summary>G150: PXD022694, split by species and retried on 2026-11-21, waited a week because no queue listed it.</summary>
+    [Test]
+    public void ARequeuedSplitDepositThatNoQueueListsIsQueuedFirstAsItsGroups()
+    {
+        static string SplitOf(string acc) => Pxd076192Split.Replace("PXD076192", acc);
+        var (runner, _, _, dir) = SplitRunner(Pxd076192Split + string.Concat(new[] { "PXD000800", "PXD000801", "PXD000802", "PXD000803" }.Select(SplitOf)));
+        runner.Record("PXD000800", ("status", "requeued_user"), ("organism", "human"));                   // no title; no time (below): first
+        runner.Record("PXD076192", ("status", "requeued_user"), ("organism", "human"), ("title", "t"));
+        runner.Record("PXD000801", ("status", "requeued_user"), ("title", "f"));                          // no organism: not taken
+        runner.Record("PXD000802", ("title", "g"));                                                       // no status: not taken
+        runner.Record("PXD000803", ("status", "searched"), ("organism", "human"), ("title", "h"));        // a split deposit settled: not taken
+        runner.Record("PXD000702", ("status", "requeued_user"), ("organism", "human"), ("title", "c"));   // not split: RequestedFirst takes it
+        runner.Record("PXD000703", ("status", "searched"), ("organism", "human"), ("title", "d"));        // settled: not queued again
+        // An entry written before requeues stamped a time sorts first.
+        string stateFile = Path.Combine(dir, "state", "state.json");
+        var state = JsonNode.Parse(File.ReadAllText(stateFile))!;
+        state["datasets"]!["PXD000800"]!.AsObject().Remove("updated_utc");
+        File.WriteAllText(stateFile, state.ToJsonString());
+
+        var queue = runner.Expand(new[] { new QueueEntry("PXD000700", "a", "human") }).Select(runner.WithQuestionSpecies).ToList();
+
+        Assert.That(queue.Select(e => (e.Accession, e.Organism)), Is.EqualTo(new[]
+            {
+                ("PXD000800-mouse", "mouse"), ("PXD000800-human", "human"), ("PXD076192-mouse", "mouse"), ("PXD076192-human", "human"), ("PXD000700", "human"),
+            }),
+            "ahead of the queue, oldest request first, as its groups, each its group's species");
+        Assert.That(File.ReadAllText(Path.Combine(dir, "state", "batch.log")),
+            Does.Contain("PXD076192 queued as its split groups: a person put it back (batch retry or research), and no queue lists it"));
+
+        // A queue that lists one already expands it in its own place, once; the other still goes first.
+        var listed = runner.Expand(new[] { new QueueEntry("PXD000700", "a", "human"), new QueueEntry("PXD076192", "t", "human") });
+        Assert.That(listed.Select(e => e.Accession), Is.EqualTo(new[] { "PXD000800-mouse", "PXD000800-human", "PXD000700", "PXD076192-mouse", "PXD076192-human" }));
+    }
 
     [Test]
     public async Task ASplitDepositIsSearchedAsItsGroupsAndPrideIsAskedForTheDeposit()
@@ -2372,6 +2763,32 @@ public class BatchRunnerTests
         Assert.That(ManifestEntry.WorkRootOf(manifest), Is.EqualTo(Path.GetFullPath(dir)));
     }
 
+    // G144 (2026-11-27): the log says what the manifest write did. PXD027318 and PXD036557's requeues logged "MANIFEST entry
+    // appended" while the manifest kept the Python batch's entries, and their ingests re-read those searches: "unchanged".
+    [Test]
+    public async Task TheDeliveryLogSaysWhetherTheEntryWasAppendedReplacedOrKept()
+    {
+        var (runner, _, _, dir) = Runner("[publish]\nmanifest = \"q/manifest.yaml\"\n");
+        string run = Path.Combine(dir, "runs", "PXD000211");
+        Directory.CreateDirectory(Path.Combine(run, "02b_qc"));
+        Directory.CreateDirectory(Path.Combine(run, "04_search"));
+        File.WriteAllText(Path.Combine(run, "02b_qc", "qc_report.json"), Report(("a.raw", true, Array.Empty<string>())).ToJsonString());
+        File.WriteAllText(Path.Combine(run, "04_search", "provenance.json"), "{\"success\": true, \"tools\": {\"MetaMorpheus\": {\"release\": \"1.1.16\"}}}");
+        TestSupport.WriteFile(Directory.CreateDirectory(Path.Combine(dir, "q")).FullName, "manifest.yaml", "manifest_version: 1\nwork_root: ..\ndatasets:\n\n  - accession: PXD000211\n    status: include\n"
+            + "    delivery: delivered\n    run: run_2026-09-18/PXD000211_n1\n    files: 1\n    metamorpheus: \"1.1.11\"\n");
+        var e = new QueueEntry("PXD000211", "t", "human");
+        var lf = Profiles["label-free-dda@1"];
+
+        await runner.DeliverAsync(e, lf, CancellationToken.None);
+        await runner.DeliverAsync(e, lf, CancellationToken.None);
+
+        string log = File.ReadAllText(Path.Combine(dir, "state", "batch.log"));
+        Assert.That(log, Does.Contain("PXD000211 MANIFEST entry replaced: it described another search (its notes say which)")
+            .And.Contain("PXD000211 MANIFEST entry kept: it already describes this search"));
+        Assert.That(log, Does.Not.Contain("PXD000211 MANIFEST entry appended"));
+        Assert.That(File.ReadAllText(Path.Combine(dir, "q", "manifest.yaml")).ReplaceLineEndings("\n"), Does.Contain("run: runs/PXD000211\n"));
+    }
+
     /// <summary>
     /// A delivery's ingest runs the command <see cref="BatchRunner.IngestCommand"/> builds, with <c>--json</c> exactly when
     /// the machine's datarepo takes it, and reads datarepo's reply. The stand-in datarepo is a script that records its
@@ -2580,6 +2997,141 @@ public class BatchRunnerTests
         Assert.That(st["datasets"]!["PXD000003"]!["ptmqtl_site_pairs_rc"]!.GetValue<int>(), Is.EqualTo(-1));
         Assert.That(st["datasets"]!["PXD000003"]!["ptmqtl_site_pairs_out"]!.GetValue<string>(), Does.Contain("names no store"));
         Assert.That(st["publish"]!["ptmqtl_pool_rc"]!.GetValue<int>(), Is.EqualTo(-1));
+        Assert.That(File.Exists(args), Is.False, "nothing reached datarepo");
+    }
+
+    // ------------------------------------------------------------------ the differential stage in the store (catalog format 18)
+
+    /// <summary>
+    /// A stand-in datarepo for the registration: each call's arguments appended as one line to args.txt. An ingest given
+    /// <c>--json</c> prints a real 1.0.0 envelope (the IngestEnvelopeTests fixture: PXD034059, bundle 24e3acd215f6ceb5). A run
+    /// prints the line datarepo prints for a written artefact, or fails when fail.txt exists.
+    /// </summary>
+    private static (string Machine, string Args, string Fail) DifferentialDatarepo()
+    {
+        string tools = TestSupport.TempDir();
+        string args = Path.Combine(tools, "args.txt"), fail = Path.Combine(tools, "fail.txt"), envelope = Path.Combine(tools, "envelope.json");
+        File.Copy(Path.Combine(TestContext.CurrentContext.TestDirectory, "Fixtures", "datarepo", "ingest-1.0.0-ingested.json"), envelope);
+        string datarepo;
+        if (OperatingSystem.IsWindows())
+        {
+            datarepo = TestSupport.WriteFile(tools, "datarepo.cmd",
+                $"@echo off\r\necho %*>> \"{args}\"\r\nif not \"%1\"==\"ingest\" goto run\r\nif \"%4\"==\"--json\" type \"{envelope}\"\r\nexit /b 0\r\n"
+                + $":run\r\nif not exist \"{fail}\" goto written\r\necho stage refused 1>&2\r\nexit /b 1\r\n"
+                + ":written\r\necho written  %2 artefact fedcba9876543210  store\r\nexit /b 0\r\n");
+        }
+        else
+        {
+            datarepo = TestSupport.WriteFile(tools, "datarepo",
+                $"#!/bin/sh\necho \"$*\" >> '{args}'\nif [ \"$1\" = ingest ]; then [ \"$4\" = --json ] && cat '{envelope}'; exit 0; fi\n"
+                + $"if [ -f '{fail}' ]; then echo 'stage refused' >&2; exit 1; fi\n"
+                + "echo \"written  $2 artefact fedcba9876543210  store\"\nexit 0\n");
+            File.SetUnixFileMode(datarepo, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+        return ($"datarepo = '{datarepo}'\n", args, fail);
+    }
+
+    /// <summary>A deposit's differential stage on disk (its record only: the batch reads nothing else of it).</summary>
+    private static string StageOnDisk(string dir, string acc)
+    {
+        string stage = Path.Combine(dir, "runs", acc, "06_differential");
+        Directory.CreateDirectory(stage);
+        File.WriteAllText(Path.Combine(stage, "provenance.json"), "{\"stage\": \"differential\"}");
+        return stage;
+    }
+
+    [TestCase(true)]
+    [TestCase(false)]
+    public async Task ADeliveryRegistersItsDifferentialStageAgainstTheBundleItsIngestWrote(bool json)
+    {
+        const string acc = "PXD034059";   // the envelope fixture's deposit
+        var (machine, args, _) = DifferentialDatarepo();
+        var (runner, _, _, dir) = Runner("[publish]\nmanifest = \"q/manifest.yaml\"\n", machine);
+        runner.IngestJsonForTest = json;
+        SearchedRun(dir, acc);
+        string stage = StageOnDisk(dir, acc);
+
+        await runner.DeliverAsync(new QueueEntry(acc, "t", "human"), Profiles["label-free-dda@1"], CancellationToken.None);
+
+        var calls = File.ReadAllLines(args).Select(l => l.Trim()).ToList();
+        Assert.That(calls, Has.Count.EqualTo(2), "the ingest, then the registration");
+        Assert.That(calls[1], Does.StartWith($"run differential.register {acc} --store ").And.Contain(Path.Combine(dir, "q", "store"))
+            .And.EndWith($"--input stage={stage}"), "the store the question's manifest names, and the deposit's own stage");
+        Assert.That(calls[1], json ? Does.Contain($"--bundle {acc}=24e3acd215f6ceb5").And.Not.Contain("--latest")
+                                   : Does.Contain("--latest").And.Not.Contain("--bundle"),
+            "pinned to the bundle the ingest wrote when its reply names it; the newest otherwise");
+        var entry = runner.State()["datasets"]![acc]!;
+        Assert.That(entry["differential_register_rc"]!.GetValue<int>(), Is.Zero);
+        Assert.That(entry["differential_register_artefact"]!.GetValue<string>(), Is.EqualTo("fedcba9876543210"));
+        Assert.That(entry["differential_register_bundle"]?.GetValue<string>(), json ? Is.EqualTo("24e3acd215f6ceb5") : Is.Null);
+        Assert.That(File.Exists(entry["differential_register_log"]!.GetValue<string>()), "the whole output is kept, as an ingest's is (G38)");
+    }
+
+    [Test]
+    public async Task ARefusedRegistrationIsRecordedAndTheDeliveryStands()
+    {
+        const string acc = "PXD034059";
+        var (machine, _, fail) = DifferentialDatarepo();
+        File.WriteAllText(fail, "");
+        var (runner, _, _, dir) = Runner("[publish]\nmanifest = \"q/manifest.yaml\"\n", machine);
+        runner.IngestJsonForTest = true;
+        SearchedRun(dir, acc);
+        StageOnDisk(dir, acc);
+
+        await runner.DeliverAsync(new QueueEntry(acc, "t", "human"), Profiles["label-free-dda@1"], CancellationToken.None);
+
+        var entry = runner.State()["datasets"]![acc]!;
+        Assert.That(entry["ingest_rc"]!.GetValue<int>(), Is.Zero, "delivered all the same");
+        Assert.That(entry["differential_register_rc"]!.GetValue<int>(), Is.EqualTo(1));
+        Assert.That(entry["differential_register_out"]!.GetValue<string>(), Does.Contain("stage refused"));
+        Assert.That(entry["differential_register_artefact"], Is.Null);
+    }
+
+    [Test]
+    public async Task BeforeAPublishTheCatchUpRegistersEachDeliveredStageNotYetRegisteredAgainstItsNewestBundle()
+    {
+        var (machine, args, _) = DifferentialDatarepo();
+        // A temp path, with no spaces. Double quotes on Linux: the command sits in a single-quoted TOML string.
+        string hook = OperatingSystem.IsWindows() ? $"echo hook>> {args}" : $"echo hook >> \"{args}\"";
+        var (runner, _, _, dir) = Runner($"[publish]\nmanifest = \"manifest.yaml\"\ncommand = {ShellToml(hook)}\nevery_h = 6\ntimeout_h = 1\n", machine);
+        File.WriteAllText(Path.Combine(dir, "manifest.yaml"), "manifest_version: 1\nstore: store\n");
+        string stage = StageOnDisk(dir, "PXD000001");
+        foreach (var acc in new[] { "PXD000002", "PXD000003", "PXD000004" }) StageOnDisk(dir, acc);
+        runner.Record("PXD000001", ("ingest_rc", 0), ("profile", "tmt-dda@1"), ("bundle_id", "aaaa"));            // a stage written outside the batch
+        runner.Record("PXD000002", ("ingest_rc", 0), ("profile", "label-free-dda@1"), ("differential_register_rc", 0));  // registered
+        runner.Record("PXD000003", ("ingest_rc", 0), ("profile", "label-free-dda@1"), ("differential_register_rc", 1));  // refused: not retried
+        runner.Record("PXD000004", ("ingest_rc", 1), ("profile", "label-free-dda@1"));                                 // not delivered
+        runner.Record("PXD000005", ("ingest_rc", 0), ("profile", "label-free-dda@1"));                                 // no stage
+
+        Assert.That(await runner.PublishIfDueAsync(true, CancellationToken.None), Is.Zero);
+
+        var calls = File.ReadAllLines(args).Select(l => l.Trim()).ToList();
+        Assert.That(calls, Has.Count.EqualTo(2));
+        Assert.That(calls[0], Does.StartWith("run differential.register PXD000001 --store " + Path.Combine(dir, "store"))
+            .And.Contain("--latest").And.Not.Contain("--bundle").And.EndWith($"--input stage={stage}"),
+            "an isobaric stage too, against the newest bundle: the one the catalog serves");
+        Assert.That(calls[1], Is.EqualTo("hook"), "the catalog is built after the registration");
+        var st = runner.State();
+        Assert.That(st["datasets"]!["PXD000001"]!["differential_register_rc"]!.GetValue<int>(), Is.Zero);
+        Assert.That(st["datasets"]!["PXD000003"]!["differential_register_rc"]!.GetValue<int>(), Is.EqualTo(1), "left as it was");
+        Assert.That(st["datasets"]!["PXD000005"]!["differential_register_rc"], Is.Null);
+    }
+
+    [Test]
+    public async Task ARegistrationThatCannotRunIsRecordedAndThePublishGoesOn()
+    {
+        // A manifest that names no store: the registration cannot be run, and says so in the state.
+        var (machine, args, _) = DifferentialDatarepo();
+        var (runner, _, _, dir) = Runner($"[publish]\nmanifest = \"manifest.yaml\"\ncommand = {ShellToml("exit 0")}\nevery_h = 6\ntimeout_h = 1\n", machine);
+        File.WriteAllText(Path.Combine(dir, "manifest.yaml"), "manifest_version: 1\n");
+        StageOnDisk(dir, "PXD000001");
+        runner.Record("PXD000001", ("ingest_rc", 0), ("profile", "label-free-dda@1"));
+
+        Assert.That(await runner.PublishIfDueAsync(true, CancellationToken.None), Is.Zero, "the publish goes on");
+
+        var entry = runner.State()["datasets"]!["PXD000001"]!;
+        Assert.That(entry["differential_register_rc"]!.GetValue<int>(), Is.EqualTo(-1));
+        Assert.That(entry["differential_register_out"]!.GetValue<string>(), Does.Contain("names no store"));
         Assert.That(File.Exists(args), Is.False, "nothing reached datarepo");
     }
 

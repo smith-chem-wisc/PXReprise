@@ -63,7 +63,8 @@ folder. The commands, arguments and outputs are the ones in [cli.md](cli.md).
 
 Three things depend on running a release:
 
-- **A bundle id hashes the ingest path's version** (`cs-1.1.0` in 1.1.0 to 1.3.6, `cs-1.2.0` from 1.4.0). A bundle written by code
+- **A bundle id hashes the ingest path's version** (`cs-1.1.0` in 1.1.0 to 1.3.6, `cs-1.2.0` in 1.4.0 to 1.4.5, `cs-1.5.0`
+  from 1.5.0, which PXReprise 1.0.0 carries). A bundle written by code
   nobody released cannot be reproduced by anyone, so its id means nothing.
 - **`datarepo run` refuses a development build.** It records the exact build behind every engine
   output: the version and the commit the release was built from. A build that reports `0.0.0-dev`,
@@ -83,7 +84,7 @@ only, a swap and a catalog rebuild, or a full re-ingest.
 the changes its [changelog](CHANGELOG.md) lists (among them, `peptidoforms.is_unique` now means
 one gene in the searched sequences: see [limitations.md](limitations.md#6--unique-means-one-gene-in-the-searched-sequences)).
 Its first ingest path (`cs-1.0.0`) and schema 0.0.14 give every dataset a new bundle id, so
-re-ingest each dataset once with 1.0.0. 1.1.0 moves the schema to 0.0.15 (each run's start time and instrument), so a store written by 1.0.0 is re-ingested once more; an instance still on the Python package should go straight to 1.3.6. 1.2.0, 1.3.0, 1.3.1, 1.3.2, 1.3.3, 1.3.4, 1.3.5 and 1.3.6 keep the ingest path `cs-1.1.0` and schema 0.0.15, so a store written by 1.1.0 needs no re-ingest: install 1.3.6, run the go engine (1.2.0) and register the orthology snapshot (1.3.0), and rebuild. 1.3.1 ingests the searches with an experimental design that 1.3.0 refused. 1.3.2 lets a reader of the catalog (an MCP server, a script) stay open while `build` replaces it on Windows. 1.3.3 ingests the searches 1.3.2 refused over a modification name holding `:` (Unimod's isotope labels, such as `NEM:2H(5)`), and a build removes the staged catalogs that killed builds left beside the output. 1.3.4 serves a dataset's `restrictions` from the manifest and moves the aging study layer to 0.6.0 (its design tables), so an aging study bundle written before 1.3.4 is refused by the build until `datarepo study` writes it again. 1.3.5 builds a catalog folder (`--out <folder>`: views over the store, versioned files, a `latest.json` pointer) in minutes where the one-file catalog took hours; `--out <name>.duckdb` still builds the one file. 1.3.6 leaves PSMs in the bundles (no `psms` in a catalog; each dataset's PSM counts stay in `dataset_overview`) and has a folder compute each deposit's derived rows once, so a rebuild of aging's 170 deposits takes about a minute. `build` refuses a bundle written against schema 0.0.13 and
+re-ingest each dataset once with datarepo's own 1.0.0 (2026-10-05, not PXReprise's). 1.1.0 moves the schema to 0.0.15 (each run's start time and instrument), so a store written by 1.0.0 is re-ingested once more; an instance still on the Python package should go straight to 1.3.6. 1.2.0, 1.3.0, 1.3.1, 1.3.2, 1.3.3, 1.3.4, 1.3.5 and 1.3.6 keep the ingest path `cs-1.1.0` and schema 0.0.15, so a store written by 1.1.0 needs no re-ingest: install 1.3.6, run the go engine (1.2.0) and register the orthology snapshot (1.3.0), and rebuild. 1.3.1 ingests the searches with an experimental design that 1.3.0 refused. 1.3.2 lets a reader of the catalog (an MCP server, a script) stay open while `build` replaces it on Windows. 1.3.3 ingests the searches 1.3.2 refused over a modification name holding `:` (Unimod's isotope labels, such as `NEM:2H(5)`), and a build removes the staged catalogs that killed builds left beside the output. 1.3.4 serves a dataset's `restrictions` from the manifest and moves the aging study layer to 0.6.0 (its design tables), so an aging study bundle written before 1.3.4 is refused by the build until `datarepo study` writes it again. 1.3.5 builds a catalog folder (`--out <folder>`: views over the store, versioned files, a `latest.json` pointer) in minutes where the one-file catalog took hours; `--out <name>.duckdb` still builds the one file. 1.3.6 leaves PSMs in the bundles (no `psms` in a catalog; each dataset's PSM counts stay in `dataset_overview`) and has a folder compute each deposit's derived rows once, so a rebuild of aging's 170 deposits takes about a minute. `build` refuses a bundle written against schema 0.0.13 and
 names it. A Python install is no longer needed for anything.
 
 1.4.0 moves the ingest path to `cs-1.2.0` and the schema to 0.0.16, so every bundle is re-ingested once, and a catalog
@@ -97,17 +98,21 @@ it closes the MCP server's routes to writing (see the CHANGELOG), so swap the bi
 1.4.5 moves no bundle: it serves a deposit searched in parts as one deposit (catalog format 16; `split_reason`, below).
 Swap the binary and build. The first folder publish recomputes every deposit's derived rows (686 s on 205 bundles).
 
-1.5.0 moves the ingest path to `cs-1.3.0` and the schema to 0.0.17 (fragment ions in every bundle), so every bundle is
-re-ingested once, and a catalog that mixes 0.0.16 and 0.0.17 bundles or engine artefacts is refused. In order:
+1.5.0, released as part of PXReprise 1.0.0, moves the ingest path to `cs-1.5.0` and the schema to 0.0.17 (fragment ions
+in every bundle), so every bundle is re-ingested once, and a catalog that mixes 0.0.16 and 0.0.17 bundles is refused
+(engine artefacts of the other schema are skipped, and the build's `engine-coverage` checks name them). In order:
 re-ingest every dataset; run every engine again on every re-ingested dataset (`logs.register_orthology`,
 `logs.resolve_genes` for each species over all of that species' datasets, and go's three engines, which replace
-`go.annotate_groups`: `go.categorize_terms` once, `go.annotate_databases` and `go.resolve_members` over every dataset;
-section 4); `datarepo pride
+`go.annotate_groups`: `go.categorize_terms` once, `go.annotate_databases` over every dataset and `go.resolve_members`
+over every label-free one; section 4); `datarepo pride
 --store <store>` for the PRIDE record tables; `datarepo study` again for an aging study bundle (layer 0.7.0); then
 build. Read the build's `note` lines before serving it: a `logs.resolve_genes coverage` note means a database has no
 gene resolution, and the build still passes. A multiplex search by MetaMorpheus 1.1.13 or earlier is refused; re-search
-it on 1.1.14. On aging's store the re-ingest took 6 h 14 min at three at a time, about 7 h with the engines and the
-first build (`results/reingest_150_2026-11-12/`).
+it on 1.1.14 or later. A deposit whose re-ingest is refused or fails keeps only its 0.0.16 bundle. `publish` would take
+that bundle and refuse the whole catalog, so hold the deposit in the manifest until it is re-searched. On aging's store
+the re-ingest took 6 h 14 min at three at a time, about 7 h with the engines and the first build
+(`results/reingest_150_2026-11-12/`). That was measured on an earlier 0.0.17, before its 1% rule became the search's own
+filter, so read it as an estimate.
 
 ### Building from source
 
@@ -241,7 +246,8 @@ A deposit whose runs differ in species, enrichment, labelling, chemistry or tiss
     # ... the rest of the entry, as for any search
 ```
 
-`split_reason` is one of `species`, `enrichment`, `label` and `chemistry`, and from 1.5.0 `tissue` and `plex`. Loading the manifest refuses
+`split_reason` is one of `species`, `enrichment`, `label` and `chemistry`, from 1.5.0 `tissue` and `plex`, from PXReprise
+1.1.0 `acquisition`, and (unreleased) `cohort`. The groups of one deposit may give different reasons. Loading the manifest refuses
 any other value, and refuses one on a key with no `-<group>`. It is not identity, so no bundle id moves
 when it changes. Write nothing else about the split (no `split_group`, no separate accession): the key
 already says both. From 1.4.5 the catalog names each part's deposit (`dataset_overview.accession`,
@@ -261,7 +267,9 @@ manifest's folder (G107):
 
 It is read in place of any other SDRF, for its characteristics only: its factor values are left out.
 Write one row per searched file, and give the files the source names that group them exactly as the
-search's `ExperimentalDesign.tsv` does. `ingest` refuses any other grouping by name. The file's bytes
+search's `ExperimentalDesign.tsv` does. For an isobaric search, write one row per (file, channel) instead, naming
+every channel its `TmtDesign.txt` does not mark `empty` exactly once (from 1.0.1). `ingest` refuses anything else by
+name. The file's bytes
 are in the bundle id and its path is not, so editing the file needs a re-ingest and moving it does not.
 Use it when the search's own design SDRF was edited after the search: `ingest` refuses that one (its
 sha256 is not the one the search recorded).
@@ -325,6 +333,23 @@ and any dataset the census does not include, in `catalog_checks` (kind `census`)
     From 1.5.0, `build` copies its rows, through its own `views.sql`, into five orthology tables, `protein_orthologs`
     among them ([build.md](build.md#cross-dataset-tables)). A catalog serves one snapshot, and `build` fails if the gene
     resolutions it loads used other gene sets than the snapshot's.
+  - `differential.register <PXD> --input stage=<run>/<PXD>/06_differential` (from catalog format 18): registers one
+    deposit's differential stage, the analysis PXReprise's batch writes after a search (QuantProject's
+    `DEF-DIFF-ABUNDANCE`, computed by mzLib). It computes nothing. It takes the stage only when every input the stage
+    recorded is a source of the dataset's bundle, by sha256, or a file that bundle's search record lists by sha256 (the
+    written `experiment.sdrf.tsv`). A stage computed from another search is refused, and the refusal names the bundle it
+    does belong to when the store holds one: pin that one with `--bundle`. A stage that analysed nothing (one condition,
+    for example) is registered too, so a catalog says why there is no analysis. The artefact keeps every file of the
+    stage, so it outlives a superseded run folder. `build` serves it in seven `differential_*` tables
+    ([build.md](build.md#the-differential-layer)). One stage per bundle: a stage re-run over the same search is refused
+    at registration, and the refusal names the artefact already registered and its stage folder. To serve the new one,
+    move the old artefact out of `<store>/_engine/differential.register/` first. `build` also refuses two that it finds,
+    such as one copied in by hand. No re-ingest is ever
+    needed: a re-ingest that writes a new bundle needs the stage registered again for it. For example:
+
+    ```bash
+    datarepo run differential.register PXD032202 --store store --latest --input stage=F:/aging_data/run_2026-09-21/PXD032202/06_differential
+    ```
 - **`datarepo study`** delivers a study layer's rows, such as age effects, sample ages, or curated
   tissue and cell type. They go into a separately hashed study bundle, so delivering a model result
   never re-identifies a search bundle. See [study.md](study.md).
@@ -397,7 +422,7 @@ The changelog for each release says which of these it changes. Only the first tw
 
 | What changed | Effect on your instance |
 |---|---|
-| core schema version | **re-ingest every dataset.** `build` refuses a bundle written against another schema version, and names it |
+| core schema version | **re-ingest every dataset,** unless the release lists the old version as served. `build` refuses a bundle written against a schema version it does not serve, and names it. A version whose changes since are all additions can be listed (`SchemaContract.ServedOlder`, the minor rule). Its bundles then load as they are: a column added since reads NULL, and the `catalog_checks` row of kind `schema` names them. The changelog says when a version is listed |
 | the ingest path (`cs-1.0.0`, `BundleWriter.IngesterVersion`) | **re-ingest to pick up the change.** Old bundles still load, so a catalog can mix them, but a fixed defect stays in the old ones |
 | a study layer's version | re-deliver that layer; a stored delivery of another layer version is refused |
 | the catalog version, or the program only | rebuild the catalog (`publish` does it); no re-ingest |

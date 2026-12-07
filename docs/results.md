@@ -35,6 +35,7 @@ Inside a deposit's folder (which ones exist depends on the profile):
 | `04_search/` | The MetaMorpheus run: `metamorpheus.log`, the exact task settings (`mm/Task Settings/`), and the results. |
 | `04_search/mm/Task<N>SearchTask/` | **The results.** N is the search task's place in the profile's tasks: `Task3SearchTask` for a `label-free-dda` profile, `Task1SearchTask` for `lowres`, `Task2SearchTask` for `tmt-dda`. `AllPSMs.psmtsv` (every peptide-spectrum match), `AllPeptides.psmtsv`, `results.txt` (the summary), and the quantification: label-free, `AllQuantifiedProteinGroups.tsv` and `AllQuantifiedPeptides.tsv` (intensities per file) with `ExperimentalDesign.tsv`; isobaric, `AllProteinGroups.tsv`, `ProteinGroupQuantification.tsv`, `PeptideQuantification.tsv` and `RawQuantification.tsv` with `TmtDesign.txt`. |
 | `05_qc/` | The quality data (`qc_payload.json`). Where the machine file names the optional `qc_python`, also `report.html`, a quality report to open in a browser, with `tables/` and `figures/`. |
+| `06_differential/` | The differential abundance of the search (`pxreprise differential`; QuantProject's definition, computed by mzLib): one folder per analysis, and `provenance.json`, which says why when there is nothing to compare (one condition, for example). From the release after 1.0.3, the batch registers it in the store after the deposit's ingest, against the bundle that ingest wrote (`datarepo run differential.register`), so the catalog serves it in its `differential_*` tables. Each publish first registers, against the newest bundle, up to 50 delivered deposits whose stage has none recorded. `state.json` keeps the result as `differential_register_rc`, and a refusal is not retried. |
 | `09_cleanup/` | What was deleted, and how much space it freed. |
 | `09b_prune/` | Since 0.4.18, after the deposit is delivered: the search outputs nothing reads that were deleted. These are MetaMorpheus's per-file copies (`Individual File Results`, which `label-free-dda@14`, `lowres@7`, `lowres@8`, `tmt-dda@3`, `tmt-dda@4` and `tmt-dda@5` no longer write), the Percolator input and the run's copy of the spectral library. Each deleted file is listed with its size. |
 
@@ -49,6 +50,13 @@ nothing. The entry says so itself:
 An entry written before an engine wrote this field has none. For it, delivered still means `INGEST rc=0` in `batch.log`
 (`ingest_rc` 0 in `state.json`), which stays the record either way. A delivery reaches a website at the next scheduled
 publish (`PUBLISH rc=0`).
+
+**One entry per deposit, for its latest search.** When a deposit is searched again, the batch keeps its entry only if
+the entry already describes this search: the same run folder and search results, MetaMorpheus release and file count.
+Any other entry is replaced, keeping what its owner wrote in it (status, flags, enrichment, fields of their own) and
+quoting its old notes. `batch.log` says which: `MANIFEST entry appended`, `replaced` or `kept`. Before 1.0.2,
+an entry was replaced only after `batch research`, so a deposit requeued another way was delivered again from the
+search its old entry named (G144).
 
 MetaMorpheus's output formats are documented in the
 [MetaMorpheus wiki](https://github.com/smith-chem-wisc/MetaMorpheus/wiki).

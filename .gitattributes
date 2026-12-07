@@ -17,3 +17,5 @@ tests/PXReprise.Data.Tests/Fixtures/design-labels/** -text
 *.parquet binary
 # Released schemas are frozen byte for byte (FrozenSchemaTests checks SHA256SUMS).
 schemas/datarepo/releases/** text eol=lf
+# MetaMorpheus 1.1.16's DIA tables as it wrote them, CRLF included, so the readers meet its line ends on every OS.
+tests/PXReprise.Tests/Fixtures/mm-1.1.16-dia/** -text

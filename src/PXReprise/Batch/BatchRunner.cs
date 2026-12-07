@@ -449,8 +449,22 @@ public sealed class BatchRunner
     /// then gives each its group's species. The deposit's own key is no longer queued, so it is neither searched whole nor
     /// caught up again; its earlier search stays on disk, and its manifest entry is retired when the first group is delivered.
     /// </summary>
+    /// <remarks>G150 (2026-11-28): a split deposit a person put back with <c>batch retry</c> or <c>batch research</c> (status
+    /// <c>requeued_user</c>) that the queue does not list is queued too, ahead of the queue, as its groups.
+    /// <see cref="RequestedFirst"/> skips a split deposit, so before this nothing searched it: PXD022694, split by species
+    /// (aging D219) and retried on 2026-11-21, waited a week through three driver starts.</remarks>
     internal IReadOnlyList<QueueEntry> Expand(IReadOnlyList<QueueEntry> queue)
     {
+        var listed = queue.Select(e => e.Accession).ToHashSet(StringComparer.Ordinal);
+        var requeued = State()["datasets"]!.AsObject()
+            .Where(kv => !listed.Contains(kv.Key) && _q.SplitKeysOf(kv.Key) is not null)
+            .Select(kv => (Acc: kv.Key, O: kv.Value!.AsObject()))
+            .Where(x => x.O["status"]?.GetValue<string>() == "requeued_user" && x.O["organism"]?.GetValue<string>() is not null)
+            .OrderBy(x => x.O["updated_utc"]?.GetValue<string>() ?? "", StringComparer.Ordinal).ThenBy(x => x.Acc, StringComparer.Ordinal)
+            .Select(x => new QueueEntry(x.Acc, x.O["title"]?.GetValue<string>() ?? "", x.O["organism"]!.GetValue<string>()))
+            .ToList();
+        foreach (var e in requeued) Log($"{e.Accession} queued as its split groups: a person put it back (batch retry or research), and no queue lists it");
+        queue = requeued.Concat(queue).ToList();
         var seen = new HashSet<string>(queue.Select(e => e.Accession), StringComparer.Ordinal);
         return queue.SelectMany(e => _q.SplitKeysOf(e.Accession) is { } keys
             ? keys.Where(k => !seen.Contains(k)).Select(k => new QueueEntry(k, e.Title, e.Organism))
@@ -993,6 +1007,49 @@ public sealed class BatchRunner
     /// </summary>
     public async Task<Profile?> ProbeAsync(QueueEntry e, CancellationToken ct)
     {
+        try { return await ProbeCoreAsync(e, ct).ConfigureAwait(false); }
+        finally
+        {
+            // G143: an early search still running when the probe ends, however it ends, is stopped.
+            if (_headStarts.TryRemove(e.Accession, out var early)) await early.DisposeAsync().ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>The probe's early searches, by accession, while its files download (G143, <see cref="ProbeHeadStart"/>).</summary>
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, ProbeHeadStart> _headStarts = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// Tests only: the head start's QC of one probe file, (file, profile) -> (passes, fragmentation). Null in production
+    /// means the probe's own QC on that file alone, into <c>02b_qc_probe_early</c>.
+    /// </summary>
+    internal Func<string, Profile, (bool Pass, IReadOnlyDictionary<string, Qc.FragmentationCall>? Fragmentation)>? HeadStartQcForTest { get; init; }
+
+    /// <summary>
+    /// G143: starts the early searches of <paramref name="acc"/>'s probe files, under the profile and chemistry the probe
+    /// has before its download. The fetch names each file to it once that file is verified.
+    /// </summary>
+    internal ProbeHeadStart StartHeadStart(string acc, Profile profile, DepositChemistry? chemistry, CancellationToken ct)
+    {
+        string d = Run(acc), spectraDir = Path.Combine(d, "02_fetch", "spectra");
+        var probeProfile = ProbeMinutes is { } pm ? profile with { ProbeSearchMinutes = pm } : profile;
+        var qc = HeadStartQcForTest is { } test ? file => test(file, profile) : (Func<string, (bool, IReadOnlyDictionary<string, Qc.FragmentationCall>?)>)(file =>
+        {
+            string name = Path.GetFileName(file);
+            var (report, _) = QcStage.Run(spectraDir, Path.Combine(d, "02b_qc_probe_early"), profile, _m, ParamsFile(acc, profile), _runDate,
+                new HashSet<string>(StringComparer.Ordinal) { name }, probe: true, gates: QcFor(acc, profile));
+            bool pass = report[name]?["pass"]?.GetValue<bool>() == true;
+            return (pass, pass ? Search.SearchStage.FragmentationFromQc(report, new[] { file }, profile) : null);
+        });
+        var early = new ProbeHeadStart(probeProfile, chemistry, qc,
+            (file, fragmentation, token) => ProbeSearchRunner(probeProfile, _m, new[] { file }, chemistry, fragmentation,
+                Path.Combine(d, "02c_probe_search", Path.GetFileNameWithoutExtension(file)), token),
+            m => Log($"{acc} PROBE SEARCH head start: {m}"), ct);
+        _headStarts[acc] = early;
+        return early;
+    }
+
+    private async Task<Profile?> ProbeCoreAsync(QueueEntry e, CancellationToken ct)
+    {
         string acc = e.Accession;
         // Screen the LIVE PRIDE record before any download: acquisition, labelling and enrichment are read from every text
         // field (a labelling time course once reached the queue because discovery read only the protocols).
@@ -1006,7 +1063,28 @@ public sealed class BatchRunner
             rec = hits.FirstOrDefault(h => h.Accession == SearchKey.Accession(acc)) is { } h ? new PrideProjectSearchResultLike(h) : null;
         }
         catch (Exception ex) when (Envelope.IsUnavailable(ex)) { Log($"{acc} screen: PRIDE unavailable ({ex.Message}); retry next pass"); return null; }
-        if (rec is null) { Log($"{acc} screen: PRIDE returned no record; retry next pass"); return null; }
+        if (rec is null)
+        {
+            // PRIDE has no record. A dataset hosted at another repository (MassIVE, iProX, jPOST) never gets one, and was
+            // retried every pass for ever. ProteomeXchange names its host: park it by name. A dataset PRIDE hosts (not
+            // public yet) or one ProteomeXchange does not know is still tried again next pass.
+            string? host;
+            try
+            {
+                host = await _search.TryGetProteomeXchangeXmlAsync(SearchKey.Accession(acc), ct).ConfigureAwait(false) is { } xml
+                    ? ProteomeXchangeRecord.HostingRepository(xml) : null;
+            }
+            catch (Exception ex) when (Envelope.IsUnavailable(ex)) { Log($"{acc} screen: PRIDE has no record and ProteomeXchange is unavailable ({ex.Message}); retry next pass"); return null; }
+            if (host is not null && !host.Equals("PRIDE", StringComparison.OrdinalIgnoreCase))
+            {
+                string why = $"PRIDE has no record of it, and ProteomeXchange names {host} as its hosting repository; the batch fetches PRIDE's deposits only";
+                Log($"{acc} SCREENED OUT ({OtherRepositoryStatus}): {why}");
+                Record(acc, ("status", OtherRepositoryStatus), ("detail", why), ("hosting_repository", host));
+                return null;
+            }
+            Log($"{acc} screen: PRIDE returned no record{(host is null ? "" : " (ProteomeXchange names PRIDE as its host)")}; retry next pass");
+            return null;
+        }
 
         var acq = AcquisitionClassifier.Classify(rec.Record);
         // 2026-11-20 (PXD033714): the record's words read non-specific cleavage (an immunopeptidome named beside a tryptic
@@ -1225,7 +1303,10 @@ public sealed class BatchRunner
         IReadOnlySet<string> probeFiles;
         try
         {
-            var fetched = await FetchStage.RunAsync(FetchRequestFor(acc, Pick.ProbeSpread, dep), _files, ct, m => Log($"{acc} PROBE fetch {m}")).ConfigureAwait(false);
+            // G143: under a probe search, each file is searched while the next one downloads (ProbeHeadStart).
+            var early = profile.ProbeSearch ? StartHeadStart(acc, profile, chemistry, ct) : null;
+            var fetched = await FetchStage.RunAsync(FetchRequestFor(acc, Pick.ProbeSpread, dep) with { OnFileReady = early is null ? null : early.Ready },
+                _files, ct, m => Log($"{acc} PROBE fetch {m}")).ConfigureAwait(false);
             probeFiles = ProbeFileNames(fetched);
         }
         // Not the caller's cancellation: an HttpClient timeout is a TaskCanceledException too, and it is unavailability.
@@ -1411,26 +1492,125 @@ public sealed class BatchRunner
     internal Func<Profile, Machine, IReadOnlyList<string>, DepositChemistry?, IReadOnlyDictionary<string, Qc.FragmentationCall>?, string, CancellationToken, Task<string>>
         ProbeSearchRunner { get; init; } = Search.ProbeSearch.RunAsync;
 
+    /// <summary>The state key that names the probe files whose search did not finish (G143). It is absent when every one
+    /// finished.</summary>
+    internal const string ProbeUnfinishedKey = "probe_search_unfinished";
+
+    /// <summary>What the per-file probe searches gave:
+    /// <list type="bullet">
+    /// <item>the runs' measures and precursor offsets;</item>
+    /// <item>the files whose search finished;</item>
+    /// <item>one line for each file whose search did not.</item>
+    /// </list></summary>
+    internal sealed record ProbeFileSearches(IReadOnlyDictionary<string, Qc.RunMeasures> Runs, IReadOnlyDictionary<string, double> Offsets,
+        IReadOnlyList<string> Finished, IReadOnlyList<string> Unfinished);
+
+    /// <summary>
+    /// G143 (the user, 2026-11-27: "it could run three separate 1 file runs ... we don't need the three together
+    /// necesseraily"): each probe file is searched in its own MetaMorpheus run, one after another, into
+    /// <c>&lt;outRoot&gt;\&lt;file&gt;</c>. Each run has the probe's whole time limit.
+    /// <para>
+    /// Until now the files were searched together, and a search that ran out of time lost them all. PXD031710's three
+    /// ion-trap files did so at 240 min on 2026-11-05.
+    /// </para>
+    /// <para>
+    /// The measures and the judge were already per run, so the runs' measures are the union of the files'. Each file's
+    /// FDR is now its own.
+    /// </para>
+    /// <para>
+    /// A file whose search fails is named, and the next is searched. A file that runs out of time ends the searching: the
+    /// probe files are alike, so the next would run out of time too, and the probe's wall clock stays near one limit.
+    /// </para>
+    /// </summary>
+    internal async Task<ProbeFileSearches> SearchProbeFilesAsync(string acc, Profile profile, IReadOnlyList<string> spectra,
+        DepositChemistry? chemistry, IReadOnlyDictionary<string, Qc.FragmentationCall>? fragmentation, string outRoot, CancellationToken ct)
+    {
+        var panel = ProbePanelAccessions(profile, _m);
+        var runs = new Dictionary<string, Qc.RunMeasures>(StringComparer.Ordinal);
+        var offsets = new Dictionary<string, double>(StringComparer.Ordinal);
+        var finished = new List<string>();
+        var unfinished = new List<string>();
+        bool outOfTime = false;
+        // Part 2: the files searched while the others downloaded, when they were searched as this probe searches them.
+        IReadOnlyDictionary<string, ProbeHeadStart.Outcome>? early = null;
+        if (_headStarts.TryRemove(acc, out var headStart))
+        {
+            if (headStart.Serves(profile, chemistry))
+            {
+                early = await headStart.FinishAsync().ConfigureAwait(false);
+                outOfTime = headStart.RanOutOfTime;
+            }
+            else Log($"{acc} PROBE SEARCH: the early searches used {headStart.Profile.Key} and the chemistry read before the download, "
+                     + $"but the probe searches under {profile.Key} with the chemistry it has now; every file is searched again");
+            await headStart.DisposeAsync().ConfigureAwait(false);
+        }
+        for (int i = 0; i < spectra.Count; i++)
+        {
+            string file = spectra[i], name = Path.GetFileName(file);
+            string head = $"{acc} PROBE SEARCH file {i + 1} of {spectra.Count} ({name})";
+            string? psms = null;
+            Exception? failure = null;
+            double minutes;
+            string when = "";
+            if (early is not null && early.TryGetValue(name, out var o)
+                && Equals(o.Fragmentation?.GetValueOrDefault(name), fragmentation?.GetValueOrDefault(name)))
+                (psms, failure, minutes, when) = (o.Psms, o.Failure, o.Minutes, ", while the other probe files downloaded");
+            else if (outOfTime)
+            {
+                unfinished.Add($"{name}: not searched, since an earlier file's search ran out of time");
+                continue;
+            }
+            else
+            {
+                var clock = Stopwatch.StartNew();
+                try
+                {
+                    psms = await ProbeSearchRunner(profile, _m, new[] { file }, chemistry, fragmentation,
+                        Path.Combine(outRoot, Path.GetFileNameWithoutExtension(file)), ct).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (!ct.IsCancellationRequested) { failure = ex; }
+                minutes = clock.Elapsed.TotalMinutes;
+            }
+            if (failure is null)
+            {
+                try
+                {
+                    var measured = Qc.ProbeMeasures.FromAllPsms(psms!, panel);
+                    foreach (var (run, m) in measured) runs[run] = m;
+                    if (profile.PrecursorWindow == "probe")
+                        foreach (var (run, ppm) in Qc.ProbeMeasures.PrecursorOffsets(psms!)) offsets[run] = ppm;
+                    finished.Add(file);
+                    Log($"{head}: {measured.Values.Sum(m => m.Psms)} PSMs at 1% in {minutes:0.0} min{when}");
+                    continue;
+                }
+                catch (Exception ex) when (!ct.IsCancellationRequested) { failure = ex; }
+            }
+            outOfTime |= failure is TimeoutException;
+            string what = failure is TimeoutException ? "ran out of time" : "failed";
+            unfinished.Add($"{name}: {what} after {minutes:0.0} min{when} ({failure.GetType().Name}: {failure.Message})");
+            Log($"{head} {what.ToUpperInvariant()} after {minutes:0.0} min{when} ({failure.GetType().Name}): {failure.Message}");
+        }
+        return new ProbeFileSearches(runs, offsets, finished, unfinished);
+    }
+
     /// <summary>
     /// D32/D34/D35 slice 3: a short search of the probe files measures each run's species, cysteine share and phospho/GG
     /// share. A measurement that contradicts the record parks the deposit and is announced; a measured enrichment is
     /// recorded beside the screen's. False when the deposit stops here.
     /// </summary>
-    private async Task<bool> ProbeSearchAsync(QueueEntry e, Profile profile, Acquisition acq, DepositChemistry? chemistry,
+    internal async Task<bool> ProbeSearchAsync(QueueEntry e, Profile profile, Acquisition acq, DepositChemistry? chemistry,
         JsonObject probeQc, ExperimentRecord xr, CancellationToken ct)
     {
         string acc = e.Accession, d = Run(acc);
         var spectra = ProbeSpectra(Path.Combine(d, "02_fetch", "spectra"), probeQc);
-        IReadOnlyDictionary<string, Qc.RunMeasures> runs;
-        IReadOnlyDictionary<string, double>? offsets = null;
+        ProbeFileSearches searched;
+        IReadOnlyDictionary<string, Qc.FragmentationCall>? fragmentation;
         try
         {
-            var fragmentation = Search.SearchStage.FragmentationFromQc(probeQc, spectra, profile);
+            fragmentation = Search.SearchStage.FragmentationFromQc(probeQc, spectra, profile);
             // v0.4.21: the machine's probe_search_minutes over the profile's (larger files take longer).
             var probeProfile = ProbeMinutes is { } pm ? profile with { ProbeSearchMinutes = pm } : profile;
-            string psms = await ProbeSearchRunner(probeProfile, _m, spectra, chemistry, fragmentation, Path.Combine(d, "02c_probe_search"), ct).ConfigureAwait(false);
-            runs = Qc.ProbeMeasures.FromAllPsms(psms, ProbePanelAccessions(profile, _m));
-            if (profile.PrecursorWindow == "probe") offsets = Qc.ProbeMeasures.PrecursorOffsets(psms);
+            searched = await SearchProbeFilesAsync(acc, probeProfile, spectra, chemistry, fragmentation, Path.Combine(d, "02c_probe_search"), ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
@@ -1439,6 +1619,21 @@ public sealed class BatchRunner
             Experiment(acc, xr, "probe_search_failed", ex.Message);
             return false;
         }
+        // A file that did not finish is named in the state, and cleared there by a probe whose every file finished.
+        Record(acc, (ProbeUnfinishedKey, searched.Unfinished.Count == 0 ? null
+            : new JsonArray(searched.Unfinished.Select(u => (JsonNode?)u).ToArray())));
+        if (searched.Finished.Count == 0)
+        {
+            string why = $"no probe file's search finished: {string.Join("; ", searched.Unfinished)}";
+            Log($"{acc} PROBE SEARCH FAILED: {why}");
+            Record(acc, ("status", "probe_search_failed"), ("detail", why));
+            Experiment(acc, xr, "probe_search_failed", why);
+            return false;
+        }
+        if (searched.Unfinished.Count > 0)
+            Log($"{acc} PROBE SEARCH judged on {searched.Finished.Count} of {spectra.Count} probe file(s); not finished: {string.Join("; ", searched.Unfinished)}");
+        IReadOnlyDictionary<string, Qc.RunMeasures> runs = searched.Runs;
+        IReadOnlyDictionary<string, double>? offsets = profile.PrecursorWindow == "probe" ? searched.Offsets : null;
         xr.ProbeSearch(runs);
         if (offsets is not null)
         {
@@ -1450,11 +1645,28 @@ public sealed class BatchRunner
             Record(acc, ("probe_precursor_offsets_ppm", new JsonObject(offsets.OrderBy(kv => kv.Key, StringComparer.Ordinal)
                 .Select(kv => KeyValuePair.Create(kv.Key, (JsonNode?)kv.Value)))));
         }
+        // D95, D100: when the probe's cysteines are suspicious, the reagent probe names the reagent from the same files. A
+        // reagent it names is the chemistry the judge and the full search use; a worker's travels in its package's state.
+        // G143: it reads the files whose probe search finished, so a file too slow to search is not searched again here.
+        if (await Qc.ReagentProbe.RunAsync(ProbeSearchRunner, profile, _m, searched.Finished, chemistry, fragmentation, runs,
+                Path.Combine(d, "02d_reagent_probe"), ct).ConfigureAwait(false) is { } reagent)
+        {
+            Log($"{acc} REAGENT PROBE ({reagent.Verdict}): {reagent.Evidence}");
+            xr.Fact("cysteine_reagent", reagent.Verdict == Qc.ReagentProbe.Reagent ? reagent.Family : reagent.Verdict, ChemistrySource.ProbeSpectra, reagent.Evidence);
+            Record(acc, (Qc.ReagentProbe.StateKey, Qc.ReagentProbe.ToJson(reagent)));
+            if (Qc.ReagentProbe.AlkylationJson(reagent, chemistry) is { } alkylation)
+            {
+                Record(acc, (Qc.ReagentProbe.AlkylationKey, alkylation));
+                chemistry = Qc.ReagentProbe.Apply(chemistry!, alkylation);
+                if (_q.ExceptionFor(acc) is { Alkylation: DepositException.NoAlkylation } noAlk) chemistry = chemistry.Unalkylated(noAlk.Reason);
+                _chemistry[acc] = chemistry;
+            }
+        }
         bool expectCarbamidomethyl = chemistry is null || chemistry.CysMods.Any(c => c.Name == "Carbamidomethyl" && c.Fixed);
         var verdict = Qc.ProbeJudge.Judge(runs, Qc.ProbeJudge.SpeciesName(e.Organism), expectCarbamidomethyl, acq.Enrichment != "none",
-            spectra.Select(s => Path.GetFileNameWithoutExtension(s)).ToList());
+            searched.Finished.Select(s => Path.GetFileNameWithoutExtension(s)).ToList());
         foreach (string note in verdict.Notes) Log($"{acc} PROBE SEARCH: {note}");
-        Log($"{acc} PROBE SEARCH " + (runs.Count == 0 ? $"no PSM at 1% FDR in any of its {spectra.Count} run(s)" : string.Join("; ", runs.OrderBy(kv => kv.Key, StringComparer.Ordinal).Select(kv =>
+        Log($"{acc} PROBE SEARCH " + (runs.Count == 0 ? $"no PSM at 1% FDR in any of its {searched.Finished.Count} run(s)" : string.Join("; ", runs.OrderBy(kv => kv.Key, StringComparer.Ordinal).Select(kv =>
             $"{kv.Key}: psms={kv.Value.Psms} species={string.Join("/", kv.Value.SpeciesPsms.OrderByDescending(s => s.Value).Select(s => $"{s.Key}:{s.Value}"))} panel={kv.Value.PanelPsms} cys={kv.Value.CysteineShare:P1}"))));
         if (verdict.MeasuredEnrichment is { } measured)
         {
@@ -1482,6 +1694,10 @@ public sealed class BatchRunner
     /// and the deposit gets one more look when the question's design for it changes (<see cref="DesignStamp"/>).
     /// </summary>
     internal const string IsobaricDesignStatus = "waiting_isobaric_design";
+
+    /// <summary>A deposit PRIDE has no record of, which ProteomeXchange says another repository hosts (MassIVE, iProX,
+    /// jPOST). It settles here until the engine fetches from that repository.</summary>
+    internal const string OtherRepositoryStatus = "waiting_other_repository";
 
     /// <summary>
     /// v0.4.34 (PLAN_tmt-dda-2 stage 6): which channel design an isobaric deposit will be searched with, said before the full
@@ -1803,6 +2019,82 @@ public sealed class BatchRunner
         }
     }
 
+    /// <summary>How long one registration may take. It copies the stage into the store: on aging's, 1 MB for a stage that
+    /// analysed nothing, up to 342 MB for an isobaric one.</summary>
+    internal static readonly TimeSpan DifferentialRegisterTimeout = TimeSpan.FromHours(1);
+
+    /// <summary>At most this many deposits a publish registers that were delivered with a stage and no registration
+    /// recorded. That covers deposits delivered before the batch registered stages, and stages written outside it.</summary>
+    internal const int DifferentialCatchUpPerPublish = 50;
+
+    /// <summary>datarepo's engine that registers a stage (<c>PXReprise.Catalog.Runner.DifferentialEngine</c>, from catalog
+    /// format 18).</summary>
+    internal const string DifferentialRegisterEngine = "differential.register";
+
+    /// <summary>
+    /// <c>datarepo run differential.register &lt;acc&gt; --store &lt;store&gt; (--bundle &lt;acc&gt;=&lt;id&gt; | --latest)
+    /// --input stage=&lt;stage&gt;</c>. The bundle is pinned to the one the delivery's ingest wrote, because a re-searched
+    /// deposit has several and the stage binds only to the search it read. With no bundle id known, the newest one, which
+    /// the catalog serves.
+    /// </summary>
+    internal static List<string> DifferentialRegisterArgv(string datarepo, string acc, string store, string stage, string? bundleId)
+    {
+        var argv = new List<string> { datarepo, "run", DifferentialRegisterEngine, acc, "--store", store };
+        argv.AddRange(bundleId is null ? ["--latest"] : ["--bundle", $"{acc}={bundleId}"]);
+        argv.AddRange(["--input", $"stage={stage}"]);
+        return argv;
+    }
+
+    /// <summary>
+    /// After a delivery, and in the publish's catch-up: registers the deposit's differential stage (06_differential)
+    /// beside its bundle in the store, so the catalog serves it (datarepo's differential layer, catalog format 18). It
+    /// runs under the delivery lock, as the ingest does. A deposit with no stage (the machine turns the stage off, or it
+    /// failed) has nothing to register. A failure is logged and recorded, never a failed delivery, and a recorded result
+    /// is not retried: a datarepo that refuses a stage says why, and an operator decides.
+    /// </summary>
+    private async Task DifferentialRegisterAsync(string acc, string manifest, string? bundleId, CancellationToken ct)
+    {
+        string stage = Path.Combine(Run(acc), "06_differential");
+        if (_m.DataRepo is null || !File.Exists(Path.Combine(stage, "provenance.json"))) return;
+        try
+        {
+            var argv = DifferentialRegisterArgv(_m.DataRepo, acc, PtmQtlBatch.StoreOf(manifest), stage, bundleId);
+            var (exit, stdout, stderr) = await RunProcessFullAsync(argv, DifferentialRegisterTimeout, ct).ConfigureAwait(false);
+            string full = KeepOutput(OutputDir, acc, "differential_register", argv, exit, stdout, stderr, DateTime.UtcNow);
+            var (written, done) = PtmQtlBatch.ReadOutput(stdout);
+            string? artefact = written.Concat(done).FirstOrDefault();
+            string tail = Tail((stdout + stderr).Trim());
+            Log($"{acc} DIFFERENTIAL registered rc={exit} {(bundleId is null ? "newest bundle" : $"bundle={bundleId}")}"
+                + (artefact is null ? "" : $" artefact={artefact}{(written.Count == 0 ? " (already registered)" : "")}") + $" (full output {full})"
+                + (exit == 0 ? "" : $"\n{tail}"));
+            Record(acc, ("differential_register_rc", exit), ("differential_register_artefact", artefact), ("differential_register_bundle", bundleId),
+                ("differential_register_out", tail), ("differential_register_log", full));
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or System.ComponentModel.Win32Exception or InvalidOperationException)
+        {
+            Log($"{acc} DIFFERENTIAL could not be registered ({ex.GetType().Name}: {ex.Message}); the delivery stands");
+            Record(acc, ("differential_register_rc", -1), ("differential_register_out", ex.Message));
+        }
+    }
+
+    /// <summary>
+    /// Before the question's publish builds the catalog, under the delivery lock: registers the stage of at most
+    /// <see cref="DifferentialCatchUpPerPublish"/> delivered deposits that have one on disk and no registration recorded,
+    /// each against its newest bundle. Registering a stage already in the store is "already done", and writes nothing.
+    /// </summary>
+    private async Task DifferentialCatchUpAsync(string manifest, CancellationToken ct)
+    {
+        if (_m.DataRepo is null) return;
+        var behind = State()["datasets"]!.AsObject()
+            .Where(kv => kv.Value is JsonObject o && Delivered(o) && o["differential_register_rc"] is null
+                         && File.Exists(Path.Combine(Run(kv.Key), "06_differential", "provenance.json")))
+            .Select(kv => kv.Key).Order(StringComparer.Ordinal).ToList();
+        if (behind.Count == 0) return;
+        Log($"DIFFERENTIAL catch-up: registering {Math.Min(behind.Count, DifferentialCatchUpPerPublish)} of {behind.Count} delivered deposit(s) with a stage and no registration recorded");
+        foreach (var acc in behind.Take(DifferentialCatchUpPerPublish))
+            await DifferentialRegisterAsync(acc, manifest, null, ct).ConfigureAwait(false);
+    }
+
     private void Cleanup(string acc)
     {
         try
@@ -1946,8 +2238,16 @@ public sealed class BatchRunner
         {
             ManifestEntry.EnsureExists(manifest, _q.Name, _m.WorkRoot);
             var split = _q.ExceptionFor(e.Accession)?.Split;
-            ManifestEntry.Append(manifest, e, profile, Run(e.Accession), Entry(e.Accession), _m.WorkRoot, split, _q.RestrictionsFor(e.Accession));
-            Log($"{e.Accession} MANIFEST entry appended" + (split is null ? "" : $" (split by {split.By}; {split.Accession}'s own entry, if served, retired as superseded)"));
+            // G144: the log says what was written. Until 2026-11-27 it said "appended" also when an earlier search's entry was
+            // kept, and the ingest then read that search's outputs (PXD027318, PXD036557: "unchanged").
+            var wrote = ManifestEntry.Append(manifest, e, profile, Run(e.Accession), Entry(e.Accession), _m.WorkRoot, split, _q.RestrictionsFor(e.Accession));
+            Log($"{e.Accession} MANIFEST entry " + wrote switch
+                {
+                    ManifestWrite.Replaced => "replaced: it described another search (its notes say which)",
+                    ManifestWrite.Kept => "kept: it already describes this search",
+                    _ => "appended",
+                }
+                + (split is null ? "" : $" (split by {split.By}; {split.Accession}'s own entry, if served, retired as superseded)"));
             var qcNames = JsonNode.Parse(File.ReadAllText(Path.Combine(Run(e.Accession), "02b_qc", "qc_report.json")))!.AsObject().Select(kv => kv.Key);
             if (MixedSamples.Detect(qcNames) is { } mixed)
                 Log($"{e.Accession} POSSIBLY MIXED SAMPLES (flagged in the manifest; curate run_enrichment): {MixedSamples.Describe(mixed)}");
@@ -1958,6 +2258,7 @@ public sealed class BatchRunner
         // ingest as begun, so a driver that dies inside it leaves the deposit undelivered and the next start re-ingests.
         Record(e.Accession, ("ingest_rc", -1), ("ingest_out", $"ingest started {DateTime.UtcNow:yyyy-MM-dd'T'HH:mm:ss'Z'} and has not finished"));
         int rc;
+        string? bundleId = null;   // this ingest's bundle, when datarepo's reply names it
         if (_ingestJson)
         {
             // datarepo 1.0+: one JSON envelope on stdout, the human report on stderr.
@@ -1966,6 +2267,7 @@ public sealed class BatchRunner
             string full = KeepOutput(OutputDir, e.Accession, "ingest", argv, exit, stdout, stderr, DateTime.UtcNow);
             var o = IngestEnvelope.Read(stdout, e.Accession, exit);
             rc = o.Rc;
+            bundleId = o.BundleId;
             string report = Tail(stderr);
             Log($"{e.Accession} INGEST rc={rc} status={o.Status ?? "?"}{(o.BundleId is null ? "" : $" bundle={o.BundleId}")}{(o.Mismatches is > 0 ? $" mismatches={o.Mismatches}" : "")}"
                 + (o.Reasons.Count > 0 ? $" reasons: {string.Join(" | ", o.Reasons)}" : "") + $" (full output {full})\n{report}");
@@ -1997,6 +2299,7 @@ public sealed class BatchRunner
             }
             Prune(e.Accession);
             await PtmQtlSitePairsAsync(e.Accession, profile, manifest, ct).ConfigureAwait(false);
+            await DifferentialRegisterAsync(e.Accession, manifest, bundleId, ct).ConfigureAwait(false);
         }
         if (rc != 0 || _q.Publish.Command.Count == 0) return;
         // D41 rule 6: publishing is scheduled (PublishLoopAsync), no longer run after each ingest. A new delivery waits for
@@ -2081,6 +2384,7 @@ public sealed class BatchRunner
             DateTime started = DateTime.UtcNow;
             RecordPublish(("last_started_utc", started.ToString("o")), ("waiting", Names(waiting)));
             Log($"PUBLISH start: {waiting.Count} deposit(s) delivered since the last successful publish ({Brief(waiting)}); limit {pub.TimeoutHours:0.#} h, free {FreeGb():0} GB");
+            await DifferentialCatchUpAsync(pub.Manifest!, ct).ConfigureAwait(false);
             await PtmQtlBeforePublishAsync(pub.Manifest!, ct).ConfigureAwait(false);
             // G38 (promised to dataRepo): the whole output goes to a file; batch.log and state keep only the tail.
             var argv = PublishArgv(pub.Command, pub.Manifest!, _m.DataRepo!);
@@ -2500,6 +2804,9 @@ public sealed class BatchRunner
 
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, DepositChemistry> _chemistry = new(StringComparer.Ordinal);
 
+    /// <summary>The chemistry the search will take for <paramref name="acc"/>, if this driver has read it; for tests.</summary>
+    internal DepositChemistry? CachedChemistry(string acc) => _chemistry.TryGetValue(acc, out var c) ? c : null;
+
     /// <summary>
     /// G19: the deposit's chemistry (ChemistryDetector, D22-D24), from PRIDE's project record, the deposit's SDRF (downloaded
     /// into 01_chemistry, kilobytes) and the question's curated SDRF. Written to 01_chemistry/chemistry.json and the state;
@@ -2523,6 +2830,9 @@ public sealed class BatchRunner
         if (_q.Designs?.For(acc) is { } c && File.Exists(c)) curated = new Readers.SdrfDocument(c);
         // G40: a profile that ships a modification for a thiol reagent (NBF-Cl) searches such a deposit instead of parking it.
         var chem = ChemistryDetector.Detect(project, curated, deposited, rawFiles, profile.ThiolReagents);
+        // D95, D100: a reagent the probe's own spectra named (Qc.ReagentProbe) outranks every source read above. It is kept
+        // in the state, so a restart, a retry or the controller taking a worker's package searches with it.
+        chem = Qc.ReagentProbe.Apply(chem, Entry(acc)?[Qc.ReagentProbe.AlkylationKey]);
         // v0.4.15: the question states the cysteines were never alkylated; it outranks every source read above.
         if (_q.ExceptionFor(acc) is { Alkylation: DepositException.NoAlkylation } ex) chem = chem.Unalkylated(ex.Reason);
         // v0.4.45: a label the probe's own spectra decided (LabelFreeBySpectra) outranks PRIDE's words. It is kept in the state,

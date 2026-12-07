@@ -66,12 +66,12 @@ annotation_sources: 0
 assay_runs: 0
 assays: 2
 catalog_bundles: 1
-catalog_checks: 66
+catalog_checks: 71
 catalog_engine_artefacts: 0
 catalog_meta: 1
 catalog_reconciliation: 5
 catalog_study_bundles: 0
-catalog_tables: 74
+catalog_tables: 82
 clock_features: 0
 clock_models: 0
 curated_design_factors: 0
@@ -88,6 +88,13 @@ deposit_contacts: 0
 deposit_records: 0
 deposit_references: 0
 deposits: 1
+differential_analyses: 0
+differential_decisions: 0
+differential_exclusions: 0
+differential_files: 0
+differential_findings: 0
+differential_results: 0
+differential_stages: 0
 feature_set_members: 0
 feature_sets: 0
 gene_ortholog_status: 0
@@ -110,6 +117,7 @@ peptide_index: 40
 peptidoform_ions: 40
 peptidoforms: 40
 peptidoforms_1pct: 40
+precursors: 0
 protein_annotations: 0
 protein_datasets: 62
 protein_genes: 0

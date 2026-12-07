@@ -96,8 +96,8 @@ public class SplitDepositTests
         Assert.That(DatasetEntry.ContentFields, Does.Not.Contain("split_reason"));
     }
 
-    [TestCase(PartA, "    split_reason: species-ish\n", "split_reason 'species-ish' is not one of chemistry, enrichment, label, plex, species, tissue")]
-    [TestCase(PartA, "    split_reason: [species, label]\n", "is not one of chemistry, enrichment, label, plex, species, tissue")]
+    [TestCase(PartA, "    split_reason: species-ish\n", "split_reason 'species-ish' is not one of acquisition, chemistry, cohort, enrichment, label, plex, species, tissue")]
+    [TestCase(PartA, "    split_reason: [species, label]\n", "is not one of acquisition, chemistry, cohort, enrichment, label, plex, species, tissue")]
     [TestCase(Bare, "    split_reason: species\n", "split_reason 'species' is written on a key that names no group")]
     public void ASplitReasonOffTheListOrOnAWholeDepositIsRefused(string key, string line, string message)
     {
@@ -190,7 +190,7 @@ public class SplitDepositTests
         Assert.Multiple(() =>
         {
             Assert.That(split.FailedChecks, Is.Empty);
-            Assert.That(Rows(split, "SELECT catalog_version FROM catalog_meta").Single()[0], Is.EqualTo("17"));
+            Assert.That(Rows(split, "SELECT catalog_version FROM catalog_meta").Single()[0], Is.EqualTo("18"));
             Assert.That(Rows(split, "SELECT dataset_id, accession, split_group, split_reason FROM dataset_overview ORDER BY dataset_id"),
                 Is.EqualTo(new[]
                 {

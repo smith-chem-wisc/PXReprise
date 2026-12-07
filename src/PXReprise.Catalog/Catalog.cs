@@ -267,8 +267,10 @@ public static partial class CatalogBuilder
     /// reference engines are copied into <c>go_accession_terms</c>, <c>go_terms</c>, <c>go_closure</c>,
     /// <c>go_term_categories</c> and <c>go_group_members</c>, and <c>protein_localizations</c>,
     /// <c>organelle_term_categories</c>, <c>annotation_sources</c> and the new <c>go_group_status</c> are derived from them
-    /// (kind <c>derived</c>), with the same rows go's definition gives.</remarks>
-    public static string CatalogVersion => SchemaContract.IsPython0320 ? "8" : "17";
+    /// (kind <c>derived</c>), with the same rows go's definition gives. "17" was released in PXReprise 1.0.0. "18" adds the
+    /// differential layer (<c>CatalogDifferential.cs</c>; our 145, PXR-R85): seven tables filled from
+    /// <c>differential.register</c>'s artefacts, in every catalog, empty when no stage is registered for a served bundle.</remarks>
+    public static string CatalogVersion => SchemaContract.IsPython0320 ? "8" : "18";
 
     /// <summary>Bundle tables a catalog does not hold. PSMs are archived per deposit, never in a catalog (PXReprise's
     /// public-data contract, rule 3; D48 step 2): they are 82% of a store's bytes, and nothing served from a catalog
@@ -1006,6 +1008,14 @@ public static partial class CatalogBuilder
                 ["go_release"] = "The GO release.",
                 ["source_id"] = "The search's `annotation_sources` row.",
             }),
+        // The differential layer (format 18): CatalogDifferential.cs.
+        [DifferentialStagesTable] = DifferentialDoc(DifferentialStagesTable),
+        [DifferentialAnalysesTable] = DifferentialDoc(DifferentialAnalysesTable),
+        [DifferentialResultsTable] = DifferentialDoc(DifferentialResultsTable),
+        [DifferentialDecisionsTable] = DifferentialDoc(DifferentialDecisionsTable),
+        [DifferentialExclusionsTable] = DifferentialDoc(DifferentialExclusionsTable),
+        [DifferentialFindingsTable] = DifferentialDoc(DifferentialFindingsTable),
+        [DifferentialFilesTable] = DifferentialDoc(DifferentialFilesTable),
         [AnnotationsTable] = new(
             "One row per dataset: what the producer's manifest says ABOUT it that is not identity -- its "
             + "notes, flags, status and reason. Taken from the manifest `datarepo build` was given, NOT from "
@@ -1610,16 +1620,12 @@ public static partial class CatalogBuilder
         foreach (var engine in Runner.EngineTables.Values.Distinct().Order(SourcesPy.CodePointOrder))
         {
             var byDb = new Dictionary<string, List<ArtefactRef>>(StringComparer.Ordinal);
-            var stale = new List<string>();
-            foreach (var r in Runner.DiscoverArtefacts(store, engine))
+            var (served, skipped) = Runner.ServedArtefacts(Runner.DiscoverArtefacts(store, engine)
+                .Where(r => r.Inputs.GetValueOrDefault("search_database") is { } sha && dbIndex.ContainsKey(sha)));
+            var stale = skipped.Select(r => $"{r.ArtefactId} (schema {r.SchemaVersion})").ToList();
+            foreach (var r in served)
             {
-                var sha = r.Inputs.GetValueOrDefault("search_database");
-                if (sha is null || !dbIndex.ContainsKey(sha)) continue;
-                if (r.SchemaVersion != SchemaContract.Version)
-                {
-                    stale.Add($"{r.ArtefactId} (schema {r.SchemaVersion})");
-                    continue;
-                }
+                var sha = r.Inputs["search_database"];
                 if (!byDb.TryGetValue(sha, out var list)) byDb[sha] = list = [];
                 list.Add(r);
             }
@@ -1651,6 +1657,7 @@ public static partial class CatalogBuilder
             SelectGo(store, bundles, chosen, checks);
             SelectOrthology(store, chosen, checks);
             SelectPtmQtl(store, bundles, chosen, checks);
+            SelectDifferential(store, bundles, chosen, checks);
         }
         return (chosen, checks);
     }
@@ -1666,9 +1673,8 @@ public static partial class CatalogBuilder
     /// </remarks>
     private static void SelectOrthology(string store, List<ArtefactRef> chosen, List<CatalogCheck> checks)
     {
-        var all = Runner.DiscoverArtefacts(store, Runner.OrthologyEngine);
-        var current = all.Where(r => r.SchemaVersion == SchemaContract.Version).ToList();
-        var stale = all.Where(r => r.SchemaVersion != SchemaContract.Version).Select(r => $"{r.ArtefactId} (schema {r.SchemaVersion})").ToList();
+        var (current, skipped) = Runner.ServedArtefacts(Runner.DiscoverArtefacts(store, Runner.OrthologyEngine));
+        var stale = skipped.Select(r => $"{r.ArtefactId} (schema {r.SchemaVersion})").ToList();
         if (current.Count > 1)
             throw new CatalogException(
                 $"{Runner.OrthologyEngine}: {current.Count} snapshots are registered ({string.Join(", ", current.Select(r => r.ArtefactId))}). "
@@ -1764,10 +1770,10 @@ public static partial class CatalogBuilder
                     $"{r.DatasetId} appears twice ({prior.BundleId} and "
                     + $"{r.BundleId}). A catalog holds one bundle per dataset.");
             seen[r.DatasetId] = r;
-            if (r.SchemaVersion != SchemaContract.Version)
+            if (!SchemaContract.Serves(r.SchemaVersion))
                 throw new CatalogException(
                     $"{r.DatasetId} bundle {r.BundleId} was written against schema "
-                    + $"{r.SchemaVersion}, and this build writes schema {SchemaContract.Version}. Re-ingest "
+                    + $"{r.SchemaVersion}, and this build serves schema {SchemaContract.ServedText}. Re-ingest "
                     + "it, or build with the ingester that wrote it.");
         }
 
@@ -1797,10 +1803,11 @@ public static partial class CatalogBuilder
 
         var engines = (artefacts ?? []).ToList();
         foreach (var r in engines)
-            if (r.SchemaVersion != SchemaContract.Version)
+            if (!Runner.Serves(r))
                 throw new CatalogException(
                     $"engine artefact {r.ArtefactId} ({r.Engine}) was written against schema "
-                    + $"{r.SchemaVersion}, and this build writes {SchemaContract.Version}. Re-run it.");
+                    + $"{r.SchemaVersion}, and this build serves {SchemaContract.ServedText}"
+                    + (SchemaContract.Serves(r.SchemaVersion) ? ", but a table it wrote has changed since" : "") + ". Re-run it.");
 
         var datasets = seen.Keys.Order(SourcesPy.CodePointOrder).ToList();
         // Refused before anything is staged, since nothing loaded can change it. Python 0.32.0 had no splits.
@@ -1878,6 +1885,7 @@ public static partial class CatalogBuilder
                 studyCounts = CreateStudyTables(con, study);
                 foreach (var (k, v) in CreateEngineTables(con, engines, views)) rowCounts[k] = v;
                 foreach (var (k, v) in LoadPtmQtlRows(con, bundles, engines, views)) rowCounts[k] = v;
+                LoadDifferentialRows(con, bundles, engines, views);
                 BuildEngineDerived(con, bundles);
                 Lap("study and engines");
                 foreach (var (k, v) in BuildOrthology(con, engines)) rowCounts[k] = v;
@@ -1913,6 +1921,7 @@ public static partial class CatalogBuilder
                     .. checks,
                     .. engineChecks ?? [],
                     .. AnnotationsActive ? [AnnotationCheck(annotations), splitCheck!] : Array.Empty<CatalogCheck>(),
+                    .. OlderSchemaCheck(bundles, engines) is { } older ? [older] : Array.Empty<CatalogCheck>(),
                     .. AnnotationsActive && exclusions.Count > 0 ? [RunExclusionCheck(con, exclusions)] : Array.Empty<CatalogCheck>(),
                     .. census is not null ? CensusChecks(census, bundles) : Array.Empty<CatalogCheck>(),
                 ];
@@ -2305,6 +2314,22 @@ public static partial class CatalogBuilder
             problems.Count == 0, matched, exclusions.Count, problems.Count == 0 ? null : string.Join(" ", problems));
     }
 
+    /// <summary>The bundles and engine artefacts served from an older schema (<see cref="SchemaContract.ServedOlder"/>), or
+    /// null when there are none. It always passes. This row explains a NULL in a column added since.</summary>
+    private static CatalogCheck? OlderSchemaCheck(IReadOnlyList<BundleRef> bundles, IReadOnlyList<ArtefactRef> engines)
+    {
+        var older = bundles.Where(r => r.SchemaVersion != SchemaContract.Version)
+            .Select(r => $"{r.DatasetId} {r.BundleId} (schema {r.SchemaVersion})")
+            .Concat(engines.Where(r => r.SchemaVersion != SchemaContract.Version)
+                .Select(r => $"{r.Engine}/{r.ArtefactId} (schema {r.SchemaVersion})"))
+            .ToList();
+        if (older.Count == 0) return null;
+        return new CatalogCheck($"schema {SchemaContract.Version} (bundles and engine artefacts of an older schema served)", "schema",
+            true, older.Count, bundles.Count + engines.Count,
+            "a column added since their schema reads NULL in their rows, and a table added since holds none of them: "
+            + string.Join(", ", older));
+    }
+
     /// <summary>Which datasets the build's manifest annotated. It always passes: a dataset with no entry builds,
     /// and this row is where that is said.</summary>
     /// <remarks>There is no "manifest differs from the bundle" case to record: the non-content fields never reach a
@@ -2324,11 +2349,25 @@ public static partial class CatalogBuilder
     /// <remarks><c>dataset_id</c> is dropped from the bundle's own columns and re-stated from the bundle
     /// manifest. They agree today; stating it once means they cannot disagree tomorrow, and it gives the tables
     /// that have no <c>dataset_id</c> of their own -- <c>proteins</c>, <c>definitions</c> -- the one thing a
-    /// cross-dataset query needs from them.</remarks>
+    /// cross-dataset query needs from them.
+    /// <para>A bundle of an older schema the build serves (<see cref="SchemaContract.ServedOlder"/>) lacks only the columns
+    /// added since. So its columns are named, in this schema's order, and each one it lacks reads NULL. A column it lacks is
+    /// never filled from anything else: NULL there means the bundle's schema did not have it, which
+    /// <c>catalog_bundles.schema_version</c> says. Any other bundle is read as it is: <c>build</c> refuses one of a version it
+    /// does not serve before reading it, and a reader of one bundle's own files (its reconciliation terms) takes what is
+    /// there.</para></remarks>
     private static string SelectFromParquet(BundleRef r, string table, string path)
     {
-        var hasDatasetId = Tables.ByName[table].Columns.Any(c => c.Name == "dataset_id");
-        var body = hasDatasetId ? "* EXCLUDE (dataset_id)" : "*";
+        string body;
+        if (r.SchemaVersion == SchemaContract.Version || !SchemaContract.Serves(r.SchemaVersion))
+            body = Tables.ByName[table].Columns.Any(c => c.Name == "dataset_id") ? "* EXCLUDE (dataset_id)" : "*";
+        else
+        {
+            var spec = Tables.ByName[table];
+            var had = SchemaContract.ColumnsAt(spec, r.SchemaVersion).Select(c => c.Name).ToHashSet(StringComparer.Ordinal);
+            body = string.Join(", ", SchemaContract.Columns(spec).Where(c => c.Name != "dataset_id")
+                .Select(c => had.Contains(c.Name) ? $"\"{c.Name}\"" : $"CAST(NULL AS {SqlType(c)}) AS \"{c.Name}\""));
+        }
         return $"SELECT {Quote(r.DatasetId)} AS dataset_id, {Quote(r.BundleId)} AS bundle_id, "
             + $"{body} FROM read_parquet({Quote(AsPosix(path))})";
     }
@@ -2387,6 +2426,7 @@ public static partial class CatalogBuilder
         taken.UnionWith(RunViews.Select(kv => kv.Key));
         taken.UnionWith(OrthologyTables);
         taken.UnionWith(GoReferenceTables);
+        taken.UnionWith(DifferentialTables);
         foreach (var (layer, tables) in SchemaContract.StudyLayers)
         {
             var r = byLayer.GetValueOrDefault(layer);
@@ -3210,6 +3250,10 @@ public static partial class CatalogBuilder
         if (GoActive)
             foreach (var name in GoReferenceTables)
                 Exec(con, "INSERT INTO catalog_tables VALUES (?, ?, ?)", name, Count(con, $"SELECT count(*) FROM \"{name}\""), GoTableKind(name));
+        // The differential layer's seven tables (format 18), likewise in every catalog of the current rules.
+        if (GoActive)
+            foreach (var name in DifferentialTables)
+                Exec(con, "INSERT INTO catalog_tables VALUES (?, ?, ?)", name, Count(con, $"SELECT count(*) FROM \"{name}\""), DifferentialTableKind);
         foreach (var (layer, tables) in SchemaContract.StudyLayers)
             foreach (var spec in tables)
                 Exec(con, "INSERT INTO catalog_tables VALUES (?, ?, ?)", spec.Name, studyCounts.GetValueOrDefault(spec.Name, 0), $"study:{layer}");
