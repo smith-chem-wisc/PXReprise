@@ -241,8 +241,8 @@ only, with one method term per dataset.**
 `aging:DEF-AGE-EFFECT v4`, `-META v1.6` and `DEF-LIFE-COURSE v1` (aging DATAREPO-92).
 
 - **Two kinds of age effect, in one table.** `effect_kind` says what `beta` is. A `slope` is the change per decade of age.
-  A `stage_contrast` is an older group minus a younger one, for a deposit with too few ages to give a slope. They are never
-  averaged or pooled together.
+  A `stage_contrast` is an older group minus a younger one. A deposit with two age groups gives contrasts alone, and one with
+  three or more gives them beside its slope. The two kinds are never averaged or pooled together.
   - A contrast fills `stage_pair` (the younger stage first, `young_adult|old`), `numerator` (the older level) and
     `denominator` (the younger). `beta` is always the numerator minus the denominator. Those three are in the key, since
     two contrasts of one dataset can share a stage pair.
