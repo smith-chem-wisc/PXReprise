@@ -29,6 +29,24 @@ public class SearchMetricsTests
         });
     }
 
+    /// <summary>dataRepo PXR-R97: with no file's share to summarize (no protein-group table here, as in an isobaric
+    /// search), the median, min and max are null, never 0, which read as "no contaminant intensity".</summary>
+    [Test]
+    public void WithNoFilesShareTheIntensitySummariesAreNullNotZero()
+    {
+        string dir = TestSupport.TempDir();
+        string psms = TestSupport.WriteFile(dir, "AllPSMs.psmtsv", "QValue\tDecoy/Contaminant/Target\n0.001\tT\n0.001\tC\n");
+        var c = SearchMetrics.Contamination(psms, Path.Combine(dir, "AllQuantifiedProteinGroups.tsv"), null, null);
+        Assert.Multiple(() =>
+        {
+            Assert.That(c.ContaminantPsms, Is.EqualTo(1), "the PSM share is still measured");
+            Assert.That(c.IntensitySharePerFile, Is.Empty);
+            Assert.That(c.IntensityShareMedian, Is.Null);
+            Assert.That(c.IntensityShareMin, Is.Null);
+            Assert.That(c.IntensityShareMax, Is.Null);
+        });
+    }
+
     /// <summary>
     /// For every aging search whose provenance carries today's definitions, the MBR and contamination blocks computed
     /// here equal the recorded ones, the upper bound included when its databases are still on disk. Needs the aging
@@ -88,8 +106,10 @@ public class SearchMetricsTests
             Check("psm_share", gotC.PsmShare, Num(c, "psm_share"));
             Check("contaminant_psms", gotC.ContaminantPsms, c.GetProperty("contaminant_psms").GetInt32());
             Check("target_plus_contaminant_psms", gotC.TargetPlusContaminantPsms, c.GetProperty("target_plus_contaminant_psms").GetInt32());
-            Check("intensity_share_max", gotC.IntensityShareMax, Num(c, "intensity_share_max"));
-            Check("intensity_share_median", gotC.IntensityShareMedian, Num(c, "intensity_share_median"));
+            // PXR-R97: a record from before 1.1.1 wrote 0 where no file had a share; that 0 now reads null.
+            bool noShare = !c.GetProperty("intensity_share_per_file").EnumerateObject().Any(f => f.Value.ValueKind == JsonValueKind.Number);
+            Check("intensity_share_max", gotC.IntensityShareMax, noShare ? null : Num(c, "intensity_share_max"));
+            Check("intensity_share_median", gotC.IntensityShareMedian, noShare ? null : Num(c, "intensity_share_median"));
             Check("top", string.Join(";", gotC.Top), string.Join(";", c.GetProperty("top").EnumerateArray().Select(x => x.GetString())));
             foreach (var f in c.GetProperty("intensity_share_per_file").EnumerateObject())
                 Check("per_file " + f.Name, gotC.IntensitySharePerFile.GetValueOrDefault(f.Name), f.Value.ValueKind == JsonValueKind.Number ? f.Value.GetDouble() : null);

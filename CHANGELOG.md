@@ -67,6 +67,16 @@ pin cannot read stops the driver.
       them in order.
     - **Recorded:** `corrected_sdrf.condition_columns` and `condition_columns_from` (`search` or `corrected_sdrf`) say
       which.
+- **A search with no per-file contaminant intensity share now records none, not 0** (dataRepo PXR-R97).
+  - **Which searches:** every isobaric search, whose protein-group table has no label-free intensities, and a label-free
+    search whose samples each span several files.
+  - **Before:** `provenance.json`'s `contamination.intensity_share_median` and `intensity_share_max` read 0 beside an empty
+    `intensity_share_per_file`. A reader took that 0 as a measurement: 88 of aging's deposits said no protein intensity
+    was contaminant. `intensity_share_min` was already null there.
+  - **Now:** all three are null when no file has a share. The `high_contamination` flag is raised only from real shares,
+    as before.
+  - **Stored searches keep their 0** until re-searched; datarepo reads a 0 beside an empty per-file map as not computed
+    (dataRepo's side of PXR-R97).
 
 ## 1.1.0 (2026-12-02)
 
