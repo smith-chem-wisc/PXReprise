@@ -20,10 +20,13 @@ public sealed record MbrCounts(int MbrRows, int MbrRandomRtWon, int MbrKept, int
     public const string Definition = "QuantProject DEF-QC-MBR v1";
 }
 
+/// <summary>A search's contaminant shares. The intensity summaries (median, min, max) are null when no file has a share:
+/// an isobaric search writes no label-free intensities, and a sample that spans several files is no one file's (G27).
+/// Until 1.1.1 the median and max were written 0 there, which read as "no contaminant intensity" (dataRepo PXR-R97).</summary>
 public sealed record Contamination(
     double? PsmShare, int ContaminantPsms, int TargetPlusContaminantPsms,
-    IReadOnlyDictionary<string, double?> IntensitySharePerFile, double IntensityShareMedian, double? IntensityShareMin,
-    double IntensityShareMax,
+    IReadOnlyDictionary<string, double?> IntensitySharePerFile, double? IntensityShareMedian, double? IntensityShareMin,
+    double? IntensityShareMax,
     IReadOnlyDictionary<string, double?> IntensityShareUpperPerFile, double? IntensityShareUpperMedian,
     double? IntensityShareUpperMax, int? SharedAccessionsN, string? SharedAccessionsSha256, IReadOnlyList<string> Top)
 {
@@ -144,7 +147,7 @@ public static class SearchMetrics
         var uvals = upper.Values.Where(v => v.HasValue).Select(v => v!.Value).OrderBy(v => v).ToList();
         return new Contamination(
             tgt > 0 ? PyRound((double)cPsm / tgt, 4) : null, cPsm, tgt,
-            perFile, vals.Count > 0 ? vals[vals.Count / 2] : 0, vals.Count > 0 ? vals[0] : null, vals.Count > 0 ? vals[^1] : 0,
+            perFile, vals.Count > 0 ? vals[vals.Count / 2] : null, vals.Count > 0 ? vals[0] : null, vals.Count > 0 ? vals[^1] : null,
             upper, uvals.Count > 0 ? uvals[uvals.Count / 2] : null, uvals.Count > 0 ? uvals[^1] : null,
             shared?.Count, sharedSha,
             top.Select((kv, i) => (kv, i)).OrderByDescending(x => x.kv.Value).ThenBy(x => x.i).Take(5).Select(x => x.kv.Key).ToList());
