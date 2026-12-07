@@ -4,7 +4,7 @@ using PXReprise.Bundle;
 namespace PXReprise.Ingest.Sources;
 
 /// <summary>
-/// A DIA library search's tables, as MetaMorpheus 1.1.16's <c>DiaLibrarySearch</c> task writes them: <c>AllDiaPrecursors.tsv</c>
+/// A DIA library search's tables, as MetaMorpheus's <c>DiaLibrarySearch</c> task writes them from 1.1.16: <c>AllDiaPrecursors.tsv</c>
 /// (one row per run and precursor), <c>AllDiaPeptides.tsv</c> (one row per peptide) and <c>AllDiaProteinGroups.tsv</c> (schema
 /// 0.0.18, dataRepo G158 (b)).
 /// </summary>
@@ -12,10 +12,10 @@ namespace PXReprise.Ingest.Sources;
 /// <para>The task writes only the rows that pass its one threshold, <c>FilterThreshold</c>, on every q-value it computes
 /// (<c>DiaLibrarySearchTask.cs:182</c> at tag 1.1.16, MetaMorpheus #2982), so the search's 1% rule is <see cref="RuleName"/>
 /// and no row is filtered here. It computes no PEP and no notch, and writes no PSMs.</para>
-/// <para>The per-run quantity is <c>Precursor Quantity</c> (QuantProject <c>DEF-DIA-PREC</c> v3.38). 1.1.16 writes no kind
-/// (<c>Quantity State</c>), no floor and no MS1 quantity. A blank quantity is then read as <c>NotLooked</c>
-/// (<c>DEF-DIA-KIND</c> v3.38) and stores no row, as an unmeasured LFQ intensity stores none. A file that fills any of those
-/// columns is refused: the kinds have no column here yet, and storing such a file without them would drop what it says.</para>
+/// <para>The per-run quantity is <c>Precursor Quantity</c> (QuantProject <c>DEF-DIA-PREC</c> v3.38). A blank one stores no row, as an
+/// unmeasured LFQ intensity stores none. MetaMorpheus #3009 writes why it is blank (<c>Quantity State</c>), the floor it was
+/// judged against, and an MS1 quantity with the same two, all stored on the <c>precursors</c> row (schema 0.0.19). 1.1.16 writes
+/// none of them, so its blanks are read as <c>NotLooked</c> (<c>DEF-DIA-KIND</c> v3.38).</para>
 /// </remarks>
 public static class Dia
 {
@@ -41,16 +41,18 @@ public static class Dia
     /// <summary>QuantProject's definition of the per-run precursor quantity.</summary>
     public const string QuantityDefinitionId = "QuantProject:DEF-DIA-PREC";
 
+    /// <summary>QuantProject's definitions of a quantity's kind, and of the MS1 quantity.</summary>
+    public const string KindDefinitionId = "QuantProject:DEF-DIA-KIND", Ms1DefinitionId = "QuantProject:DEF-DIA-MS1";
+
+    /// <summary>The kind of a quantity that was measured, the only one with a number.</summary>
+    internal const string MeasuredKind = "Value";
+
     internal static readonly IReadOnlyList<string> PrecursorColumns =
     [
         "File Name", "Full Sequence", "Base Sequence", "Precursor Charge", "Precursor MZ", "Protein Accession",
         "Decoy/Contaminant/Target", "Score", "QValue_Precursor_Run", "QValue_Precursor_Global", "LibraryIrt", "ApexIrt",
         "ApexRtMin", "ApexScanNumber", "Precursor Quantity",
     ];
-
-    /// <summary>The kind, floor and MS1 columns, read only to refuse a file that fills them.</summary>
-    internal static readonly IReadOnlyList<string> KindColumns =
-        ["Quantity State", "Quantity Floor", "MS1 Quantity", "MS1 Quantity State", "MS1 Quantity Floor"];
 
     internal static readonly IReadOnlyList<string> PeptideColumns =
         ["Full Sequence", "Base Sequence", "Protein Accession", "Decoy/Contaminant/Target", "QValue_Peptide_Global"];
@@ -84,6 +86,10 @@ public static class Dia
         public long Rows { get; set; }
         public long PeptideRows { get; set; }
         public long BlankQuantities { get; set; }
+
+        /// <summary>The rows of each kind of quantity, MS2 and MS1. Empty when the file carries no such kinds.</summary>
+        public SortedDictionary<string, long> QuantityKinds { get; } = new(StringComparer.Ordinal);
+        public SortedDictionary<string, long> Ms1QuantityKinds { get; } = new(StringComparer.Ordinal);
         public long BlankAccessionRows { get; set; }
         public HashSet<string> BlankAccessionPrecursors { get; } = new(StringComparer.Ordinal);
 
@@ -139,9 +145,70 @@ public static class Dia
         return v;
     }
 
+    /// <summary>Reads one of a precursor row's two quantities, with its kind and its floor, by the rules of QuantProject's
+    /// <c>DEF-DIA-KIND</c> (v3.38, v3.41).</summary>
+    /// <remarks>A filled quantity is finite and above 0, and is filled exactly where the kind is <c>Value</c>. In a file that
+    /// carries kinds, a filled quantity with no kind is a <c>Value</c>, and a row with neither is refused: its writer is broken, not
+    /// old. A floor of 0 is one that is not known, so it is read as none.</remarks>
+    private sealed class QuantityReader(string path, List<string> header, Func<string[], string>? value, string valueColumn, string prefix)
+    {
+        private static readonly IReadOnlyList<string> Known = [MeasuredKind, "BelowFloor", "NotLooked"];
+
+        private readonly string _kindColumn = prefix + "Quantity State", _floorColumn = prefix + "Quantity Floor";
+        private readonly Func<string[], string>? _kind = OptionalColumn(header, prefix + "Quantity State"),
+            _floor = OptionalColumn(header, prefix + "Quantity Floor");
+
+        private bool _anyKind;
+        private long? _lineWithNeither;
+
+        public (double? Value, string? Kind, double? Floor) Read(string[] cells, long line)
+        {
+            var text = value?.Invoke(cells) ?? "";
+            var quantity = text.Length == 0 ? null : Number(text);
+            if (text.Length > 0 && quantity is not > 0)
+                throw Refused(line, $"`{valueColumn}` is '{text}'. A filled DIA quantity must be finite and above 0 (QuantProject DEF-DIA-KIND "
+                    + "v3.38); a blank is how the search says it has none.");
+
+            var kind = _kind?.Invoke(cells) ?? "";
+            if (kind.Length == 0)
+            {
+                if (quantity is null) _lineWithNeither ??= line;
+            }
+            else if (!Known.Contains(kind))
+                throw Refused(line, $"`{_kindColumn}` is '{kind}', which is not a kind QuantProject's DEF-DIA-KIND names ({string.Join(", ", Known)}).");
+            else if (kind == MeasuredKind != quantity is not null)
+                throw Refused(line, $"`{_kindColumn}` is {kind} and `{valueColumn}` is '{text}'. A quantity is filled exactly where its kind is "
+                    + $"{MeasuredKind} (QuantProject DEF-DIA-KIND v3.38).");
+            else _anyKind = true;
+
+            var floorText = _floor?.Invoke(cells) ?? "";
+            var floor = floorText.Length == 0 ? null : Number(floorText);
+            if (floorText.Length > 0 && floor is not >= 0)
+                throw Refused(line, $"`{_floorColumn}` is '{floorText}'. A floor is a finite number, 0 or more.");
+            return (quantity, kind.Length == 0 ? null : kind, floor > 0 ? floor : null);
+        }
+
+        /// <summary>Once every row is read and it is known whether the file carries kinds: refuses a row with neither a quantity nor a
+        /// kind, gives a filled quantity with no kind its own, and counts the rows of each kind.</summary>
+        public void Finish(List<Row> rows, string column, SortedDictionary<string, long> counts)
+        {
+            if (!_anyKind) return;
+            if (_lineWithNeither is { } line)
+                throw Refused(line, $"`{valueColumn}` and `{_kindColumn}` are both blank, in a file whose other rows carry kinds. A blank there says "
+                    + "nothing, so the writer is broken (QuantProject DEF-DIA-KIND v3.38).");
+            foreach (var row in rows)
+            {
+                var kind = (string)(row[column] ??= MeasuredKind);
+                counts[kind] = counts.GetValueOrDefault(kind) + 1;
+            }
+        }
+
+        private IngestException Refused(long line, string why) => new($"{path}, line {line}: {why}");
+    }
+
     /// <summary>Reads <c>AllDiaPrecursors.tsv</c> and <c>AllDiaPeptides.tsv</c>.</summary>
-    /// <exception cref="IngestException">A column this ingest reads is missing; a kind, floor or MS1 cell is filled; a filled
-    /// quantity is not finite and above 0 (<c>DEF-DIA-KIND</c> v3.38); or a row names a run that is not this dataset's.</exception>
+    /// <exception cref="IngestException">A column this ingest reads is missing; a quantity does not fit its kind
+    /// (<see cref="QuantityReader"/>); or a row names a run that is not this dataset's.</exception>
     public static Reading Read(string resultsDir, string datasetId, ProformaCache proforma, RunNameMap runNames, ReaderLog? log = null)
     {
         var reading = new Reading();
@@ -162,8 +229,8 @@ public static class Dia
         var apexIrt = Column(header, "ApexIrt", precursorPath);
         var apexRt = Column(header, "ApexRtMin", precursorPath);
         var apexScan = Column(header, "ApexScanNumber", precursorPath);
-        var quantity = Column(header, "Precursor Quantity", precursorPath);
-        var kinds = KindColumns.Select(c => (Name: c, Cell: OptionalColumn(header, c))).Where(c => c.Cell is not null).ToList();
+        var ms2 = new QuantityReader(precursorPath, header, Column(header, "Precursor Quantity", precursorPath), "Precursor Quantity", "");
+        var ms1 = new QuantityReader(precursorPath, header, OptionalColumn(header, "MS1 Quantity"), "MS1 Quantity", "MS1 ");
 
         var seen = new HashSet<string>(StringComparer.Ordinal);
         var stems = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -174,12 +241,6 @@ public static class Dia
         {
             line++;
             reading.Rows++;
-            foreach (var (name, cell) in kinds)
-                if (cell!(cells).Length > 0)
-                    throw new IngestException(
-                        $"{precursorPath}, line {line}: `{name}` is filled ('{cell(cells)}'). MetaMorpheus 1.1.16 writes no quantity kind, "
-                        + "floor or MS1 quantity, and this ingest has no column for them yet (QuantProject DEF-DIA-KIND, DEF-DIA-MS1): "
-                        + "storing the file without them would drop what it says. A datarepo that stores them is needed.");
             var reported = file(cells);
             if (!stems.TryGetValue(reported, out var stem))
                 stems[reported] = stem = RunStem(runNames, reported)
@@ -214,6 +275,8 @@ public static class Dia
             }
             var precursorId = $"{datasetId}:{parsed.Proforma}/{z}";
             var scan = apexScan(cells);
+            var quantity = ms2.Read(cells, line);
+            var ms1Quantity = ms1.Read(cells, line);
             reading.Precursors.Add(new Row
             {
                 ["precursor_id"] = precursorId,
@@ -233,19 +296,19 @@ public static class Dia
                 ["apex_irt"] = Number(apexIrt(cells)),
                 ["apex_rt_min"] = Number(apexRt(cells)),
                 ["apex_scan"] = scan.Length == 0 ? null : long.Parse(scan, CultureInfo.InvariantCulture),
+                ["quantity_kind"] = quantity.Kind,
+                ["quantity_floor"] = quantity.Floor,
+                ["ms1_quantity"] = ms1Quantity.Value,
+                ["ms1_quantity_kind"] = ms1Quantity.Kind,
+                ["ms1_quantity_floor"] = ms1Quantity.Floor,
             });
             reading.RowsPerRun[stem] = reading.RowsPerRun.GetValueOrDefault(stem) + 1;
 
-            var quantityCell = quantity(cells);
-            if (quantityCell.Length == 0)
+            if (quantity.Value is not { } value)
             {
                 reading.BlankQuantities++;
                 continue;
             }
-            if (!double.TryParse(quantityCell, NumberStyles.Float, CultureInfo.InvariantCulture, out var value) || !double.IsFinite(value) || value <= 0)
-                throw new IngestException(
-                    $"{precursorPath}, line {line}: `Precursor Quantity` is '{quantityCell}'. A filled DIA quantity must be finite and above 0 "
-                    + "(QuantProject DEF-DIA-KIND v3.38); a blank is how the search says it has none.");
             var assay = $"{runId}:label_free";
             if (quantityAt.TryGetValue((assay, precursorId), out var earlier))
             {
@@ -266,6 +329,8 @@ public static class Dia
             });
         }
         log?.Record(precursorPath, "datarepo-dia", reading.Rows, null);
+        ms2.Finish(reading.Precursors, "quantity_kind", reading.QuantityKinds);
+        ms1.Finish(reading.Precursors, "ms1_quantity_kind", reading.Ms1QuantityKinds);
         if (colliding.Count > 0)
         {
             reading.CollidingQuantities = colliding.Count;

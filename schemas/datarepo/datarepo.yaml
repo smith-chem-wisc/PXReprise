@@ -259,6 +259,14 @@ enums:
       imputed:
         description: Never produced by dataRepo; allowed only if a producer writes it and marks it.
       not_detected:
+  DiaQuantityKind:
+    description: >-
+      What a DIA search says of a precursor's quantity in a run that identified it (QuantProject DEF-DIA-KIND v3.41). The
+      values are MetaMorpheus's own, stored as it writes them. A precursor that the run did not identify has no row at all.
+    permissible_values:
+      Value: {description: "Measured: at least three fragments were measured, one or more of them above the floor. The quantity is their summed area."}
+      BelowFloor: {description: "Looked for, and too little to measure: at least three fragments were measured in valid peak bounds, and every one was at or below the floor. CENSORED low, never a quantity of 0."}
+      NotLooked: {description: "Not measured: fewer than three fragments could be measured, or the peak had no valid bounds. It says nothing about how much was there."}
   FeatureType:
     description: What a QuantValue or effect row is about.
     permissible_values:
@@ -623,7 +631,7 @@ classes:
       q-value and global q-value both pass its `dia_q_value` rule, so every row here passes; a precursor with no row in a
       run was not identified there (QuantProject DEF-DIA-PREC). The key is (`precursor_id`, `run_id`, `full_sequence`):
       two engine names can resolve to one ProForma. A DDA dataset has no rows here. The search's per-run quantity is in
-      `quant_values` (`feature_type = precursor`).
+      `quant_values` (`feature_type = precursor`), and `quantity_kind` says why a row has none (schema 0.0.19).
     attributes:
       precursor_id: {required: true, description: "`<dataset_id>:<ProForma>/<charge>`: one precursor, the same in every run, so it joins a run's row here to that run's `quant_values` (`feature_id`)."}
       dataset_id: {range: Dataset, required: true, description: "Dataset this row belongs to."}
@@ -642,6 +650,11 @@ classes:
       apex_irt: {range: float, description: "`ApexIrt`: the apex of its elution peak in this run, on the iRT scale."}
       apex_rt_min: {range: float, description: "`ApexRtMin`: the apex in this run, in minutes."}
       apex_scan: {range: integer, description: "`ApexScanNumber`: the scan at the apex in this run."}
+      quantity_kind: {range: DiaQuantityKind, description: "`Quantity State`: what the search says of this precursor's quantity in this run (QuantProject DEF-DIA-KIND). Only a `Value` has a row in `quant_values`. NULL when the search wrote no kinds, as MetaMorpheus 1.1.16 does (the `dia_quantity_kinds_absent` finding); a precursor with no quantity then reads as `NotLooked`. Added in schema 0.0.19."}
+      quantity_floor: {range: float, minimum_value: 0, description: "`Quantity Floor`: the area at or below which the search calls one fragment silent, in the quantity's units. On a `BelowFloor` row every measured fragment was at or below it, so it bounds each fragment and not their sum. NULL when the floor is not known; a search that sets no floor writes 0, which means the same (QuantProject v3.41), so a 0 is stored as NULL. Added in schema 0.0.19."}
+      ms1_quantity: {range: float, minimum_value: 0, description: "`MS1 Quantity`: the precursor's MS1 area in this run (QuantProject DEF-DIA-MS1). Arbitrary units, on a scale of its own: never add it to, average it with or use it in place of the fragment-area quantity in `quant_values`, and never pool it with a DDA intensity. NULL when the search wrote none (`ms1_quantity_kind`). Added in schema 0.0.19."}
+      ms1_quantity_kind: {range: DiaQuantityKind, description: "`MS1 Quantity State`: `quantity_kind`'s vocabulary, for the MS1 area, which is one trace rather than several fragments. The two kinds often differ. NULL when the search wrote no MS1 kinds. Added in schema 0.0.19."}
+      ms1_quantity_floor: {range: float, minimum_value: 0, description: "`MS1 Quantity Floor`: as `quantity_floor`, for the MS1 area. Added in schema 0.0.19."}
 
   ProteinGroup:
     description: One protein group in one dataset.
@@ -776,7 +789,7 @@ classes:
       feature_type: {range: FeatureType, required: true, description: "Which table feature_id points into."}
       feature_id: {required: true, description: "ID in the table named by feature_type."}
       value: {range: float, description: "The quantity, IN THE UNITS OF ITS `definition_id` AND IN NO OTHER. This column holds several incommensurable quantities at once -- on aging's catalog, FlashLFQ intensities (median 1.2e6) and spectral counts (median 3) sit in the same column, separable only by `definition_id`. Always group or filter by `definition_id`; a median, sum or ratio taken across the bare column mixes units and is meaningless. An agent that did exactly that reported a spurious million-fold protein difference between two of aging's datasets, which is the grain rule (U8) broken inside a single column rather than between tables. Absent row or NA when not measured, never 0. A stored 0 is a measured zero and appears only for a definition that says so -- a spectral count (QuantProject:DEF-PROT-SPC); an intensity is never stored as 0. Count detections with `value > 0`, not by counting rows."}
-      detection_type: {range: DetectionType, description: "How the value was obtained: MS/MS or match-between-runs. NULL for a DIA precursor quantity: a DIA search has no match-between-runs, and the kind QuantProject's DEF-DIA-KIND gives a DIA quantity (`Value`, `BelowFloor`, `NotLooked`) is not this vocabulary. MetaMorpheus 1.1.16 writes no kind, and the ingest refuses a file that does until the kinds have a column of their own (schema 0.0.18)."}
+      detection_type: {range: DetectionType, description: "How the value was obtained: MS/MS or match-between-runs. NULL for a DIA precursor quantity: a DIA search has no match-between-runs, and the kind QuantProject's DEF-DIA-KIND gives a DIA quantity is in `precursors.quantity_kind` (schema 0.0.19)."}
       pip_q_value: {range: float, minimum_value: 0, maximum_value: 1, description: "FlashLFQ MBR peak q (PIP Q-Value)."}
       mbr_kept: {range: boolean, description: "Passes the producer's MBR filter (QuantProject DEF-MBR-KEPT)."}
       definition_id: {range: Definition, required: true, description: "e.g. apex intensity (aging D13)."}

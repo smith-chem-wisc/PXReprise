@@ -236,9 +236,10 @@ LEFT JOIN quant_values q ON q.dataset_id = p.dataset_id AND q.assay_id = a.assay
 WHERE p.dataset_id = 'PXD050610';
 ```
 
-A NULL `value` is a precursor that was identified and not quantified. A precursor with no row in a run was not identified
-there. Neither is a quantity of 0. **Never pool these values with a DDA intensity**, and never average them across runs
-without a normalization: they are as the search wrote them.
+A NULL `value` is a precursor that was identified and not quantified. Where the search wrote why (MetaMorpheus 1.1.16 does
+not), `p.quantity_kind` gives it: `BelowFloor` is too little to measure, and `NotLooked` says nothing about the amount. A
+precursor with no row in a run was not identified there. None of these is a quantity of 0. **Never pool these values with a
+DDA intensity**, and never average them across runs without a normalization: they are as the search wrote them.
 
 ### Every ortholog of a protein, with what the repository saw of each
 
