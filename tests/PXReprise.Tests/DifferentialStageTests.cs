@@ -540,6 +540,60 @@ public class DifferentialStageTests
         Assert.That(r["design"]!["conditions"]!.AsArray().Count, Is.EqualTo(3), "young 6M, aged 22M, aged 24M: " + r["design"]!.ToJsonString());
     }
 
+    // PXR-T41 (QuantProject 221: "an unknown channel stays a sample and is never compared"; PXD005953, PXD017786, PXD032900-tmt):
+    // a corrected SDRF giving some channels an unknown factor was refused whole by mzLib. It is read with
+    // UnknownFactorIsOwnCondition now, and those channels are left out of every comparison, named in the provenance with the
+    // columns that are unknown; the pool's `not applicable` is a reference's and is not counted.
+    [Test]
+    public async Task ACorrectedSdrfWithAnUnknownFactorLeavesThoseChannelsOutOfEveryComparison()
+    {
+        string search = Isobaric(c => c == "131N" ? "internal pooled standard" : c.StartsWith("12", StringComparison.Ordinal) ? "A" : "B", twoPlexes: true);
+        string sdrf = CorrectedSdrf(TestSupport.TempDir(), "unknown-treatment.sdrf.tsv", c => c == "131N" ? "pooled" : "single animal",
+            factors: new (string, Func<string, string>)[]
+            {
+                ("factor value[age]", c => c == "131N" ? "not applicable" : c.StartsWith("12", StringComparison.Ordinal) ? "3M" : "21M"),
+                ("factor value[treatment]", c => c == "131N" ? "not applicable" : c == "127C" ? "not available" : c == "126" || c.EndsWith('N') ? "bleomycin" : "NaCl"),
+            });
+        string outDir = Out();
+        var (exit, data) = await Verb("differential", "--search", search, "--out", outDir, "--sdrf", sdrf);
+        Assert.That(exit, Is.EqualTo(0), data.ToString());
+        var r = JsonNode.Parse(File.ReadAllText(Path.Combine(outDir, "provenance.json")))!;
+        Assert.That(r["analysed"]!.GetValue<bool>(), Is.True, r.ToJsonString());
+        Assert.That(r["corrected_sdrf"]!["unknown_factor_channels"]!.GetValue<int>(), Is.EqualTo(2), "127C in both fractions; not the pool");
+        var left = r["samples_left_out"]!.AsArray().Single()!;
+        Assert.That(left["channels"]!.AsArray().Select(c => c!.GetValue<string>()), Is.EqualTo(new[] { "f1 127C", "f2 127C" }));
+        Assert.That(left["unknown_factors"]!.AsArray().Select(c => c!.GetValue<string>()), Is.EqualTo(new[] { "factor value[treatment]" }));
+        var conditions = r["design"]!["conditions"]!.AsArray().Select(c => c!.GetValue<string>()).ToList();
+        Assert.That(conditions, Has.Count.EqualTo(4).And.None.Contains("not available"), "the other 3M NaCl channels still make their group");
+
+        // One condition column: the channel's condition is `not available` itself, left out as before, and now named too.
+        string single = CorrectedSdrf(TestSupport.TempDir(), "unknown-group.sdrf.tsv", c => c == "131N" ? "pooled" : "single animal",
+            c => c == "131N" ? "not applicable" : c == "129C" ? "not available" : c.StartsWith("12", StringComparison.Ordinal) ? "A" : "B");
+        string singleOut = Out();
+        var (singleExit, singleData) = await Verb("differential", "--search", search, "--out", singleOut, "--sdrf", single);
+        Assert.That(singleExit, Is.EqualTo(0), singleData.ToString());
+        var s = JsonNode.Parse(File.ReadAllText(Path.Combine(singleOut, "provenance.json")))!;
+        var singleLeft = s["samples_left_out"]!.AsArray().Single()!;
+        Assert.That(singleLeft["condition"]!.GetValue<string>(), Is.EqualTo("not available"));
+        Assert.That(singleLeft["unknown_factors"]!.AsArray().Select(c => c!.GetValue<string>()), Is.EqualTo(new[] { "factor value[condition]" }));
+    }
+
+    [Test]
+    public void UnknownFactorsReadsTheSdrfsOwnCells()
+    {
+        string dir = TestSupport.TempDir();
+        string sdrf = TestSupport.WriteFile(dir, "u.sdrf.tsv",
+            "source name\tcomment[label]\tcomment[data file]\tfactor value[age]\tfactor value[sex]\n"
+            + "a\tTMT126\tf1.raw\t3M\tmale\nb\tTMT127C\tf1.raw\tnot available\t\nc\tTMTzzz\tf1.raw\tnot applicable\tfemale\nd\tTMT128N\tf1.raw\t3M\n");
+        var found = DifferentialStage.UnknownFactors(sdrf, new[] { "factor value[age]", "factor value[sex]", "factor value[absent]" }, "TMT10");
+        Assert.That(found.Keys, Is.EqualTo(new[] { "f1\t127C", "f1\t128N", "f1\tTMTzzz" }), "a label the kit does not know keeps its own text");
+        Assert.That(found["f1\t128N"], Is.EqualTo(new[] { "factor value[sex]" }), "a row cut short has no value there");
+        Assert.That(found["f1\t127C"], Is.EqualTo(new[] { "factor value[age]", "factor value[sex]" }), "an empty cell is unknown too");
+        Assert.That(DifferentialStage.UnknownFactors(sdrf, new[] { "factor value[age]" }, "TMT99"), Is.Empty, "a kit mzLib does not define");
+        string noLabel = TestSupport.WriteFile(dir, "n.sdrf.tsv", "source name\tcomment[data file]\tfactor value[age]\na\tf1.raw\tnot available\n");
+        Assert.That(DifferentialStage.UnknownFactors(noLabel, new[] { "factor value[age]" }, "TMT10"), Is.Empty, "no label to key a channel by");
+    }
+
     // A search whose provenance names no condition column (or an empty list): the corrected SDRF's own factors decide.
     [Test]
     public void ACorrectedDesignForASearchNamingNoConditionColumnUsesTheSdrfsOwn()
@@ -551,7 +605,7 @@ public class DifferentialStageTests
         var rows = DifferentialStage.ReadTmtRows(written);
         foreach (var columns in new string[]?[] { null, Array.Empty<string>() })
         {
-            var (_, _, used, from) = DifferentialStage.CorrectedDesign(sdrf, rows, "TMT10", columns, Path.Combine(TestSupport.TempDir(), "TmtDesign.corrected.txt"));
+            var (_, _, used, from, _) = DifferentialStage.CorrectedDesign(sdrf, rows, "TMT10", columns, Path.Combine(TestSupport.TempDir(), "TmtDesign.corrected.txt"));
             Assert.That(used, Is.EqualTo(new[] { "factor value[condition]" }));
             Assert.That(from, Is.EqualTo("corrected_sdrf"));
         }

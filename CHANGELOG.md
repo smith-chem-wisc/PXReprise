@@ -42,6 +42,13 @@ deposit ingested or re-ingested on this release gets a new bundle id (schema 0.0
   records `differential_off` with the entry's reason, and its manifest note says `differential off`. A stage already on
   disk from before is never registered, at delivery or by the publish's catch-up. `differential = true` is refused, since
   it changes nothing. A question with this key loads only on this release.
+- **A corrected TMT SDRF may leave some channels' factor unknown** (`differential --sdrf`; PXR-T41, QuantProject 221).
+  mzLib refused the whole design when any study channel's condition factor read `not available`, so PXD005953,
+  PXD017786 and PXD032900-tmt could not be analysed. The stage now reads the SDRF with mzLib's
+  `UnknownFactorIsOwnCondition`, and leaves each such channel out of every comparison: it stays a sample of the design
+  and of the bundle, and is never compared. `samples_left_out` names each one with its `unknown_factors`, and
+  `corrected_sdrf.unknown_factor_channels` counts them. A pooled reference's `not applicable` is a reference's, and is
+  not counted. A search still refuses such an SDRF.
 - **A deposit can be split by cohort** (`[splits.<acc>] by = "cohort"`; aging PXR-A241, 2026-12-03). It is for a deposit
   that holds separate experiments on different animals or donors. Searched whole, its groups would be compared across the
   experiments.

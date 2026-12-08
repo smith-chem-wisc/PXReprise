@@ -184,11 +184,19 @@ public static class DifferentialStage
     /// gives none for a search the engine's default designed: one group, <c>factor value[group]</c> = <c>all</c>), from the
     /// corrected SDRF's own factor value columns, as mzLib chooses them (AGING-D19: age, treatment).</para>
     /// </summary>
+    /// <para>PXR-T41 (QuantProject 221: "an unknown channel stays a sample and is never compared"): the SDRF is read with mzLib's
+    /// <c>UnknownFactorIsOwnCondition</c>, so a channel whose condition factor is <c>not available</c> (or <c>not applicable</c>,
+    /// or empty) no longer refuses the whole design. Such channels are returned in <c>UnknownFactors</c>, with the columns
+    /// that are unknown, and the stage leaves them out of every comparison. A pooled reference's unknown factor is a
+    /// reference's, and is not listed.</para>
+    /// </summary>
     /// <returns>The rows to analyse: the corrected design's, under the search's file names and in the search's order; per
-    /// column, how many (file, channel)s the correction changed; and the columns the condition was built from, with where
-    /// they came from (<c>search</c> or <c>corrected_sdrf</c>).</returns>
+    /// column, how many (file, channel)s the correction changed; the columns the condition was built from, with where
+    /// they came from (<c>search</c> or <c>corrected_sdrf</c>); and the study channels with an unknown condition factor, keyed
+    /// <c>file&lt;TAB&gt;channel</c> (the file normalized), each with its unknown columns.</returns>
     /// <exception cref="UsageException">The SDRF gives no design, or a design that adds or leaves out a (file, channel).</exception>
-    internal static (List<TmtRow> Rows, SortedDictionary<string, int> Changed, IReadOnlyList<string> ConditionColumns, string ConditionSource)
+    internal static (List<TmtRow> Rows, SortedDictionary<string, int> Changed, IReadOnlyList<string> ConditionColumns, string ConditionSource,
+        SortedDictionary<string, List<string>> UnknownFactors)
         CorrectedDesign(string correctedSdrf, IReadOnlyList<TmtRow> searchRows, string kit, IReadOnlyList<string>? conditionColumns, string writeTo)
     {
         // The SDRF names the raw files; the search's design names the calibrated ones it read.
@@ -198,7 +206,8 @@ public static class DifferentialStage
         var header = string.Concat(File.ReadLines(correctedSdrf).Take(1)).TrimStart('﻿').TrimEnd('\r').Split('\t')
             .Select(h => h.Trim()).ToHashSet(StringComparer.OrdinalIgnoreCase);
         bool searchs = conditionColumns is { Count: > 0 } && conditionColumns.All(header.Contains);
-        var d = Search.DesignStage.FindIsobaric(none, searched, correctedSdrf, searchs ? conditionColumns : null, kit, out var rec);
+        var d = Search.DesignStage.FindIsobaric(none, searched, correctedSdrf, searchs ? conditionColumns : null, kit, out var rec,
+            unknownFactorIsOwnCondition: true);
         if (d is null)
             throw new UsageException($"--sdrf {correctedSdrf} gives no channel design: "
                 + string.Join(" | ", rec["sdrfs_refused"]?.AsArray().SelectMany(x => x!["refusals"]!.AsArray()).Select(x => x!.GetValue<string>()) ?? []));
@@ -232,8 +241,37 @@ public static class DifferentialStage
                      })
                 if (!same) changed[name] = changed.GetValueOrDefault(name) + 1;
         }
+        // Study channels only: a pooled reference's `not applicable` is a reference's, and a reference is never compared anyway.
+        var inSdrf = UnknownFactors(correctedSdrf, d.ConditionColumns, kit);
+        var unknown = new SortedDictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (k, row) in byKey)
+            if (inSdrf.TryGetValue(k, out var columns) && ParseType(writeTo, row.SampleType) == ChannelType.Study) unknown[k] = columns;
         return (searchRows.Select(s => byKey[Key(s)] with { File = s.File }).ToList(), changed, d.ConditionColumns.ToList(),
-            searchs ? "search" : "corrected_sdrf");
+            searchs ? "search" : "corrected_sdrf", unknown);
+    }
+
+    /// <summary>
+    /// PXR-T41: each (file, channel) of <paramref name="sdrf"/> whose value in any of <paramref name="conditionColumns"/> is
+    /// unknown (<see cref="IsReserved"/>), keyed <c>file&lt;TAB&gt;channel</c> as <see cref="CorrectedDesign"/> keys rows, with
+    /// those columns. Read from the SDRF's own cells, since mzLib joins a condition's values into one name.
+    /// </summary>
+    internal static SortedDictionary<string, List<string>> UnknownFactors(string sdrf, IReadOnlyList<string> conditionColumns, string kit)
+    {
+        var found = new SortedDictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+        if (!IsobaricMassTag.TryGetIsobaricMassTag(kit, out var tag) || tag is null) return found;
+        var lines = File.ReadAllLines(sdrf).Where(l => l.Length > 0).Select(l => l.TrimEnd('\r').Split('\t')).ToList();
+        int Col(string name) => Array.FindIndex(lines[0], h => h.Trim().TrimStart('\uFEFF').Equals(name, StringComparison.OrdinalIgnoreCase));
+        int file = Col("comment[data file]"), label = Col("comment[label]");
+        var columns = conditionColumns.Select(c => (Name: c, Index: Col(c))).Where(c => c.Index >= 0).ToList();
+        if (file < 0 || label < 0) return found;
+        foreach (var row in lines.Skip(1))
+        {
+            string Cell(int i) => i < row.Length ? row[i].Trim() : "";
+            var unknown = columns.Where(c => IsReserved(Cell(c.Index))).Select(c => c.Name).ToList();
+            string channel = SdrfIsobaricLabels.TryGetChannel(tag.TagType, Cell(label), out string? c) && c is not null ? c : Cell(label);
+            if (unknown.Count > 0) found[$"{Normalize(Cell(file))}\t{channel}"] = unknown;
+        }
+        return found;
     }
 
     /// <summary>A table's file cell without its folder, whichever separator it was written with (CI runs on Linux).</summary>
@@ -499,6 +537,7 @@ public static class DifferentialStage
 
             var rows = ReadTmtRows(designFile);
             var inputs = new List<DifferentialInput> { Role("isobaric_design", designFile) };
+            SortedDictionary<string, List<string>> unknownFactors = new(StringComparer.OrdinalIgnoreCase);
             if (correctedSdrf is not null)
             {
                 string written = Path.Combine(outDir, CorrectedDesignFileName);
@@ -507,7 +546,7 @@ public static class DifferentialStage
                 var columns = searchProv["experimental_design"]?["source"]?.GetValue<string>() == Search.DesignStage.DefaultSource ? null
                     : searchProv["experimental_design"]?["condition_columns"]?.AsArray().Select(x => x!.GetValue<string>()).ToList();
                 int searchPlexes = Plexes(rows);
-                (rows, var changed, var conditionColumns, string conditionSource) = CorrectedDesign(correctedSdrf, rows, kit, columns, written);
+                (rows, var changed, var conditionColumns, string conditionSource, unknownFactors) = CorrectedDesign(correctedSdrf, rows, kit, columns, written);
                 // The corrected SDRF is the design analysed, so it names the individuals too (210: Keele's 20 mice, each in
                 // every tissue's plex).
                 _individualsSdrf = Path.GetFullPath(correctedSdrf);
@@ -523,22 +562,31 @@ public static class DifferentialStage
                     // The columns the condition was built from: the search's, or the corrected SDRF's own when it lacks them.
                     ["condition_columns"] = new JsonArray(conditionColumns.Select(c => (JsonNode?)c).ToArray()),
                     ["condition_columns_from"] = conditionSource,
+                    // PXR-T41: study channels whose condition factor the SDRF does not know; left out of every comparison below.
+                    ["unknown_factor_channels"] = unknownFactors.Count,
                 };
                 inputs.Add(Role("corrected_sdrf", correctedSdrf));
             }
 
-            // `not available` channels: unused, so they hold no sample (155 step 4, until mzLib's follow-up).
+            // `not available` channels: unused, so they hold no sample (155 step 4, until mzLib's follow-up). PXR-T41: so is a
+            // channel the corrected SDRF gives an unknown factor in any condition column (its condition is a name of its own).
             var leaveOut = new HashSet<(string, string)>();
             var full = IsobaricDesign(designFile, rows, tag, leaveOut);
             var all = full.FileNameSampleInfoDictionary.Values.SelectMany(s => s).OfType<IsobaricQuantSampleInfo>().ToList();
-            var dropped = all.Where(c => !string.IsNullOrWhiteSpace(c.Condition) && IsReserved(c.Condition) && !c.IsReferenceChannel).ToList();
+            List<string>? Unknown(IsobaricQuantSampleInfo c) => unknownFactors.GetValueOrDefault($"{Normalize(c.FullFilePathWithExtension)}	{c.ChannelLabel}");
+            var dropped = all.Where(c => !string.IsNullOrWhiteSpace(c.Condition) && (IsReserved(c.Condition) || Unknown(c) is not null) && !c.IsReferenceChannel).ToList();
             foreach (var c in dropped) leaveOut.Add((c.FullFilePathWithExtension, c.ChannelLabel));
             foreach (var g in dropped.GroupBy(AnalysisSample.IdFor, StringComparer.Ordinal).OrderBy(g => g.Key, StringComparer.Ordinal))
-                LeftOut.Add(new JsonObject
+            {
+                var entry = new JsonObject
                 {
                     ["sample"] = g.Key, ["condition"] = g.First().Condition,
                     ["channels"] = new JsonArray(g.Select(c => (JsonNode?)$"{Normalize(c.FullFilePathWithExtension)} {c.ChannelLabel}").ToArray()),
-                });
+                };
+                var columns = g.SelectMany(c => Unknown(c) ?? []).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
+                if (columns.Count > 0) entry["unknown_factors"] = new JsonArray(columns.Select(x => (JsonNode?)x).ToArray());
+                LeftOut.Add(entry);
+            }
             var design = leaveOut.Count > 0 ? IsobaricDesign(designFile, rows, tag, leaveOut) : full;
             var entries = design.FileNameSampleInfoDictionary.Values.SelectMany(s => s).ToList();
             var samples = Samples(design, entries, designFile, tag, leftOutAlready: true);
