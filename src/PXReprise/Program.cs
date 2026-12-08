@@ -395,15 +395,20 @@ public static class Program
             case "differential":
             {
                 // pxreprise differential --search <04_search> --out <06_differential> [--sdrf corrected.sdrf.tsv] [--threads N]
+                //   [--strata "characteristics[organism part],plex" | --strata none]
                 // D84 (QuantProject 155): mzLib's differential analysis of one finished search, with QuantProject's defaults.
+                // --strata: as a question's [exceptions] strata, in place of GR-5's default list (PXR-T40).
                 Positional(args, 0);
-                args.AllowOnly("search", "out", "sdrf", "threads");
+                args.AllowOnly("search", "out", "sdrf", "threads", "strata");
                 string searchDir = args.Required("search"), outDir = args.Required("out");
                 if (!Directory.Exists(searchDir)) throw new UsageException($"--search {searchDir} does not exist");
                 int threads = -1;
                 if (args.Option("threads") is { } t && (!int.TryParse(t, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out threads) || threads < 1))
                     throw new UsageException($"--threads must be a whole number of 1 or more, not {t}");
-                var record = Differential.DifferentialStage.Run(searchDir, outDir, args.Option("sdrf"), threads);
+                IReadOnlyList<string>? strata = args.Option("strata") is { } st
+                    ? (st.Trim() == "none" ? [] : st.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+                    : null;
+                var record = Differential.DifferentialStage.Run(searchDir, outDir, args.Option("sdrf"), threads, strata);
                 return Differential.DifferentialStage.Summary(record, outDir);
             }
 

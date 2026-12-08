@@ -145,8 +145,8 @@ public static class QuestionLoader
                 t.RefuseUnknownKeys();
                 if (!e.SelectsFiles && e.MaxFiles is null && e.MaxFileMb is null && e.MaxEstimatedMs2 is null && e.DeferIfMedianFileMb is null
                     && e.Alkylation is null && e.Species is null && e.ReplaceFiles is null && e.MinIdentificationRate is null && e.MinMs2 is null
-                    && e.Differential is null)
-                    throw new ConfigException(file, $"exceptions.{acc} changes nothing: give a cap, include_files / exclude_files, alkylation, species, replace_files, min_identification_rate, min_ms2 or differential = false");
+                    && e.Differential is null && e.Strata is null)
+                    throw new ConfigException(file, $"exceptions.{acc} changes nothing: give a cap, include_files / exclude_files, alkylation, species, replace_files, min_identification_rate, min_ms2, differential = false or strata");
                 exceptions[acc] = e;
             }
             ex.RefuseUnknownKeys();
@@ -314,9 +314,21 @@ public static class QuestionLoader
         bool? differential = t.OptionalBool("differential");
         if (differential is true)
             throw new ConfigException(file, $"{where}.differential = true changes nothing (the stage follows the machine's `differential`): give false to keep the stage off");
+        // 2026-12-08 (G176; QuantProject 221 and 227, PXR-T40 and PXR-T43): the deposit's own strata, in place of GR-5's default
+        // list. SDRF columns or "plex"; [] analyses every sample together.
+        IReadOnlyList<string>? strata = null;
+        if (t.Has("strata"))
+        {
+            strata = t.StringList("strata");
+            foreach (string s in strata)
+                if (s != Differential.DifferentialStage.PlexStratum && !Regex.IsMatch(s, @"^(characteristics|factor value)\[[^\[\]]+\]$"))
+                    throw new ConfigException(file, $"{where}.strata names SDRF columns, such as \"characteristics[organism part]\", or \"{Differential.DifferentialStage.PlexStratum}\" (got '{s}')");
+            if (strata.Distinct(StringComparer.OrdinalIgnoreCase).Count() < strata.Count)
+                throw new ConfigException(file, $"{where}.strata names a column twice");
+        }
         return new DepositException(key, reason, Rx("include_files"), Rx("exclude_files"),
             Int("max_files"), Int("max_file_mb"), t.OptionalInteger("max_est_ms2"), Int("defer_if_median_file_mb"), alkylation, species, replace, split,
-            minIdRate, minMs2, differential);
+            minIdRate, minMs2, differential, strata);
     }
 
     /// <summary>
