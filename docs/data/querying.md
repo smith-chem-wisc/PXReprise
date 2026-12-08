@@ -24,7 +24,7 @@ FDR threshold and decoys. The views `peptidoforms_1pct` and `protein_groups_1pct
 once, in one place. `protein_groups_1pct` is the search engine's own q-value rule. From catalog format 17,
 `peptidoforms_1pct` is each search's own identification filter, the one its results.txt names
 (`datasets.confidence_rule`): for every MetaMorpheus up to 1.1.14 the q-value and the notch q-value, at or
-below 0.01; from 1.1.15 the filter the search was set to. It is not the engine's own
+below 0.01; from 1.1.15 the filter the search was set to; for a DIA search, the peptide-level q-value. It is not the engine's own
 peptide count, which is in `metrics` (`name = 'peptides'`, `scope = 'dataset'`), and two datasets on
 different rules rest on different q-values.
 
@@ -49,6 +49,13 @@ decoy distribution or the score tail, use the view.
 `n_psms_1pct` at the same acceptance rule, and `n_psms_all` for every row. On the catalog above that is
 1,361,409 accepted of 2,707,851, half of them below the bar. The PSMs themselves are each bundle's
 `psms.parquet`, which DuckDB reads directly: `catalog_bundles.path` is each dataset's bundle folder.
+
+**A DIA dataset has no PSMs** (catalog format 19). Its evidence is the precursor, a peptidoform at one charge in one run:
+`precursors_1pct` holds them, and `dataset_overview.n_precursors_1pct` counts each once however many runs found it. Never
+compare that count with a DDA dataset's PSMs.
+
+**A DIA dataset may have no protein groups.** Its `n_protein_groups_1pct` is then NULL. Use `peptidoforms_1pct`, and don't count
+its accessions as proteins: a peptide there carries every accession it matches.
 
 The views are not a filter applied at write time — the rows are all there, and a consumer who wants
 a different threshold can have one. That is rule 4 in the [docs index](README.md): emit the data,
@@ -184,11 +191,54 @@ accession as the key.
 SELECT * FROM ptm_sites_by_chemistry LIMIT 8;
 ```
 
-The view groups modifications by chemical identity rather than by name, which matters because the
-same mass shift carries several names across sources. Columns: `dataset_id`, `protein_accession`,
-`position`, `residue`, `modification`, `chemistry_key`, `n_names`, `modification_names`, `n_psms`,
-`best_q_value`, `best_ambiguity_level`, `target_decoy`. **`n_names > 1` means the same chemistry
-arrived under several spellings** — do not group on `modification` alone.
+The view groups one residue's modifications by Unimod accession rather than by name, because one chemistry reaches a
+dataset under several names (`Phosphorylation on S`, `Phosphoserine on S`). Columns: `dataset_id`, `protein_accession`,
+`position`, `residue`, `modification`, `chemistry_key`, `mzlib_category`, `mzlib_categories`, `sequence_window`, `n_names`,
+`modification_names`, `n_psms`, `best_q_value`, `best_ambiguity_level`, `target_decoy`. **`n_names > 1` means the same
+chemistry arrived under several spellings.**
+
+**Never group on `chemistry_key` or `modification` without `residue`.** One Unimod accession covers several chemistries:
+`UNIMOD:7` is both deamidation and citrullination, and `UNIMOD:35` is Met oxidation and the hydroxylations. The view keeps
+them apart because each row is one residue. A query that drops `residue` merges them.
+
+The categories and `sequence_window` are there from catalog format 19. A category is MetaMorpheus's own label for the
+modification, so it separates the sites a cross-species question usually wants from the metals and artefacts, and
+`sequence_window` matches a site across species. Filter on the list, `mzlib_categories`: the single `mzlib_category` is NULL
+where a site's names are in two categories, as a phosphosite named by both UniProt and the search is.
+
+```sql
+-- Sites of one chemistry seen at the same sequence in a human and a mouse dataset.
+SELECT h.sequence_window, h.residue, h.chemistry_key, h.mzlib_categories
+FROM ptm_sites_by_chemistry h
+JOIN ptm_sites_by_chemistry m USING (sequence_window, residue, chemistry_key)
+JOIN datasets dh ON dh.dataset_id = h.dataset_id AND dh.organisms = ['NCBITaxon:9606']
+JOIN datasets dm ON dm.dataset_id = m.dataset_id AND dm.organisms = ['NCBITaxon:10090']
+WHERE h.target_decoy = 'target' AND m.target_decoy = 'target'
+  AND list_has_any(h.mzlib_categories, ['UniProt', 'Common Biological', 'Trypsin Digested'])
+GROUP BY ALL;
+```
+
+`Trypsin Digested` is the GlyGly that ubiquitin leaves on lysine. A category labels the kind of modification and is not a
+verdict on one site: `UniProt` also holds deamidation and methionine sulfoxide, which handling a sample causes too. And a
+window at a protein's end is padded with `_` and holds few residues, so unrelated proteins can share one.
+
+### A DIA dataset's quantities (catalog format 19)
+
+A DIA search quantifies precursors, not peptides or protein groups. Each value is a sum of MS2 fragment areas
+(`QuantProject:DEF-DIA-PREC`), on `dataset_overview.quant_scale` `dia_fragment_area`:
+
+```sql
+SELECT p.run_id, a.sample_id, p.full_sequence, p.precursor_charge, p.protein_accessions, q.value
+FROM precursors_1pct p
+JOIN assays a ON a.dataset_id = p.dataset_id AND a.run_id = p.run_id
+LEFT JOIN quant_values q ON q.dataset_id = p.dataset_id AND q.assay_id = a.assay_id
+                        AND q.feature_type = 'precursor' AND q.feature_id = p.precursor_id
+WHERE p.dataset_id = 'PXD050610';
+```
+
+A NULL `value` is a precursor that was identified and not quantified. A precursor with no row in a run was not identified
+there. Neither is a quantity of 0. **Never pool these values with a DDA intensity**, and never average them across runs
+without a normalization: they are as the search wrote them.
 
 ### Every ortholog of a protein, with what the repository saw of each
 

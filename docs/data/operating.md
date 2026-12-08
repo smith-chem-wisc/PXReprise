@@ -231,6 +231,19 @@ table. The next `build` writes the restrictions to `dataset_restrictions` and on
 `dataset_overview.restrictions`, and moves the catalog id, with no re-ingest. `datarepo manifest` lists
 them as `restricted <use>: <reason>`.
 
+A **DIA** dataset can be stored without its protein groups (unreleased). MetaMorpheus writes `AllDiaProteinGroups.tsv` for
+every DIA search, so say so where they are not wanted, and why:
+
+```yaml
+    leave_out:
+      protein_groups: "no protein parsimony for DIA yet"
+```
+
+`protein_groups` is the only part there is. Loading the manifest refuses any other, a part with no reason, and the key on an
+entry that is not `acquisition: DIA`. Unlike `restrictions` it changes what is stored, so it is in the bundle id: adding,
+removing or rewording it takes a re-ingest, and no search. `datarepo manifest` lists it as `left out protein_groups: <reason>`.
+The catalog then counts that dataset's protein groups as NULL, never 0, and the site leaves it out of its protein counts.
+
 A deposit whose runs differ in species, enrichment, labelling, chemistry or tissue can be **searched in parts**
 (a split, PXReprise's PXR-R30 to R32). Each part is its own entry, keyed `<accession>-<group>`, with
 `split_reason` saying why. In the same write that adds the parts, retire the whole search's entry:

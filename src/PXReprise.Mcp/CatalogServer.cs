@@ -383,10 +383,12 @@ public sealed partial class CatalogServer : IDisposable
         // D78 (catalog format 17): the rule n_peptidoforms_1pct counted by, beside it, so a count is never compared with
         // another dataset's without it. A catalog before it has none and answers as it did.
         var rule = Box.HasTable("dataset_overview") && ColumnTypes("dataset_overview").ContainsKey("confidence_rule");
+        // Catalog format 19, and only where a DIA dataset is served: its count where a DDA one has PSMs.
+        var dia = ServesDia();
         var datasets = Box.HasTable("dataset_overview")
             ? Box.Dicts(
                 "SELECT dataset_id, " + (split ? "accession, split_group, split_reason, " : "") + "title, organisms, acquisition, quant_method, labelling, "
-                + "enrichment, enrichment_mixed, instrument_vendor, n_runs, n_samples, n_psms_1pct, "
+                + "enrichment, enrichment_mixed, instrument_vendor, n_runs, n_samples, n_psms_1pct, " + (dia ? "n_precursors_1pct, " : "")
                 + "n_peptidoforms_1pct, " + (rule ? "confidence_rule, " : "") + "n_protein_groups_1pct, n_ptm_sites, n_open_findings "
                 + "FROM dataset_overview ORDER BY dataset_id")
             : [];
@@ -637,7 +639,7 @@ public sealed partial class CatalogServer : IDisposable
             output["empty_means"] =
                 $"{table} exists in this catalog and holds no rows. Do not answer a question about "
                 + "it from another table; say the data has not been delivered.";
-        if (table is "psms" or "peptidoforms" or "protein_groups")
+        if (table is "psms" or "peptidoforms" or "protein_groups" || table == "precursors" && Box.HasTable(CatalogBuilder.PrecursorsOnePercentView))
             output["see_also"] =
                 $"{table}_1pct applies the producing search engine's acceptance rule once, so no "
                 + "caller has to restate it. Use it unless you specifically want the rejected rows.";
@@ -648,6 +650,11 @@ public sealed partial class CatalogServer : IDisposable
                 + "that reach one dataset under two names.";
         return output;
     }
+
+    /// <summary>Whether this catalog counts a DIA dataset's precursors: format 19, with a DIA dataset in it.</summary>
+    internal bool ServesDia() =>
+        Box.HasTable("dataset_overview") && ColumnTypes("dataset_overview").ContainsKey("n_precursors_1pct")
+        && Box.Dicts("SELECT count(n_precursors_1pct) AS n FROM dataset_overview").Single()["n"] is long n && n > 0;
 
     /// <summary><c>concise</c> form of one column: name, type, meaning, and an enum's values if it has them.</summary>
     private static string OneLineColumn(Dictionary<string, object?> entry)

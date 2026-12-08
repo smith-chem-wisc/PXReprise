@@ -793,8 +793,8 @@ public static class SearchStage
                 ["shared_accessions_n"] = c.SharedAccessionsN, ["shared_accessions_sha256"] = c.SharedAccessionsSha256,
                 ["top"] = new JsonArray(c.Top.Select(t => (JsonNode?)t).ToArray()),
             });
-            if (c.IntensityShareMax > FlagMaxContaminantIntensityShare)
-                flags.Add($"high_contamination: {Pct(c.IntensityShareMax)} of protein intensity in the worst file, {Pct(c.IntensityShareMedian)} median across {c.IntensitySharePerFile.Count} files (DEF-QC-9 v3.5)");
+            if (c is { IntensityShareMax: { } worst, IntensityShareMedian: { } median } && worst > FlagMaxContaminantIntensityShare)
+                flags.Add($"high_contamination: {Pct(worst)} of protein intensity in the worst file, {Pct(median)} median across {c.IntensitySharePerFile.Count} files (DEF-QC-9 v3.5)");
         }
         // An isobaric search's design is TmtDesign.txt, always from an SDRF that states it (stage 6; v0.4.46, G69: no
         // default), so it has no design flag. Until v0.4.45 a default gave `no_channel_design` here.

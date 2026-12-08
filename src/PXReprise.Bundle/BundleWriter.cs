@@ -53,8 +53,10 @@ public sealed class BundleWriter(string store, string datasetId, string? ingestP
     /// <c>peptidoforms.peptide_q_value</c>, the library on <c>datasets</c>); PXR-R86, a DDA PSM places sites when it passes
     /// the search's own rule, not the plain q-value; PXR-R87, <c>runs.source_repository</c>; a searched file's checksums
     /// by its name whatever its PRIDE category.
+    /// cs-1.7.0 (schema 0.0.19): a bundle's copy of QuantProject's occupancy definition is v3.44's, in which a covered-zero is
+    /// a bound (OCCZERO-Q1); and a contaminant intensity share summarising no run's value is not stored as 0.
     /// </remarks>
-    public const string IngesterVersion = "cs-1.6.0";
+    public const string IngesterVersion = "cs-1.7.0";
 
     /// <summary>QPX release the column names are written against (D4). Provisional (G13).</summary>
     public const string QpxVersion = "unpinned";

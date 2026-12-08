@@ -367,6 +367,9 @@ namespace PXReprise.DataCli
                 // manifest loaded, so each one listed here is a key `build` will serve.
                 foreach (var (use, reason) in entry.Restrictions)
                     Console.WriteLine($"     restricted {use}: {string.Join(" ", reason.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))}");
+                // Parts of a DIA search's output left out of its bundle. An unknown part was already refused on load.
+                foreach (var (part, reason) in entry.LeaveOut)
+                    Console.WriteLine($"     left out {part}: {string.Join(" ", reason.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))}");
                 // One part of a deposit searched in parts. An unknown reason was already refused on load.
                 var deposit = Usi.DepositAccession(entry.Accession);
                 if (deposit != entry.Accession)

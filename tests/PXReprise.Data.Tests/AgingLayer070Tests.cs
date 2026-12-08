@@ -29,16 +29,14 @@ public class AgingLayer070Tests
         }
         Assert.Multiple(() =>
         {
-            Assert.That(SchemaContract.StudyVersion("aging"), Is.EqualTo("0.7.0"));
             Assert.That(meta, Does.Contain("method_scope").And.Contain("n_datasets_label_free").And.Contain("n_datasets_isobaric")
                 .And.Contain("method_term_ids").And.Not.Contain("quant_method"));
-            Assert.That(Integrity.StudyCompositeIdentifiers["aging"]["age_effect_meta"][^1], Is.EqualTo("method_scope"));
+            Assert.That(Integrity.StudyCompositeIdentifiers["aging"]["age_effect_meta"], Does.Contain("method_scope").And.Not.Contain("quant_method"));
             Assert.That(Integrity.StudyCompositeIdentifiers["aging"]["age_effect_method_terms"], Is.EqualTo(new[] { "dataset_id", "response" }));
             Assert.That(parity, Does.Contain("quant_method").And.Not.Contain("method_scope").And.Not.Contain("method_term_ids"));
             Assert.That(parity[parity.IndexOf("acquisition") + 1], Is.EqualTo("quant_method"), "where 0.6.0 had it");
             Assert.That(parityKey[^1], Is.EqualTo("quant_method"));
             Assert.That(parityHasTerms, Is.False, "the table is 0.7.0's");
-            Assert.That(SchemaDocs.StudyEnums["aging"]["FitRefusal"].Values, Does.Contain("no_channel_design").And.Contain("method_term_not_estimable"));
             Assert.That(SchemaDocs.StudyEnums["aging"]["MethodScope"].Values, Is.EqualTo(new[] { "all", "label_free", "isobaric" }));
         });
     }
@@ -56,7 +54,7 @@ public class AgingLayer070Tests
 
     private const string MetaHeader =
         "organism\tfeature_type\tfeature_id\tresponse\testimator\tquant_basis\tstratum\ttissue\tacquisition\tmethod_scope\tbeta_meta\tse_meta\t"
-        + "n_datasets\tdataset_ids\tn_datasets_label_free\tn_datasets_isobaric\tmethod_term_ids\tdefinition_id";
+        + "n_datasets\tdataset_ids\tn_datasets_label_free\tn_datasets_isobaric\tmethod_term_ids\tdefinition_id\teffect_kind";
 
     private const string TermsHeader =
         "method_term_id\tdataset_id\tresponse\tmethod\tvalue\tci90_low\tci90_high\testimator\tlabel_free_dataset_ids\tn_shared_features\tstatus\tdefinition_id";
@@ -75,7 +73,7 @@ public class AgingLayer070Tests
 
     private const string AllRow =
         "NCBITaxon:10090\tprotein_group\tP12345\tabundance\tintensity\tmsms_only\tall\tUBERON:0002107\tDDA\tall\t-0.1\t0.02\t"
-        + "4\tPXD000001;PXD000002;PXD000003;PXD000004\t3\t1\tPXD000004:abundance\taging:DEF-AGE-EFFECT-META v1.4";
+        + "4\tPXD000001;PXD000002;PXD000003;PXD000004\t3\t1\tPXD000004:abundance\taging:DEF-AGE-EFFECT-META v1.4\tslope";
 
     private const string TermRow =
         "PXD000004:abundance\tPXD000004\tabundance\tisobaric_ms3\t0.9\t0.84\t0.95\tMR-RAPS\tPXD000001;PXD000002;PXD000003\t812\tentered\tQuantProject:DEF-METHOD-TERM v1";

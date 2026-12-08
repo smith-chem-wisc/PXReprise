@@ -134,6 +134,13 @@ public class McpParityTests
                 var id = call.GetProperty("id").GetString();
                 var tool = call.GetProperty("tool").GetString()!;
                 var args = call.GetProperty("args");
+                // Aging layer 0.8.0 has no FitRefusal: a refusal's reason is an open status now (DATAREPO-92). Python described the
+                // enum, and this server says it knows none of that name, so there is no answer to compare.
+                if (tool == "describe" && args.TryGetProperty("target", out var named) && named.ValueKind == JsonValueKind.String && named.GetString() == "FitRefusal")
+                {
+                    if (SchemaDocs.StudyEnums["aging"].ContainsKey("FitRefusal")) differences.Add($"call {id}: FitRefusal is back, so compare it");
+                    continue;
+                }
                 string actual;
                 try
                 {
@@ -341,6 +348,21 @@ public class McpParityTests
             (SchemaColumn("quant_values", "detection_type"), "detection_type"),
             ("How the value was obtained: MS/MS or match-between-runs.", "detection_type"),
         }.Select(d => (new Regex(Regex.Escape(d.Item1), RegexOptions.CultureInvariant), $"<{d.Item2}: rewritten in schema 0.0.18>")),
+        // Schema 0.0.19 (QuantProject v3.44, OCCZERO-Q1) says a covered-zero's 0 is a bound. Two descriptions gain a sentence;
+        // old and new mask to one placeholder each (occupancy_state and intensity_is_floor are masked since 0.0.14).
+        .. new[] { "modified_fraction_count", "modified_fraction_intensity" }
+            .SelectMany(c => new[] { SchemaColumn("ptm_stoichiometry", c), FrozenColumn("0.0.13", "datarepo.yaml", "PtmStoichiometry", c) }.Select(text => (c, text)))
+            .Select(d => (new Regex(Regex.Escape(d.text), RegexOptions.CultureInvariant), $"<{d.c}: rewritten in schema 0.0.19>")),
+        .. new[]
+        {
+            "One row per (site, run) where a MODIFIED form was seen; a site seen only unmodified has no row, and absence is NA, never 0 (DEF-OCC-ABSENT).",
+            "One row per (site, run or sample group) with an entry: a modified form was seen there, or the site was covered and none was (`occupancy_state` `covered_zero`, which only MetaMorpheus 1.1.13 on writes). A site with no entry has no row, and absence is NA, never 0 (DEF-OCC-ABSENT).",
+        }.Select(text => (new Regex(Regex.Escape(text), RegexOptions.CultureInvariant), "<ptm_stoichiometry's rows: rewritten in schema 0.0.19>")),
+        // Catalog format 19 (PXR-R98) says what a NULL protein-group count means. Each description gains a sentence at its end, which is
+        // removed, so the text both answers share is still compared.
+        (new Regex(" " + Regex.Escape(CatalogBuilder.NoProteinGroupsDoc), RegexOptions.CultureInvariant), ""),
+        (new Regex(Regex.Escape(" A dataset whose protein groups are not included has no rows here, which is not ") + @"\\""no protein\\"""
+            + Regex.Escape(": its `dataset_overview.n_protein_groups_1pct` is NULL."), RegexOptions.CultureInvariant), ""),
         // 1.5.0 also adds sdrf's word `community sdrf` to sample_characteristics.source and runs.fraction_source. Both
         // descriptions are already masked whole since schema 0.0.16 (above), so no mask is added for it.
         // 1.4.5 (PXR-R32, catalog format 16): the indexes count DEPOSITS, so their dataset columns are reworded; old and new
@@ -379,14 +401,11 @@ public class McpParityTests
     ];
 
     /// <summary>Aging layer 0.7.0 (1.5.0 item 14 c, DEF-AGE-EFFECT-META v1.4): <c>age_effect_meta</c>'s description is
-    /// rewritten (from its opening words, old and new, to the string's end), and <c>FitRefusal</c> gains two values, which
-    /// are removed from the C# answer's lists so the six both answers share are still compared.</summary>
+    /// rewritten (from its opening words, old and new, to the string's end).</summary>
     private static readonly (Regex Pattern, string Mask)[] AgingLayer070 =
     [
         (new Regex(Regex.Escape("The pooled age effect for one feature ACROSS datasets. Content is `aging:DEF-AGE-EFFECT-META v1")
             + @"(?:[^""\\]|\\.)*", RegexOptions.CultureInvariant), "<age_effect_meta: rewritten in aging layer 0.7.0>"),
-        (new Regex(Regex.Escape("no_age_metadata, no_channel_design, method_term_not_estimable"), RegexOptions.CultureInvariant), "no_age_metadata"),
-        (new Regex(@"""no_age_metadata"",\s*""no_channel_design"",\s*""method_term_not_estimable""", RegexOptions.CultureInvariant), "\"no_age_metadata\""),
         // age_effect_meta.quant_method left the layer at 0.7.0 (method_scope took its place), so the C# server, describing a
         // Python catalog that still has the column, has no prose for it: only Python's description is removed.
         (new Regex(Regex.Escape(" -- Part of the key, and a hard stratification: label-free and TMT are never pooled. One of: label_free, isobaric, metabolic, none."),
@@ -399,6 +418,38 @@ public class McpParityTests
             StudyColumn("aging", "age_effect_meta", "definition_id"),
         }.Select(text => (new Regex(Regex.Escape(text), RegexOptions.CultureInvariant), "<age_effect_meta.definition_id: rewritten in aging layer 0.7.0>")),
     ];
+
+    /// <summary>Aging layer 0.8.0 (DATAREPO-92, DEF-AGE-EFFECT v4): the two age-effect tables' descriptions and eight columns'
+    /// are rewritten, each old and new text masking to one placeholder. <c>age_effect_refusals.fit_refused</c> left the layer, so
+    /// the C# server, describing a Python catalog that still has it, has no prose and no values for it: only Python's are removed.</summary>
+    private static readonly (Regex Pattern, string Mask)[] AgingLayer080 =
+    [
+        .. new[]
+        {
+            ("age_effects", "The estimated change in one measured quantity, for one feature, per DECADE"),
+            ("age_effects", "One age effect: how one measured quantity of one feature differs with donor age"),
+            ("age_effect_refusals", "One fit that was NOT performed, and why."),
+        }.Select(d => (new Regex(Regex.Escape(d.Item2) + @"(?:[^""\\]|\\.)*", RegexOptions.CultureInvariant), $"<{d.Item1}: rewritten in aging layer 0.8.0>")),
+        .. new[]
+        {
+            ("age_effects", "AgeEffect", "age_centre_years"), ("age_effects", "AgeEffect", "model_form"), ("age_effects", "AgeEffect", "stratum"),
+            ("age_effects", "AgeEffect", "beta"), ("age_effects", "AgeEffect", "q_value"), ("age_effects", "AgeEffect", "definition_id"),
+            ("age_effect_refusals", "AgeEffectRefusal", "model_form"), ("age_effect_refusals", "AgeEffectRefusal", "definition_id"),
+            ("age_effect_meta", "AgeEffectMeta", "beta_meta"),
+        }.SelectMany(d => new[] { StudyColumn("aging", d.Item1, d.Item3), FrozenColumn("0.0.14", "study/aging.yaml", d.Item2, d.Item3) }
+            .Select(text => (new Regex(Regex.Escape(text), RegexOptions.CultureInvariant), $"<{d.Item1}.{d.Item3}: rewritten in aging layer 0.8.0>"))),
+        (new Regex(Regex.Escape(" -- Why. Closed list from the definition's section 5. One of: ") + "[a-z_, ]+\\.", RegexOptions.CultureInvariant), ""),
+    ];
+
+    /// <summary>A column's description in a frozen schema: the text Python 0.32.0 answered with.</summary>
+    private static string FrozenColumn(string version, string file, string cls, string column)
+    {
+        var yaml = new YamlDotNet.RepresentationModel.YamlStream();
+        yaml.Load(new StringReader(File.ReadAllText(Path.Combine(DataPaths.Root, "schemas", "datarepo", "releases", version, file))));
+        YamlDotNet.RepresentationModel.YamlNode node = yaml.Documents[0].RootNode;
+        foreach (var key in new[] { "classes", cls, "attributes", column, "description" }) node = node[key];
+        return ((YamlDotNet.RepresentationModel.YamlScalarNode)node).Value!;
+    }
 
     private static string StudyColumn(string layer, string table, string column) =>
         SchemaDocs.StudyTables[layer][table].Columns.Single(c => c.Name == column).Description;
@@ -414,6 +465,7 @@ public class McpParityTests
     {
         foreach (var (pattern, mask) in SchemaDelta) text = pattern.Replace(text, mask);
         foreach (var (pattern, mask) in AgingLayer070) text = pattern.Replace(text, mask);
+        foreach (var (pattern, mask) in AgingLayer080) text = pattern.Replace(text, mask);
         text = Threads.Replace(text, "$1\"<cores>\"");
         text = Elapsed.Replace(text, "\"elapsed_seconds\": \"<elapsed>\"");
         text = ServedBy.Replace(text, "\"served_by\": \"datarepo <version>\"");

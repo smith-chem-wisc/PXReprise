@@ -107,7 +107,14 @@ public static partial class Ingester
         var proteinGroups = new List<Row>();
         long proteinGroupCount = 0;
         var groupColumns = new Dictionary<string, List<object?>>(StringComparer.Ordinal);
-        if (File.Exists(groupPath))
+        var groupsLeftOut = c.Entry.LeaveOut.Where(p => p.Part == DatasetEntry.ProteinGroupsPart).Select(p => p.Reason).SingleOrDefault();
+        if (groupsLeftOut is not null)
+            // Not read, and not a source of the bundle: nothing in it reaches a row.
+            findings.Add(Finding(datasetId, Dia.GroupsLeftOut, "info",
+                $"The operator left this search's protein groups out of the bundle: {groupsLeftOut.TrimEnd('.')}. `protein_groups` has no rows here because of "
+                + "that, not because no protein was identified. Each peptide carries every accession it matches, so a count of accessions is "
+                + "not a count of proteins."));
+        else if (File.Exists(groupPath))
         {
             writer.AddSource(groupPath, "dia_protein_groups", Dia.ProteinGroupFile);
             (proteinGroups, proteinGroupCount) = Quant.GroupRows(groupPath, datasetId, c.Log, rules);
@@ -119,7 +126,7 @@ public static partial class Ingester
             groupColumns["organism_name"] = rows.Select(r => (object?)Cell(r, "Organism")).ToList();
             groupColumns["decoy_contam_target"] = rows.Select(r => (object?)Cell(r, "Protein Decoy/Contaminant/Target")).ToList();
         }
-        else findings.Add(Finding(datasetId, "dia_protein_groups_missing", "warning",
+        else findings.Add(Finding(datasetId, Dia.GroupsMissing, "warning",
             $"The search wrote no {Dia.ProteinGroupFile} (MetaMorpheus 1.1.16 writes none when no decoy peptide names a decoy protein), so this dataset has no protein groups."));
         var groupIds = proteinGroups.Select(g => (string)g["protein_group_id"]!).ToHashSet(StringComparer.Ordinal);
 
@@ -152,6 +159,14 @@ public static partial class Ingester
                 new[] { groupColumns, reading.DistinctPrecursors, reading.Peptides }.Where(x => x.Count > 0).ToList(),
                 datasetId, organism, ContaminantOf, unresolvedLabels, sequences.OtherSource),
             proteinGroups, organism, sequences.OtherSource);
+        // Only the group table names a gene and a species. An accession in no group, which is every one where the groups are left out,
+        // takes them from its own entry in the databases the search read.
+        foreach (var row in proteins)
+        {
+            var accession = (string)row["protein_accession"]!;
+            row["gene"] ??= sequences.Gene(accession);
+            row["organism_name"] ??= sequences.OrganismName(accession);
+        }
 
         // --- search parameters, results.txt and the dataset row ----------------------------------------------------
         if (missingTasks.Count > 0)
@@ -242,7 +257,7 @@ public static partial class Ingester
             + "here because of that, not because no site was modified."));
 
         // --- reconciliation with the search's own counts ----------------------------------------------------------
-        var checks = DiaChecks(c, reading, proteinGroupCount);
+        var checks = DiaChecks(c, reading, groupsLeftOut is null ? proteinGroupCount : null);
         findings.AddRange(Reconcile.FindingRows(checks, datasetId));
         findings.AddRange(Reconcile.MetricConflicts(c.Metrics, datasetId));
         findings.AddRange(ModificationFindings(c.Proforma, datasetId));
@@ -434,7 +449,8 @@ public static partial class Ingester
     }
 
     /// <summary>The bundle's counts against the search's own (its provenance's <c>dia_precursors</c> block).</summary>
-    private static List<Check> DiaChecks(DiaContext c, Dia.Reading reading, long proteinGroupCount)
+    /// <param name="proteinGroupCount">Null when the groups were left out, so there is none to state.</param>
+    private static List<Check> DiaChecks(DiaContext c, Dia.Reading reading, long? proteinGroupCount)
     {
         var block = Map(Get(c.SearchProvenance, "dia_precursors"));
         var checks = new List<Check>();
@@ -456,7 +472,8 @@ public static partial class Ingester
             checks.Add(new Check($"dia_precursors_run:{stem}", reading.RowsPerRun.GetValueOrDefault(stem), Number(count),
                 $"provenance dia_precursors.runs[{file}]"));
         }
-        checks.Add(new Check("dia_protein_groups", proteinGroupCount, null, "AllDiaProteinGroups.tsv, at or below 0.01"));
+        if (proteinGroupCount is not null)
+            checks.Add(new Check("dia_protein_groups", proteinGroupCount, null, "AllDiaProteinGroups.tsv, at or below 0.01"));
         return checks;
     }
 }

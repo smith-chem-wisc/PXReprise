@@ -1,5 +1,6 @@
 using System.Text.RegularExpressions;
 using PXReprise.Bundle;
+using PXReprise.Catalog;
 
 namespace PXReprise.Mcp;
 
@@ -147,7 +148,7 @@ public sealed partial class CatalogServer
         var like = $"%{PyValues.Lower(query)}%";
         var rows = Maybe("dataset_overview",
             "SELECT dataset_id, title, organisms, acquisition, quant_method, labelling, "
-            + "enrichment, enrichment_mixed, instrument_vendor, n_runs, n_samples, n_psms_1pct, "
+            + "enrichment, enrichment_mixed, instrument_vendor, n_runs, n_samples, n_psms_1pct, " + (ServesDia() ? "n_precursors_1pct, " : "")
             + "n_protein_groups_1pct FROM dataset_overview "
             + "WHERE upper(dataset_id) = upper(?) OR lower(coalesce(title, '')) LIKE ? "
             + "OR lower(coalesce(instrument_vendor, '')) LIKE ? "
@@ -420,6 +421,17 @@ public sealed partial class CatalogServer
                 + "unknown, and say that such a value is the study owner's curation, not the "
                 + "depositor's.";
         }
+        var noGroups = DatasetsWithoutGroups(touched);
+        if (noGroups.Count > 0)
+        {
+            output["datasets_without_protein_groups"] = noGroups;
+            // D19: the row that is not there cannot say why, and this is the answer an agent cannot skip.
+            output["datasets_without_protein_groups_mean"] =
+                $"This query reads protein groups, and {string.Join(", ", noGroups)} {(noGroups.Count == 1 ? "has" : "have")} none in this catalog: "
+                + "they were left out, or the search wrote none. No row there is not evidence that a protein is absent. "
+                + "Read `peptidoforms_1pct` for them, where a peptide carries every accession it matches, so a count of "
+                + "accessions is not a count of proteins.";
+        }
         if (result.Truncated)
         {
             output["truncated_by"] = result.TruncatedBy;
@@ -429,6 +441,15 @@ public sealed partial class CatalogServer
                 + "(count, group by) rather than counting the rows you can see.";
         }
         return output;
+    }
+
+    /// <summary>The datasets whose protein groups are not included, when the statement reads protein groups.</summary>
+    private List<string> DatasetsWithoutGroups(List<Dictionary<string, object?>>? touched)
+    {
+        if (!(touched ?? []).Any(t => t["table"] is "protein_groups" or "protein_groups_1pct") || !Box.HasTable("findings")) return [];
+        var codes = string.Join(", ", CatalogBuilder.NoProteinGroupsCodes.Select(c => $"'{c}'"));
+        return Box.Dicts($"SELECT DISTINCT dataset_id FROM findings WHERE code IN ({codes}) ORDER BY dataset_id")
+            .Select(r => (string)r["dataset_id"]!).ToList();
     }
 
     /// <summary>Populated study tables keyed on <c>samples</c>, when the statement reads a sample table.</summary>

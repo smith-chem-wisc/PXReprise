@@ -47,6 +47,11 @@ public sealed record DatasetEntry
     /// <remarks>The one fact about a split that its key cannot carry: the key already gives the deposit and the group, so
     /// neither is written twice.</remarks>
     public string? SplitReason { get; init; }
+    /// <summary><c>(part, reason)</c> pairs, sorted by part, from <c>leave_out: {part: reason}</c>: parts of a DIA search's output
+    /// the operator wants left out of the bundle. Each part is one of <see cref="LeaveOutParts"/>.</summary>
+    /// <remarks>Content, unlike <see cref="Restrictions"/>: the rows are not written at all, and the reason is in a finding. An
+    /// entry that leaves nothing out declares nothing, so no id that came before the field moves.</remarks>
+    public IReadOnlyList<(string Part, string Reason)> LeaveOut { get; init; } = [];
     public IReadOnlyDictionary<string, object?> Raw { get; init; } = new Dictionary<string, object?>();
 
     /// <summary>The reasons a <c>split_reason</c> may give, each with what it means.</summary>
@@ -62,6 +67,15 @@ public sealed record DatasetEntry
         ["plex"] = "the deposit's runs come from several isobaric plexes (TMT or iTRAQ sets) of one design, each searched on its own because the deposit is too large to search whole",
         ["acquisition"] = "the deposit's runs differ in acquisition (DDA and DIA, or MS2 and SPS-MS3 reporter scans), each searched on its own",
         ["cohort"] = "the deposit holds separate experiments on different animals or donors (e.g. a surgery study and an age study), each searched and compared on its own, never with each other",
+    };
+
+    /// <summary>The <see cref="LeaveOut"/> part that is a DIA search's protein groups.</summary>
+    public const string ProteinGroupsPart = "protein_groups";
+
+    /// <summary>The parts a <c>leave_out</c> entry may name, each with what it leaves out.</summary>
+    public static readonly IReadOnlyDictionary<string, string> LeaveOutParts = new Dictionary<string, string>(StringComparer.Ordinal)
+    {
+        [ProteinGroupsPart] = "a DIA search's protein groups (AllDiaProteinGroups.tsv), which MetaMorpheus writes whether or not they are wanted",
     };
 
     /// <summary>The uses a <c>restrictions</c> entry may name, each with what it rules out.</summary>
@@ -85,7 +99,7 @@ public sealed record DatasetEntry
     [
         "accession", "run", "stages", "search_results", "title", "files", "organism", "acquisition",
         "quant_method", "labelling", "labelling_plex", "enrichment", "run_enrichment", "mixed_enrichment",
-        "metamorpheus", "permitted_responses",
+        "metamorpheus", "permitted_responses", "leave_out",
     ];
 
     /// <summary>Fields that do NOT go into the content hash, each with the reason.</summary>
@@ -109,7 +123,15 @@ public sealed record DatasetEntry
     public bool Ingestable => Status == "include";
 
     /// <summary>The manifest's contribution to the bundle's content hash: <see cref="ContentFields"/> only.</summary>
-    public Dictionary<string, object?> ContentDeclaration() => new()
+    /// <remarks><c>leave_out</c> is declared only when it names something, so every id written before the field stands.</remarks>
+    public Dictionary<string, object?> ContentDeclaration()
+    {
+        var declaration = DeclarationOfEveryEntry();
+        if (LeaveOut.Count > 0) declaration["leave_out"] = LeaveOut.Select(p => new List<object?> { p.Part, p.Reason }).ToList();
+        return declaration;
+    }
+
+    private Dictionary<string, object?> DeclarationOfEveryEntry() => new()
     {
         ["accession"] = Accession,
         ["run"] = Run,
@@ -266,6 +288,7 @@ public sealed record Manifest(
                 ExcludedRuns = ExcludedRunPairs(DatasetNode(root, i, "excluded_runs"), $"{path}: {accession}"),
                 Restrictions = RestrictionPairs(DatasetNode(root, i, "restrictions"), $"{path}: {accession}"),
                 SplitReason = SplitReasonOf(DatasetNode(root, i, "split_reason"), $"{path}: {accession}", accession),
+                LeaveOut = LeaveOutPairs(DatasetNode(root, i, "leave_out"), $"{path}: {accession}", DatasetEntry.Text(row.GetValueOrDefault("acquisition"))),
                 Raw = row,
             };
         }
@@ -400,6 +423,33 @@ public sealed record Manifest(
                     + "A reader is owed why a dataset is unfit for a use.");
             seen[use] = text;
         }
+        return seen.OrderBy(kv => kv.Key, StringComparer.Ordinal).Select(kv => (kv.Key, kv.Value)).ToList();
+    }
+
+    /// <summary><c>{part: reason}</c> to <c>(part, reason)</c> pairs sorted by part.</summary>
+    /// <remarks>A part not in <see cref="DatasetEntry.LeaveOutParts"/> is refused, as an unknown restriction is: a misspelt one would
+    /// leave nothing out and say nothing. So is any part on an entry that is not DIA, whose ingest has no such switch.</remarks>
+    private static IReadOnlyList<(string Part, string Reason)> LeaveOutPairs(YamlDotNet.RepresentationModel.YamlNode? node, string where, string? acquisition)
+    {
+        if (node is null || PyYaml.Plain(node) is null) return [];
+        if (node is not YamlDotNet.RepresentationModel.YamlMappingNode map)
+            throw new ManifestException($"{where}: leave_out must map a part of the search's output to the reason it is left out, found {PyTypeName(PyYaml.Plain(node))}");
+        var seen = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var (key, value) in map.Children)
+        {
+            if (key is not YamlDotNet.RepresentationModel.YamlScalarNode { Value: { } part } || !DatasetEntry.LeaveOutParts.ContainsKey(part))
+                throw new ManifestException(
+                    $"{where}: leave_out has a key that is not a part ({PyRepr(PyYaml.Plain(key))}). The parts are: "
+                    + $"{string.Join(", ", DatasetEntry.LeaveOutParts.Keys.Order(StringComparer.Ordinal))}. A misspelt one would leave nothing out.");
+            var reason = PyYaml.Plain(value);
+            if (reason is not string text || text.Trim().Length == 0)
+                throw new ManifestException(
+                    $"{where}: leave_out[{PyRepr(part)}] must be a non-empty reason, found {(reason is string ? "an empty str" : PyTypeName(reason))}. "
+                    + "A reader is owed why a part of the search is not here.");
+            seen[part] = text.Trim();
+        }
+        if (seen.Count > 0 && !string.Equals(acquisition, "DIA", StringComparison.Ordinal))
+            throw new ManifestException($"{where}: leave_out is for a DIA search, and the entry's acquisition is {PyRepr(acquisition)}.");
         return seen.OrderBy(kv => kv.Key, StringComparer.Ordinal).Select(kv => (kv.Key, kv.Value)).ToList();
     }
 
