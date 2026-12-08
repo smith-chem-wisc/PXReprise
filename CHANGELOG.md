@@ -109,6 +109,13 @@ deposit ingested or re-ingested on this release gets a new bundle id (schema 0.0
   - The MS1 quantity is not in `quant_values`, so no sum over a DIA dataset's quantities can mix it with the fragment areas.
   - A quantity that does not fit its kind is refused (QuantProject DEF-DIA-KIND), and a fifth `dia` check re-runs the rule
     on every catalog.
+- **`datarepo prune` frees space in a store** (aging DATAREPO-93). It lists the bundles that a newer one replaced and the runs of
+  an engine that no build serves, and deletes them with `--delete`. See
+  [operating.md](docs/data/operating.md#freeing-space-in-the-store).
+  - Whatever any catalog in the folders named reads is kept, as are a dataset that no catalog reads and a bundle ingested
+    since the last publish.
+  - Each deleted folder leaves its own record in `<store>/_pruned/`.
+  - On aging's store it lists 458 bundles (69 GB) and 502 runs (31 GB).
 - **A DIA dataset's proteins take their gene and species names from the searched databases** where the protein-group table
   names none. Only the members of a protein group had them.
 - **A PTM site's kind of modification** (PXR-R55, Alex's issue). `ptm_sites_by_chemistry` gains `mzlib_category`, the

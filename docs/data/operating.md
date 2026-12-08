@@ -428,6 +428,36 @@ A running MCP server keeps the catalog it opened. After a rebuild it serves the 
 until it is reconnected, and every answer's provenance then carries `catalog_file_changed`. In Claude
 Code, run `/mcp`, select the server, and reconnect.
 
+## Freeing space in the store
+
+A re-ingest writes a new bundle beside the old one, so a store grows. `prune` lists what no catalog needs any more:
+
+```bash
+datarepo prune --store /data/repo/store --catalogs /data/repo/catalogs            # list it; nothing changes
+datarepo prune --store /data/repo/store --catalogs /data/repo/catalogs --delete   # delete it
+```
+
+**It deletes two things:**
+- **a bundle that a newer one of its dataset replaced,** when a catalog reads the newer one;
+- **the runs of an engine that no build serves any more** (today `go.annotate_groups`).
+
+**It keeps everything else:**
+- whatever any catalog file in the folders you name reads, not only the current one. Name every catalog folder that serves the
+  store, repeating `--catalogs`: **a catalog that you don't name is not protected**;
+- a bundle newer than any that a catalog reads, such as one ingested since the last publish;
+- every bundle of a dataset that no catalog reads, so that including it again needs no re-ingest;
+- every other engine's runs, and every study delivery.
+
+**Deleting can't be undone.** An old bundle can be written again only while its search output is still there. Each deleted
+folder's `bundle.json` or `run.json` stays in `<store>/_pruned/<time>/`, beside `pruned.tsv`, the list of what went.
+
+**Run it when no ingest or build is running.** It refuses while a catalog is being built in a folder you named, and on Windows it
+leaves any folder with an open file. It cannot see an ingest. It exits `1` if it left anything that should have gone, and says
+why.
+
+**A file with a hard link somewhere else** frees no space until its last copy goes, so a disk can gain less than the total
+shown.
+
 ## When a dataRepo upgrade needs a re-ingest
 
 The changelog for each release says which of these it changes. Only the first two cost a re-ingest.
