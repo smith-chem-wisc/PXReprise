@@ -1993,6 +1993,12 @@ public sealed class BatchRunner
     internal void Differential(string acc)
     {
         if (!_m.Differential) return;
+        if (DifferentialOff(acc) is { } why)
+        {
+            Log($"{acc} DIFFERENTIAL not run: the question keeps the stage off this deposit ({why})");
+            Record(acc, ("differential_off", why));
+            return;
+        }
         string d = Run(acc), outDir = Path.Combine(d, "06_differential");
         try
         {
@@ -2018,6 +2024,13 @@ public sealed class BatchRunner
             Record(acc, ("differential_error", $"{ex.GetType().Name}: {ex.Message}"));
         }
     }
+
+    /// <summary>
+    /// G176 (QuantProject 221 item 5): the question's reason when its <c>[exceptions]</c> entry or split group says
+    /// <c>differential = false</c> for this deposit, else null. Such a deposit gets no stage, and a stage already on disk is
+    /// not registered.
+    /// </summary>
+    internal string? DifferentialOff(string acc) => _q.ExceptionFor(acc) is { Differential: false } e ? e.Reason : null;
 
     /// <summary>How long one registration may take. It copies the stage into the store: on aging's, 1 MB for a stage that
     /// analysed nothing, up to 342 MB for an isobaric one.</summary>
@@ -2055,7 +2068,7 @@ public sealed class BatchRunner
     private async Task DifferentialRegisterAsync(string acc, string manifest, string? bundleId, CancellationToken ct)
     {
         string stage = Path.Combine(Run(acc), "06_differential");
-        if (_m.DataRepo is null || !File.Exists(Path.Combine(stage, "provenance.json"))) return;
+        if (_m.DataRepo is null || DifferentialOff(acc) is not null || !File.Exists(Path.Combine(stage, "provenance.json"))) return;
         try
         {
             var argv = DifferentialRegisterArgv(_m.DataRepo, acc, PtmQtlBatch.StoreOf(manifest), stage, bundleId);
@@ -2086,7 +2099,7 @@ public sealed class BatchRunner
     {
         if (_m.DataRepo is null) return;
         var behind = State()["datasets"]!.AsObject()
-            .Where(kv => kv.Value is JsonObject o && Delivered(o) && o["differential_register_rc"] is null
+            .Where(kv => kv.Value is JsonObject o && Delivered(o) && o["differential_register_rc"] is null && DifferentialOff(kv.Key) is null
                          && File.Exists(Path.Combine(Run(kv.Key), "06_differential", "provenance.json")))
             .Select(kv => kv.Key).Order(StringComparer.Ordinal).ToList();
         if (behind.Count == 0) return;

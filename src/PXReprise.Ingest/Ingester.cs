@@ -434,9 +434,9 @@ public static partial class Ingester
             isobaric = Isobaric.ReadDesign(designPath, datasetId, reagent, runNames, log);
             if (sdrfChoice.ChosenBy == "operator_sdrf")
                 Isobaric.CheckOperatorSdrf(isobaric, datasetId, sdrf.Assays, Path.GetFileName(sdrfPath!));
-            int fromSdrf;
-            (assays, samples, characteristics, fromSdrf) = Isobaric.PlaceAssays(isobaric, datasetId, assays, samples, characteristics, DatasetEntry.Text(entry.Organism));
-            findings.AddRange(IsobaricDesignFindings(isobaric, fromSdrf, sdrfPath is not null, entry.LabellingPlex, datasetId));
+            List<Isobaric.DesignChannel> notInSdrf;
+            (assays, samples, characteristics, notInSdrf) = Isobaric.PlaceAssays(isobaric, datasetId, assays, samples, characteristics, DatasetEntry.Text(entry.Organism));
+            findings.AddRange(IsobaricDesignFindings(isobaric, notInSdrf, sdrfPath is not null, entry.LabellingPlex, datasetId));
         }
         // runs.reporter_level (1.5.0) is a fact about reporter ions: a search that read none has none, whatever
         // its QC report says about MS3 scans.
@@ -711,7 +711,7 @@ public static partial class Ingester
             // D84: the search's own counts follow its identification filter (MetaMorpheus 1.1.15, #2982 and #2989), as its
             // results.txt names it; up to 1.1.14 the rule was the q-value and the notch together. The 1% counts become
             // metrics only under that older rule, the one their definitions (DEF-*-1PCT v1) describe; under another
-            // filter they serve the reconciliation alone until the definitions say what they count.
+            // filter they serve the reconciliation here, and the catalog's build files them under v2.
             producerFilter = Identifications.FilterOf(resultsFilter, engineVersion, read.FdrEngineLineNamesFilter);
             metrics.AddRange(ResultsMetrics(results, datasetId, runNames, searchNamespace, rules,
                 onePercentCounts: producerFilter == ProducerFilter.QValueAndNotch));
@@ -1240,15 +1240,14 @@ public static partial class Ingester
     }
 
     /// <summary>What a reader of an isobaric bundle's assays needs to know about the design that placed them.</summary>
-    private static List<Row> IsobaricDesignFindings(Isobaric.Design design, int fromSdrf, bool hasSdrf, object? labellingPlex, string datasetId)
+    private static List<Row> IsobaricDesignFindings(Isobaric.Design design, IReadOnlyList<Isobaric.DesignChannel> notInSdrf, bool hasSdrf, object? labellingPlex, string datasetId)
     {
         var rows = new List<Row>();
-        var n = design.Channels.Count;
-        if (hasSdrf && fromSdrf < n)
+        if (hasSdrf && notInSdrf.Count > 0)
             rows.Add(Finding(datasetId, "isobaric_channels_not_in_sdrf", "warning",
-                $"{n - fromSdrf} of the {n} channels of the search's {Isobaric.DesignFileName} have no row of the SDRF naming their "
+                $"{notInSdrf.Count} of the {design.Channels.Count} channels of the search's {Isobaric.DesignFileName} have no row of the SDRF naming their "
                 + "file and label, so their assays sit on the design's own sample (its `Sample Name`), with nothing known about it. E.g. "
-                + Examples(design.Channels.Select(c => c.AssayId(datasetId))) + "."));
+                + Examples(notInSdrf.Select(c => c.AssayId(datasetId))) + "."));
         var uncalibrated = design.Channels.Where(c => !c.Recalibrated).Select(c => c.File).Distinct().ToList();
         if (uncalibrated.Count > 0)
             rows.Add(Finding(datasetId, "isobaric_files_uncalibrated", "info",

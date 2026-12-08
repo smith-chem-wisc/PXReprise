@@ -201,8 +201,8 @@ public static class Isobaric
     /// design's <c>Plex</c> and <c>Sample Type</c> verbatim (schema 0.0.17).</summary>
     /// <param name="sdrfAssays">The assays the SDRF gave, after the data-file gate; their channels are the SDRF's labels.</param>
     /// <returns>The assays; the samples they name (SDRF samples kept, design samples added); the SDRF characteristics of
-    /// the kept samples; and how many assays found an SDRF sample.</returns>
-    public static (List<Row> Assays, List<Row> Samples, List<Row> Characteristics, int FromSdrf) PlaceAssays(
+    /// the kept samples; and the channels holding a sample that no SDRF row names.</returns>
+    public static (List<Row> Assays, List<Row> Samples, List<Row> Characteristics, List<DesignChannel> NotInSdrf) PlaceAssays(
         Design design, string datasetId, List<Row> sdrfAssays, List<Row> samples, List<Row> characteristics, string? organism)
     {
         var sdrfSample = new Dictionary<(string Run, string Channel), string>();
@@ -220,13 +220,13 @@ public static class Isobaric
         var sdrfIds = samples.Select(s => (string)s["sample_id"]!).ToHashSet(StringComparer.Ordinal);
         var assays = new List<Row>();
         var designSamples = new Dictionary<string, Row>(StringComparer.Ordinal);
-        int fromSdrf = 0;
+        var notInSdrf = new List<DesignChannel>();
         foreach (var c in design.Channels)
         {
             var sampleId = SdrfSampleOf(c);
-            if (sampleId is not null) fromSdrf++;
-            else if (!c.IsEmpty)
+            if (sampleId is null && !c.IsEmpty)
             {
+                notInSdrf.Add(c);
                 var name = c.SampleName.Length > 0 ? c.SampleName : $"{c.File} {c.Tag}";
                 sampleId = $"{datasetId}:{name}";
                 if (sdrfIds.Contains(sampleId)) sampleId += "#design";  // a design sample named as an SDRF sample it is not
@@ -242,7 +242,7 @@ public static class Isobaric
         var used = assays.Where(a => a["sample_id"] is not null).Select(a => (string)a["sample_id"]!).ToHashSet(StringComparer.Ordinal);
         var kept = samples.Where(s => used.Contains((string)s["sample_id"]!)).Concat(designSamples.Values).ToList();
         var keptCharacteristics = characteristics.Where(c => used.Contains((string)c["sample_id"]!)).ToList();
-        return (assays, kept, keptCharacteristics, fromSdrf);
+        return (assays, kept, keptCharacteristics, notInSdrf);
     }
 
     /// <summary>What reading one isobaric table left out or noted, for its findings.</summary>

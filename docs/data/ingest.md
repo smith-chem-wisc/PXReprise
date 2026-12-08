@@ -671,7 +671,7 @@ It exits 1 on any failure. Against aging's 0.9.0 bundles it fails (PXD036557: 29
 | `search_settings_missing` | warning | The MetaMorpheus settings folder (`--mm-settings`, or `<work_root>/mm_settings/<release>`) is not on disk, so no modification definitions were loaded; those left unresolved are in `unresolved_modifications`. |
 | `collapsed_duplicate_rows` | info | The producer wrote a row more than once, identical in every column; the copies were dropped. |
 | `metric_conflict` | warning | One metric reached the bundle from two sources under one definition, and they disagree. |
-| `isobaric_channels_not_in_sdrf` | warning | Channels of the search's `TmtDesign.txt` that no SDRF row names by file and label; their assays sit on the design's own sample. |
+| `isobaric_channels_not_in_sdrf` | warning | Channels of the search's `TmtDesign.txt` that hold a sample and that no SDRF row names by file and label; their assays sit on the design's own sample. |
 | `isobaric_files_uncalibrated` | info | Files an isobaric search read as acquired, not calibrated (no `-calib` in their searched name). |
 | `isobaric_reference_channels` | info | Channels whose design `Sample Type` is not `study sample`: their values measure that reference; an `empty` channel's assay has no sample (from 1.5.0). |
 | `isobaric_plex_exceeded` | warning | A file of the design has more channels than the manifest's `labelling_plex`. |
@@ -679,6 +679,7 @@ It exits 1 on any failure. Against aging's 0.9.0 bundles it fails (PXD036557: 29
 | `isobaric_rows_ambiguous_*`, `isobaric_rows_repeated_*`, `isobaric_rows_unplaced_*`, `isobaric_columns_missing_*` | warning | Rows of an isobaric table (`_peptides`, `_protein_groups`) not stored: a `|`-joined key, a key on several rows, a key naming no feature of the bundle; or design channels with no column. |
 | `isobaric_values_without_peptidoform_peptides` | info | Peptidoforms with `DEF-TMT-PEP` values and no `peptidoforms` row. |
 | `occupancy_not_ingested` | info | PTM site occupancy was not stored, and the message says why (an isobaric search's count cell is per file; a DIA search's comes only from MetaMorpheus's DIA writer). `ptm_stoichiometry` has no rows because of that, not because no site was modified. |
+| `dia_precursor_quantities_only` | info | A DIA dataset's `quant_values` are of precursors alone: the search writes no peptide or protein-group quantity. |
 | `dia_quantity_kinds_absent` | info | A DIA search's precursor table writes no quantity kinds, so its blank `Precursor Quantity` cells, counted here, are read as `NotLooked` and store no row. Such a file cannot tell a precursor below the floor from one not looked for. |
 | `dia_precursors_without_accession` | info | DIA precursor rows whose library entry named no protein: stored with `protein_accessions` NULL, placing no site. |
 | `dia_precursors_unparsed` | warning | DIA precursor rows whose full sequence gave no ProForma: not stored. |

@@ -101,6 +101,12 @@ headline count even though both q-values pass. The ingester counts by it, and th
 text and `notch_ambiguous` the conclusion. A catalog built before format 13 has the rule as a
 `psms_1pct` view.
 
+**MetaMorpheus's own counts are in `metrics`** (`psms_1pct`, `peptides`, `protein_groups`, `id_rate`, with `scope = 'dataset'`).
+From MetaMorpheus 1.1.15 a search counts by its own identification filter, so its four numbers follow v2 of their definitions
+and an earlier search's follow v1. `metrics.definition_version` says which. The ingest files v1's. The build files v2's (catalog
+format 19), from the copies of results.txt and provenance.json in each bundle, so no bundle is ingested again. Compare two counts
+only under one version and one filter (`dataset_overview.confidence_rule`).
+
 **A DIA dataset has no PSMs** (catalog format 19). Its `n_psms_1pct` and `n_psms_all` are NULL, and `n_precursors_1pct`
 counts its target precursors, each once however many runs found it. Its `quant_scale` is `dia_fragment_area`: a DIA
 quantity is a sum of MS2 fragment areas, and is never pooled with a DDA intensity. Where a DIA dataset is served, the
@@ -423,9 +429,9 @@ catalogs/
 
 - **The bundle and engine tables are views** over the store's Parquet (`quant_values`, `peptidoforms`, `proteins`, ...), with
   `dataset_id` and `bundle_id` written into each view per file, so a filter on one dataset reads that dataset's files
-  only. `samples` is still copied (a few thousand rows), because its `*_name` columns are added to it. The derived
+  only. `samples`, `metrics`, `definitions` and `findings` are still copied, because the build changes them. The derived
   tables, the study tables, the manifest's tables and the catalog's own tables are copied too: they are small. A
-  catalog folder is megabytes, not tens of gigabytes, and a build copies no bundle rows.
+  catalog folder is megabytes, not tens of gigabytes, and a build copies only its smallest tables.
 - **Each deposit's derived rows are computed once** (D48 step 2b) and kept in the folder, under
   `derived/<derivation id>/<dataset>/<bundle>/`: its `dataset_overview` row, its `protein_datasets` and
   `search_modifications_placed` rows, and the partial rows `protein_index` and `peptide_index` are aggregated from. They

@@ -268,6 +268,78 @@ public class IsobaricIngestTests
         });
     }
 
+    /// <summary>PXD035689's finding said 1 of its 20 channels had no SDRF row, and then listed all 20.</summary>
+    [Test]
+    public void TheFindingNamesTheChannelsTheSdrfLeavesOut()
+    {
+        Write(SdrfPath,
+            ["source name\tcharacteristics[organism]\tcharacteristics[biological replicate]\tassay name\tcomment[label]\tcomment[technical replicate]\tcomment[fraction identifier]\tcomment[data file]",
+             .. new[] { (FileA, "young", "TMT126"), (FileA, "old", "TMT127N"), (FileA, "pool", "TMT131"), (FileB, "young", "TMT126"), (FileB, "old", "TMT127N") }
+                 .Select(s => $"{s.Item2}\tHomo sapiens\t1\t{s.Item1}\t{s.Item3}\t1\t1\t{s.Item1}.raw")]);
+        var message = (string)Table(Ingest(), "findings").Single(f => Equals(f["code"], "isobaric_channels_not_in_sdrf"))["message"]!;
+        Assert.That(message, Does.StartWith("1 of the 6 channels").And.EndWith($"E.g. `{Accession}:{FileB}:TMT131N`."));
+    }
+
+    private void WriteSdrf(params (string Source, string File, string Label)[] rows) => Write(SdrfPath,
+        ["source name\tcharacteristics[organism]\tcharacteristics[biological replicate]\tassay name\tcomment[label]\tcomment[technical replicate]\tcomment[fraction identifier]\tcomment[data file]",
+         .. rows.Select(s => $"{s.Source}\tHomo sapiens\t1\t{s.File}\t{s.Label}\t1\t1\t{s.File}.raw")]);
+
+    /// <summary>G156: no sample was put in a channel marked <c>empty</c>, so an SDRF that does not name it leaves nothing out.</summary>
+    [Test]
+    public void AnEmptyChannelIsNotOneTheSdrfLeavesOut()
+    {
+        MarkTheReferenceEmpty();
+        WriteSdrf([.. EveryChannel().Where(c => c.Source != "pool")]);
+        Assert.That(Codes(Ingest()), Has.No.Member("isobaric_channels_not_in_sdrf"));
+        WriteSdrf([.. EveryChannel().Where(c => c.Source == "young")]);
+        var message = (string)Table(Ingest(), "findings").Single(f => Equals(f["code"], "isobaric_channels_not_in_sdrf"))["message"]!;
+        Assert.That(message, Does.StartWith("2 of the 6 channels"), "the two empty ones are not counted");
+    }
+
+    /// <summary>A bundle ingested before that holds the warning. The catalog serves it only if it counts more than the empty channels.</summary>
+    [TestCase("2", 0, false)]
+    [TestCase("3", 1, false)]
+    [TestCase("2", 0, true)]
+    [TestCase("3", 1, true)]
+    public void AStoredWarningAboutEmptyChannelsAloneIsLeftOut(string counted, int served, bool folder)
+    {
+        MarkTheReferenceEmpty();
+        WriteSdrf([.. EveryChannel().Where(c => c.Source != "pool")]);
+        var bundle = Ingest().BundlePath;
+        var findings = Path.Combine(bundle, "findings.parquet").Replace('\\', '/');
+        long stored;
+        using (var con = new DuckDB.NET.Data.DuckDBConnection("Data Source=:memory:"))
+        {
+            con.Open();
+            using var command = con.CreateCommand();
+            foreach (var sql in new[]
+                     {
+                         $"CREATE TABLE t AS SELECT * FROM read_parquet('{findings}')",
+                         $"INSERT INTO t BY NAME SELECT '{Accession}:isobaric_channels_not_in_sdrf' AS finding_id, '{Accession}' AS dataset_id, 'isobaric_channels_not_in_sdrf' AS code, "
+                             + $"'warning' AS severity, 'open' AS status, '{counted} of the 6 channels of the search''s TmtDesign.txt have no row' AS message, 'datarepo ingest' AS source",
+                         $"COPY t TO '{findings}' (FORMAT parquet)",
+                     })
+            {
+                command.CommandText = sql;
+                command.ExecuteNonQuery();
+            }
+            command.CommandText = "SELECT count(*) FROM t";
+            stored = Convert.ToInt64(command.ExecuteScalar());
+        }
+        var record = Path.Combine(bundle, "bundle.json");
+        File.WriteAllText(record, System.Text.RegularExpressions.Regex.Replace(File.ReadAllText(record), @"(""findings"": )\d+", $"${{1}}{stored}"));
+        var manifest = PXReprise.Ingest.Manifest.Load(Manifest);
+        var bundles = PXReprise.Catalog.CatalogBuilder.SelectBundles(manifest, [Accession], Path.Combine(_root, "store"));
+        var catalog = PXReprise.Catalog.CatalogBuilder.BuildCatalog(bundles, Path.Combine(_root, folder ? "catalogs" : "catalog.duckdb"), manifest: manifest).Path;
+        object? One(string sql) => PXReprise.Catalog.CatalogBuilder.RunQuery(catalog, sql).Rows.Single()[0];
+        Assert.Multiple(() =>
+        {
+            Assert.That(One("SELECT count(*) FROM findings WHERE code = 'isobaric_channels_not_in_sdrf'"), Is.EqualTo((long)served));
+            Assert.That(One("SELECT n_open_findings FROM dataset_overview"),
+                Is.EqualTo(One("SELECT count(*) FROM findings WHERE severity IN ('warning', 'error') AND code <> 'low_core_use'")));
+        });
+    }
+
     // ---------------------------------------------------------------- G107 for an isobaric search: operator_sdrf
 
     private const string SdrfHeader =

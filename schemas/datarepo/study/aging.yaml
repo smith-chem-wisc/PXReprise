@@ -165,8 +165,7 @@ classes:
       Normalized age of one sample. NOT YET DEFINITION-BACKED (DATAREPO-5). The normalizer is
       SdrfAge (sdrf/mzLib #1326) and dataRepo only stores what it returns -- parsing an age string
       is not this repository's job (D1). Only about 160 of 1,236 curated SDRFs carry a real age
-      (aging G12), so absence is common and is NA. No dataset in the instance populates this table
-      today: the three ingested SDRFs carry only organism and biological replicate.
+      (aging G12), so absence is common and is NA.
     attributes:
       sample_id: {range: Sample, required: true, description: "Sample this row describes."}
       age_raw: {required: true, description: "The SDRF value verbatim, so a normalizer change can be re-run against the source rather than against a previous normalization."}

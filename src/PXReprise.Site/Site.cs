@@ -745,8 +745,9 @@ public static partial class SiteGenerator
         {
             if (metrics.GetValueOrDefault(name) is Dict metric && PyText.Truthy(metric) && metric["value"] is double value)
             {
+                var version = metric.ContainsKey("definition_version") ? " " + E(metric["definition_version"]) : "";
                 countRows +=
-                    $"\n<tr><td>{label} <span class=\"note\">({E(metric["definition_id"])})</span></td>" +
+                    $"\n<tr><td>{label} <span class=\"note\">({E(metric["definition_id"])}{version})</span></td>" +
                     $"<td class=\"num\">{PyText.FormatFixed(value * 100, 1)}%</td></tr>";
             }
         }

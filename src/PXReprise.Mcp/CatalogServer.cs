@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using PXReprise.Bundle;
 using PXReprise.Catalog;
 using PXReprise.Ingest.Sources;
@@ -292,16 +293,21 @@ public sealed partial class CatalogServer : IDisposable
         output["n_bundles"] = (long)Identity.Bundles.Count;
         if (full)
         {
-            output["bundles"] = Identity.Bundles.Select(b => (object?)new Dictionary<string, object?>(StringComparer.Ordinal)
+            if (Identity.Bundles.Count > DatasetsListed)
+                output["bundles_are"] = "in `catalog_bundles`: every bundle this catalog holds, which is what `catalog_id` is a hash of.";
+            else
             {
-                ["dataset_id"] = b["dataset_id"],
-                ["bundle_id"] = b["bundle_id"],
-            }).ToList();
-            output["bundles_are"] =
-                "every bundle this catalog holds, which is what `catalog_id` is a hash of. This is "
-                + "a fact about the server, not a claim about any answer: no question can change it, "
-                + "and it is NOT narrowed to what a result touched, because that cannot be determined "
-                + "from a result without being wrong sometimes and silent about which times.";
+                output["bundles"] = Identity.Bundles.Select(b => (object?)new Dictionary<string, object?>(StringComparer.Ordinal)
+                {
+                    ["dataset_id"] = b["dataset_id"],
+                    ["bundle_id"] = b["bundle_id"],
+                }).ToList();
+                output["bundles_are"] =
+                    "every bundle this catalog holds, which is what `catalog_id` is a hash of. This is "
+                    + "a fact about the server, not a claim about any answer: no question can change it, "
+                    + "and it is NOT narrowed to what a result touched, because that cannot be determined "
+                    + "from a result without being wrong sometimes and silent about which times.";
+            }
             if (Identity.StudyBundles.Count > 0)
                 output["study_bundles"] = Identity.StudyBundles.Select(b => (object?)new Dictionary<string, object?>(StringComparer.Ordinal)
                 {
@@ -314,16 +320,17 @@ public sealed partial class CatalogServer : IDisposable
             if (Identity.StudyBundles.Count > 0) output["n_study_bundles"] = (long)Identity.StudyBundles.Count;
             output["bundles_are"] =
                 "the whole citation is catalog_id: it is a hash of the exact set of bundles this "
-                + "catalog holds, listed once by describe() with no target. It describes the server, "
+                + $"catalog holds, listed {(SchemaContract.IsPython0320 ? "once by describe() with no target" : "in `catalog_bundles`")}. It describes the server, "
                 + "not a slice this answer touched.";
         }
         // A release is archived at a fixed path and never changes; a working catalog is rebuilt in place and its id
         // moves when the bundles under it do. Both ids are exact -- only one is durable.
         output["catalog_kind"] = PyValues.Truthy(Identity.Release) ? "release" : "working build";
         if (!PyValues.Truthy(Identity.Release))
-            output["catalog_kind_means"] =
-                "a working catalog is rebuilt in place, so this catalog_id identifies the data "
-                + "exactly today but the file at this path may be replaced. Cite a release.";
+            output["catalog_kind_means"] = SchemaContract.IsPython0320
+                ? "a working catalog is rebuilt in place, so this catalog_id identifies the data "
+                    + "exactly today but the file at this path may be replaced. Cite a release."
+                : "a newer build may replace this file. Cite catalog_id, which names its data exactly. For a paper, use a release if there is one: its file is kept.";
         var changed = CatalogFileChanged;
         if (changed is not null) output["catalog_file_changed"] = changed;
         return output;
@@ -347,7 +354,7 @@ public sealed partial class CatalogServer : IDisposable
         if (TablesInCatalog().ContainsKey(target)) return DescribeTable(target, detail);
         if (SchemaDocs.Enums.ContainsKey(target) || SchemaDocs.StudyEnums.Values.Any(e => e.ContainsKey(target)))
             return DescribeEnum(target);
-        var definition = DescribeDefinition(target);
+        var definition = DescribeDefinition(target) ?? DescribeCitedDefinition(target);
         if (definition is not null) return definition;
         foreach (var layer in SchemaDocs.StudyTables.Keys)
             if (lower == PyValues.Lower(layer)) return DescribeStudyLayer(layer);
@@ -394,9 +401,12 @@ public sealed partial class CatalogServer : IDisposable
             : [];
         var findings = Box.HasTable("findings")
             ? Box.Dicts(
-                "SELECT code, severity, count(*) AS n, min(message) AS example FROM findings "
-                + "WHERE severity IN ('warning', 'error') GROUP BY 1, 2 ORDER BY n DESC")
+                $"SELECT code, severity, count(*) AS n, {(SchemaContract.IsPython0320 ? "min(message)" : ExampleSql)} AS example FROM findings "
+                + $"WHERE severity IN ('warning', 'error'){CatalogBuilder.AboutTheDataSql("code")} GROUP BY 1, 2 ORDER BY n DESC")
             : [];
+        // The first thing an agent reads. One object per dataset was 138 KB of a 171 KB answer on aging's 229 datasets, which is
+        // past what most clients let a tool return.
+        var many = datasets.Count > DatasetsListed;
         var output = new Dictionary<string, object?>(StringComparer.Ordinal)
         {
             ["catalog"] = Box.Path,
@@ -406,7 +416,14 @@ public sealed partial class CatalogServer : IDisposable
         if (drift is not null) output["schema_drift"] = drift;
         output["instance"] = Identity.Instance;
         output["qpx_version"] = Identity.QpxVersion;
-        output["datasets"] = datasets;
+        if (many)
+        {
+            output["n_datasets"] = (long)datasets.Count;
+            output["dataset_groups"] = DatasetGroups(datasets);
+            output["dataset_groups_are"] = "every dataset, grouped by what was searched and how. `dataset_overview` has a row of "
+                + "each one's title and counts: filter it with sql, or search() for a tissue or a title.";
+        }
+        else output["datasets"] = datasets;
         // Every layer the BUILD knows about, each saying whether a delivery was loaded: "the tables are here and
         // nobody has delivered rows yet" is a different fact from "there is no study layer".
         output["study_layers"] = StudyLayers();
@@ -437,6 +454,28 @@ public sealed partial class CatalogServer : IDisposable
         output["provenance"] = Provenance(full: true);
         return output;
     }
+
+    /// <summary>The most datasets <c>describe()</c> gives a row each; a catalog of more is summarised.</summary>
+    internal const int DatasetsListed = 25;
+
+    /// <summary>One finding's message, cut to a line: the code and the count are the answer, and the rest is in the table.</summary>
+    private const string ExampleSql = "CASE WHEN length(min(message)) > 160 THEN left(min(message), 157) || '...' ELSE min(message) END";
+
+    /// <summary>The datasets of a large catalog, grouped by organism, acquisition, quantification and label, largest first.</summary>
+    private static List<Dictionary<string, object?>> DatasetGroups(List<Dictionary<string, object?>> datasets) =>
+        datasets.GroupBy(d => (Organisms: d["organisms"] is System.Collections.IEnumerable o and not string ? string.Join(" ", o.Cast<object?>().Select(PyValues.Str).Order(StringComparer.Ordinal)) : "",
+                Acquisition: d["acquisition"], Quant: d["quant_method"], Label: d["labelling"]))
+            .OrderByDescending(g => g.Count()).ThenBy(g => PyValues.Str(g.First()["dataset_id"]), StringComparer.Ordinal)
+            .Select(g => new Dictionary<string, object?>(StringComparer.Ordinal)
+            {
+                ["organisms"] = g.Key.Organisms,
+                ["acquisition"] = g.Key.Acquisition,
+                ["quant_method"] = g.Key.Quant,
+                ["labelling"] = g.Key.Label,
+                ["n_datasets"] = (long)g.Count(),
+                // One string, not a list: an id in a JSON list costs its quotes and comma again.
+                ["dataset_ids"] = string.Join(" ", g.Select(d => PyValues.Str(d["dataset_id"]))),
+            }).ToList();
 
     /// <summary>Every study layer this build knows, loaded or not. aging's benchmark distinguishes NO_TABLE from
     /// EMPTY_TABLE, and so must this.</summary>
@@ -495,7 +534,7 @@ public sealed partial class CatalogServer : IDisposable
                 ["table"] = name,
                 ["rows"] = Rows(table),
                 ["kind"] = table.GetValueOrDefault("kind"),
-                ["holds"] = doc?.Description,
+                ["holds"] = SchemaContract.IsPython0320 ? doc?.Description : FirstSentence(doc?.Description),
                 ["layer"] = doc?.Layer,
             });
         }
@@ -513,6 +552,14 @@ public sealed partial class CatalogServer : IDisposable
             ["provenance"] = Provenance(),
         };
     }
+
+    /// <summary>A description's first sentence. It says what a row is; the rest is for the reader who picks the table, and all of
+    /// every table's was 56 KB.</summary>
+    internal static string? FirstSentence(string? text) =>
+        text is null ? null : SentenceEnd.Match(text) is { Success: true } end ? text[..(end.Index + 1)] : text;
+
+    /// <summary>A full stop before a new sentence, and not the one in "e.g. PXD036557".</summary>
+    private static readonly Regex SentenceEnd = new(@"(?<!\be\.g|\bi\.e|\bvs)\.(?=\**\s+[*(]*[A-Z`])", RegexOptions.CultureInvariant);
 
     /// <summary>One column's prose, as <c>describe</c> reads it.</summary>
     private sealed record ColumnProse(string? Description, bool Identifier = false, string? Enum = null, string? Unit = null);
@@ -543,6 +590,17 @@ public sealed partial class CatalogServer : IDisposable
         foreach (var (name, doc) in CatalogBuilder.DerivedDocs)
             docs[name] = new TableProse(doc.Description, null,
                 doc.Columns.ToDictionary(kv => kv.Key, kv => new ColumnProse(kv.Value), StringComparer.Ordinal));
+        if (SchemaContract.IsPython0320) return docs;
+        foreach (var (name, doc) in CatalogBuilder.CatalogTableDocs)
+            docs[name] = new TableProse(doc.Description, null,
+                doc.Columns.ToDictionary(kv => kv.Key, kv => new ColumnProse(kv.Value), StringComparer.Ordinal));
+        foreach (var (table, columns) in CatalogBuilder.MoreColumnDocs)
+            foreach (var (column, text) in columns)
+                docs[table].Columns.TryAdd(column, new ColumnProse(text));
+        // A view's column that is its base table's own means what it means there.
+        foreach (var (view, table) in CatalogBuilder.ColumnsDescribedBy)
+            foreach (var (column, prose) in docs[table].Columns)
+                docs[view].Columns.TryAdd(column, prose);
         return docs;
     }
 
@@ -648,6 +706,7 @@ public sealed partial class CatalogServer : IDisposable
                 "ptm_sites is keyed on the search engine's own name for a modification, which is "
                 + "the grain it was measured at; ptm_sites_by_chemistry groups the handful of sites "
                 + "that reach one dataset under two names.";
+        if (table == CatalogBuilder.DifferentialResultsTable && HoldsSmallPValues) output["p_values_too_small"] = SmallPValuesMean;
         return output;
     }
 
@@ -707,25 +766,82 @@ public sealed partial class CatalogServer : IDisposable
     /// <summary>The published text behind a stored number, if <paramref name="target"/> names one. Definition ids are
     /// namespaced <c>&lt;owner&gt;:&lt;ID&gt;</c> (U7), and a number with no published definition carries
     /// <c>PROVISIONAL:&lt;NAME&gt;</c>.</summary>
+    /// <remarks><c>text</c> is the newest version's. Where another version says something else, each version's text follows
+    /// with how many datasets' numbers it describes: an agent given only the newest would read it onto all of them.</remarks>
     private Dictionary<string, object?>? DescribeDefinition(string target)
     {
         if (!Box.HasTable("definitions")) return null;
         var rows = Box.Dicts(
-            "SELECT DISTINCT definition_id, version, owner_project, text, url FROM definitions "
-            + "WHERE upper(definition_id) = upper(?) ORDER BY version DESC", [target]);
+                "SELECT definition_id, version, owner_project, text, url, count(DISTINCT dataset_id) AS n_datasets FROM definitions "
+                + "WHERE upper(definition_id) = upper(?) GROUP BY ALL", [target])
+            // Newest first, by number: as text, v10 sorts below v9.
+            .OrderByDescending(r => Regex.Replace(PyValues.Str(r["version"]), "[0-9]+", m => m.Value.PadLeft(9, '0')), StringComparer.Ordinal)
+            .ThenBy(r => PyValues.Str(r["text"]), StringComparer.Ordinal)
+            .ToList();
         if (rows.Count == 0) return null;
         var usedBy = Box.HasTable("metrics")
             ? Box.Dicts("SELECT DISTINCT name FROM metrics WHERE upper(definition_id) = upper(?) ORDER BY 1", [target])
             : [];
-        return new Dictionary<string, object?>(StringComparer.Ordinal)
+        var output = new Dictionary<string, object?>(StringComparer.Ordinal)
         {
             ["definition_id"] = rows[0]["definition_id"],
             ["owner_project"] = rows[0]["owner_project"],
             ["versions"] = rows.Select(r => r["version"]).ToList(),
             ["text"] = rows[0]["text"],
             ["url"] = rows[0]["url"],
-            ["metrics_using_it"] = usedBy.Select(r => r["name"]).ToList(),
-            ["provisional"] = PyValues.Upper(PyValues.Str(rows[0]["definition_id"])).StartsWith("PROVISIONAL:", StringComparison.Ordinal),
+        };
+        if (rows.Select(r => PyValues.Str(r["text"])).Distinct(StringComparer.Ordinal).Count() > 1)
+        {
+            output["text_is"] = $"{PyValues.Str(rows[0]["version"])}'s, which {PyValues.Str(rows[0]["n_datasets"])} dataset(s) here follow. The "
+                + "versions differ, so read the one a number follows"
+                + (Box.HasTable("metrics") && ColumnTypes("metrics").ContainsKey(CatalogBuilder.DefinitionVersionColumn)
+                    ? $": `metrics.{CatalogBuilder.DefinitionVersionColumn}`." : ".");
+            output["other_texts"] = rows.Skip(1).Select(r => new Dictionary<string, object?>(StringComparer.Ordinal)
+            {
+                ["version"] = r["version"], ["n_datasets"] = r["n_datasets"], ["text"] = r["text"],
+            }).ToList();
+        }
+        output["metrics_using_it"] = usedBy.Select(r => r["name"]).ToList();
+        output["provisional"] = PyValues.Upper(PyValues.Str(rows[0]["definition_id"])).StartsWith("PROVISIONAL:", StringComparison.Ordinal);
+        output["provenance"] = Provenance();
+        return output;
+    }
+
+    /// <summary>A definition id as an agent copies it out of a description: perhaps with a version, perhaps with no owner.</summary>
+    private static readonly Regex DefinitionId = new(@"^(?:(?<owner>[a-z]+):)?(?<id>DEF-[a-z0-9]+(?:-[a-z0-9]+)*)(?:\s+v[0-9.]+)?$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    /// <summary>A definition <see cref="DescribeDefinition"/> has no row of by that exact name: the one row it can mean, else the
+    /// copy this program carries, else what the catalog's own descriptions say of it.</summary>
+    /// <remarks>The study layer's definitions are its owner's and come with no text, and a definition no served number cites has no
+    /// row. Both are named all over the descriptions, and "not a definition id in this catalog" sent a reader away.</remarks>
+    private Dictionary<string, object?>? DescribeCitedDefinition(string target)
+    {
+        if (SchemaContract.IsPython0320 || DefinitionId.Match(target) is not { Success: true } match) return null;
+        var (owner, id) = (match.Groups["owner"].Value, match.Groups["id"].Value);
+        bool Means(string definitionId) => definitionId.EndsWith(":" + id, StringComparison.OrdinalIgnoreCase)
+            && (owner.Length == 0 || definitionId.StartsWith(owner + ":", StringComparison.OrdinalIgnoreCase));
+        var served = Box.HasTable("definitions")
+            ? Box.Dicts("SELECT DISTINCT definition_id FROM definitions ORDER BY 1").Select(r => PyValues.Str(r["definition_id"])).FirstOrDefault(Means)
+            : null;
+        if (served is not null) return DescribeDefinition(served);
+
+        var copy = PXReprise.Ingest.Definitions.All.FirstOrDefault(d => Means(d.DefinitionId));
+        var word = new Regex($@"\b{Regex.Escape(id)}(?![A-Za-z0-9-])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        bool Says(string? text) => text is not null && word.IsMatch(text);
+        var here = TablesInCatalog();
+        var says = AllDocs().Where(kv => here.ContainsKey(kv.Key)).OrderBy(kv => kv.Key, StringComparer.Ordinal)
+            .SelectMany(kv => (Says(kv.Value.Description) ? new[] { kv.Key } : [])
+                .Concat(kv.Value.Columns.Where(c => Says(c.Value.Description)).Select(c => $"{kv.Key}.{c.Key}")))
+            .ToList();
+        if (copy is null && says.Count == 0) return null;
+        return new Dictionary<string, object?>(StringComparer.Ordinal)
+        {
+            ["definition_id"] = copy?.DefinitionId ?? (owner.Length > 0 ? $"{owner}:{id}" : id),
+            ["text"] = copy?.Text,
+            ["text_is"] = copy is not null ? "datarepo's own copy. No number in this catalog cites it."
+                : "not in this catalog. What the catalog takes from it is in the descriptions that name it, below.",
+            ["named_in"] = says,
             ["provenance"] = Provenance(),
         };
     }

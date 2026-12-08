@@ -37,6 +37,19 @@ bundles as written. The first publish derives every deposit's catalog rows once,
 deposit ingested or re-ingested on this release gets a new bundle id (schema 0.0.19, `cs-1.7.0`). An instance that
 runs ptmQtl's engines runs `ptmqtl.site_pairs` and `ptmqtl.pool_pairs` again (`DEF-PTM-PAIR v4`, below).
 
+- **A question can keep the differential stage off one deposit** (`[exceptions.<acc>] differential = false`, or in one
+  group of a split; G176, QuantProject 221 and aging REQ-QP-19). Until now only the machine file could turn the stage off,
+  for every deposit. Such a deposit is searched and delivered as before, with no `06_differential`; its state entry
+  records `differential_off` with the entry's reason, and its manifest note says `differential off`. A stage already on
+  disk from before is never registered, at delivery or by the publish's catch-up. `differential = true` is refused, since
+  it changes nothing. A question with this key loads only on this release.
+- **A corrected TMT SDRF may leave some channels' factor unknown** (`differential --sdrf`; PXR-T41, QuantProject 221).
+  mzLib refused the whole design when any study channel's condition factor read `not available`, so PXD005953,
+  PXD017786 and PXD032900-tmt could not be analysed. The stage now reads the SDRF with mzLib's
+  `UnknownFactorIsOwnCondition`, and leaves each such channel out of every comparison: it stays a sample of the design
+  and of the bundle, and is never compared. `samples_left_out` names each one with its `unknown_factors`, and
+  `corrected_sdrf.unknown_factor_channels` counts them. A pooled reference's `not applicable` is a reference's, and is
+  not counted. A search still refuses such an SDRF.
 - **A deposit can be split by cohort** (`[splits.<acc>] by = "cohort"`; aging PXR-A241, 2026-12-03). It is for a deposit
   that holds separate experiments on different animals or donors. Searched whole, its groups would be compared across the
   experiments.
@@ -123,6 +136,9 @@ runs ptmQtl's engines runs `ptmqtl.site_pairs` and `ptmqtl.pool_pairs` again (`D
 - **An AI reader is told when a dataset is unfit for the use at hand.** The operator's `restrictions` and `excluded_runs` were in
   tables of their own, which a query of the numbers never met: aging restricts 91 datasets. Now a `datarepo_sql` answer that
   reads those numbers lists them, as `restricted_datasets` and `excluded_runs`, with each reason. No row is taken out.
+- **An AI reader is told that the peptide model's p-values are too small** (QuantProject, DATAREPO-108). Label-free samples that do not
+  differ get p < 0.05 for 10.6% of proteins, where 5% is right. An answer that reads `differential_results` now says so, in
+  `p_values_too_small`. The statistics themselves are corrected when the method is, and run again.
 - **A DIA dataset's proteins take their gene and species names from the searched databases** where the protein-group table
   names none. Only the members of a protein group had them.
 - **A PTM site's kind of modification** (PXR-R55, Alex's issue). `ptm_sites_by_chemistry` gains `mzlib_category`, the
@@ -134,9 +150,31 @@ runs ptmQtl's engines runs `ptmqtl.site_pairs` and `ptmqtl.pool_pairs` again (`D
 - **Fixed: a search on MetaMorpheus's PEP filter was flagged `unexplained`** in `catalog_reconciliation`, and named in
   `catalog_bundles.reconciliation_failed`, though its counts agree with its producer. The build recounted its PSMs on the
   q-value rule. All 18 such deposits on aging's catalog read so. They agree from the next rebuild.
+- **An AI reader can read the catalog's first answer.** Asked what it holds, the MCP server listed every dataset and bundle: 171,000
+  characters on aging's catalog, more than most AI clients let a tool return. A catalog of more than 25 datasets is now summarised
+  in 17,000. Also, from what an outside reader met:
+  - every table and column has a description, the catalog's own tables among them (`catalog_reconciliation`);
+  - a definition that the catalog names and holds no text of can be looked up;
+  - `low_core_use`, about the machine that ran the search, no longer counts in `dataset_overview.n_open_findings`;
+  - a peptide's q-value is no longer described as a spectrum's (`peptidoforms.best_q_value`). `ptm_sites` reads spectra, so a site
+    can pass 1% on a peptide that does not, and both descriptions now say so;
+  - a search for `phosphorylation` also finds the sites that UniProt names `Phosphoserine`, which are most of them;
+  - the `isobaric_channels_not_in_sdrf` finding names the channels it counts, not every channel;
+  - the hint on a failed query is about what failed;
+  - `differential_results.log2_effect` says which way it points: with young over aged, a protein that rises with age is below 0;
+  - an answer from a working catalog no longer says both that its `catalog_id` is the whole citation and to cite a release;
+  - a DIA dataset has a finding that says its quantities are of precursors alone (`dia_precursor_quantities_only`).
+- **Fixed: a search by MetaMorpheus 1.1.15 or later had no PSM, peptide or protein-group count and no ID rate in `metrics`**
+  (PXR-R84). Such a search counts by its own identification filter, which v1 of those definitions does not describe. The build now
+  files the four numbers under v2, from the copies that each bundle keeps, so nothing is re-ingested. `metrics` gains
+  `definition_version`, and an AI reader that asks for a definition whose versions differ is given each one. A dataset's page on the
+  site shows its ID rate again.
+- **Fixed: a TMT dataset was flagged for its empty channels** (`isobaric_channels_not_in_sdrf`, a warning). It said that nothing is
+  known about the sample in each one, when no sample was put in them. An ingest on `cs-1.7.0` counts only the channels that hold a sample,
+  and the build leaves out a stored warning that counts only empty ones: 18 of the 21 on aging's catalog.
 - **Fixed: a contaminant intensity share nobody computed was stored as 0** (`metrics`,
-  `contamination_intensity_share_median` and `_max`). An ingest on `cs-1.7.0` stores none where no run has a share. A bundle
-  written before keeps its 0 until it is re-ingested: 88 of aging's 229, all 76 isobaric ones among them.
+  `contamination_intensity_share_median` and `_max`). An ingest on `cs-1.7.0` stores none where no run has a share, and
+  the build leaves out the 0 that a bundle written before holds: 88 of aging's 229, all 76 isobaric ones among them.
 - **A covered-zero occupancy is a bound** (QuantProject v3.44, OCCZERO-Q1). N PSMs covered the site and none carried the
   modification, so its occupancy is probably low. Four `ptm_stoichiometry` descriptions said it was a measured zero or
   let a reader take it for one. Schema 0.0.19 says it is censored from above: never averaged in as 0, never dropped as NA.
