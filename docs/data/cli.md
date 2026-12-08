@@ -22,6 +22,7 @@ New here? Start with [getting-started.md](getting-started.md), which runs the ma
 | [`catalog`](#datarepo-catalog) | summarise a built catalog |
 | [`push`](#datarepo-push) | copy bundles from this machine's store to a shared one (a folder or S3), each written once |
 | [`pull`](#datarepo-pull) | copy bundles from a shared store (a folder or S3) to this machine's store |
+| [`prune`](#datarepo-prune) | list what a store holds that no catalog needs, and with --delete, delete it |
 | [`query`](#datarepo-query) | run one read-only SQL query against a catalog |
 | [`mcp`](#datarepo-mcp) | serve one catalog to an agent over stdio (MCP) |
 
@@ -332,6 +333,26 @@ options:
   --store STORE          this machine's store, where the bundles are written (required)
   --dry-run              list what would be copied, and check each bundle has its tables, without writing
   --verbose              name every file written
+```
+
+## Free space: what a store no longer needs
+
+See [operating.md](operating.md#freeing-space-in-the-store).
+
+### `datarepo prune`
+
+List what a store holds that no catalog needs, and with --delete, delete it.
+
+```text
+usage: datarepo prune [-h] --store STORE --catalogs FOLDER [--delete]
+
+list what a store holds that no catalog needs, and with --delete, delete it
+
+options:
+  -h, --help             show this help message and exit
+  --store STORE          the store to prune (required)
+  --catalogs FOLDER      a catalog folder that serves the store; whatever any catalog in it reads is kept; repeat it for each such folder (required) (repeatable)
+  --delete               delete what is listed; without this, nothing is changed
 ```
 
 ## Ask: read a catalog
