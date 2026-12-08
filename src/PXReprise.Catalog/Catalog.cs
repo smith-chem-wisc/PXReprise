@@ -707,7 +707,8 @@ public static partial class CatalogBuilder
                     + "search: FlashLFQ's MS1 apex); `dia_fragment_area` (a DIA search: summed MS2 fragment areas); for an isobaric "
                     + "search `reporter_ms2` or `reporter_ms3` (where every run's `runs.reporter_level` agrees), "
                     + "`reporter_level_mixed` (they differ) or `reporter_level_not_recorded` (any run's is unknown); NULL for any "
-                    + "other method. **Never pool values across `quant_scale`**; effects may be combined under "
+                    + "other method. **Never pool values across `quant_scale`**, and one scale does not make two datasets' values "
+                    + "comparable either; effects may be combined under "
                     + "`aging:DEF-AGE-EFFECT-META` v1.4, TMT read at MS3 only, with one method term per dataset. A dataset "
                     + "`reporter_level_mixed` or `reporter_level_not_recorded` is on neither track.",
                 ["confidence_rule"] = "The search's 1% rule, as `datasets.confidence_rule` records it: the identification "
@@ -722,12 +723,12 @@ public static partial class CatalogBuilder
                     + "protein in the searched databases has), `protein_group` from 1.1.13 (no other protein GROUP has it; "
                     + "QuantProject DEF-PROT-UNIQUE). Group-level counts are never lower. Never compare, pool or threshold "
                     + "the two across datasets of different scope. NULL: another engine, or a version that does not parse.",
-                ["n_ptm_sites"] = "Rows in `ptm_sites`, at any ambiguity level, contaminants included.",
+                ["n_ptm_sites"] = "Rows in `ptm_sites`, at any ambiguity level, contaminants included." + ReagentSitesDoc,
                 ["n_quant_values"] = "Rows in `quant_values` for this dataset: per-run values and, from 1.4.0, design "
                     + "samples' pooled values (`assays.assay_kind`), every definition together. A size, not a measure: "
                     + "never compare it across definitions.",
                 ["n_open_findings"] = "Findings at severity warning or error. Read them before quoting "
-                    + "any number from this row.",
+                    + "any number from this row." + LowCoreUseDoc,
                 ["restrictions"] = "The uses the producer says this whole dataset is UNFIT for, e.g. "
                     + "`protein_statistics` or `occupancy`, sorted; each one's reason is in `dataset_restrictions`. "
                     + "READ IT before using a number from the dataset. Empty when the manifest entry restricts "
@@ -2914,7 +2915,7 @@ public static partial class CatalogBuilder
             (SELECT count(*) FROM ptm_sites ps WHERE ps.dataset_id = d.dataset_id) AS n_ptm_sites,
             (SELECT count(*) FROM quant_values q WHERE q.dataset_id = d.dataset_id) AS n_quant_values,
             (SELECT count(*) FROM findings f
-              WHERE f.dataset_id = d.dataset_id AND f.severity IN ('warning', 'error')) AS n_open_findings
+              WHERE f.dataset_id = d.dataset_id AND f.severity IN ('warning', 'error'){AboutTheDataSql("f.code")}) AS n_open_findings
         FROM datasets d
 ";
 

@@ -220,6 +220,9 @@ public sealed partial class CatalogServer
     private (List<Dictionary<string, object?>>, List<Dictionary<string, object?>>) SearchModification(string query, int limit)
     {
         var like = $"%{PyValues.Lower(query)}%";
+        // One chemistry has several names: 'phosphorylation' is MetaMorpheus's, and most phosphosites are named UniProt's
+        // 'Phosphoserine on S'. So a name that matches brings every name of its UNIMOD accession.
+        var everyName = !SchemaContract.IsPython0320;
         var rows = Maybe("ptm_sites",
             "SELECT modification, modification_name, count(*) AS n_sites, "
             + "count(DISTINCT dataset_id) AS n_datasets, "
@@ -227,9 +230,15 @@ public sealed partial class CatalogServer
             + "FROM ptm_sites "
             + "WHERE lower(coalesce(modification_name, '')) LIKE ? "
             + "OR lower(coalesce(modification, '')) LIKE ? "
+            + (everyName ? "OR modification IN (SELECT modification FROM ptm_sites WHERE lower(modification_name) LIKE ? AND modification IS NOT NULL) " : "")
             + "GROUP BY 1, 2 ORDER BY n_sites DESC",
-            [like, like], limit);
-        var sources = new List<Dictionary<string, object?>> { Source("ptm_sites", rows.Count, searchedColumns: ["modification_name", "modification"]) };
+            everyName ? [like, like, like] : [like, like], limit);
+        var sources = new List<Dictionary<string, object?>>
+        {
+            Source("ptm_sites", rows.Count,
+                everyName ? "with every other name of a matching modification's UNIMOD accession, some of which can be another chemistry on another residue" : null,
+                searchedColumns: ["modification_name", "modification"]),
+        };
         var declaredTable = Box.HasTable("search_modifications_declared") ? "search_modifications_declared" : "search_modifications";
         var declared = Maybe(declaredTable,
             $"SELECT DISTINCT modification, name, residues, usage, dataset_id FROM \"{declaredTable}\" "

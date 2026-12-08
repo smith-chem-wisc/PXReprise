@@ -105,7 +105,9 @@ over SQL the agent would write anyway, and several answer questions no measureme
 ### `datarepo_describe(target=None, detail="concise")`
 
 - **no target** — the catalog: its datasets with their counts, every table with its row count,
-  which tables are present but **empty**, and the open findings.
+  which tables are present but **empty**, and the open findings. A catalog of more than 25 datasets
+  groups them, by organism, acquisition, quantification and label, with their ids: a row for each of
+  aging's 229 made this answer 171,000 characters, more than most clients let a tool return. It is now 17,000.
 - **a table or view name** — its columns, each with the catalog's own type and the schema's own
   sentence about what it means. `detail="detailed"` returns the same facts as objects rather than
   one line per column.
@@ -113,7 +115,8 @@ over SQL the agent would write anyway, and several answer questions no measureme
 - **a definition id** (`aging:DEF-PSM-1PCT`, `PROVISIONAL:…`) — the published text behind a stored
   number, and which metrics cite it. Where versions of it differ, each version's text, with how many
   datasets follow it.
-- **`"tables"`** — every table with its kind and what one row of it is.
+  A definition that the catalog only names (aging's, say) is answered with the tables and columns that name it.
+- **`"tables"`** — every table with its kind and the first sentence on what it holds.
 
 The column meanings are generated from `schemas/datarepo/datarepo.yaml` into
 `src/PXReprise.Bundle/Generated/SchemaDocs.g.cs` by the same tool that generates the table

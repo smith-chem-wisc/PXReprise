@@ -268,6 +268,18 @@ public class IsobaricIngestTests
         });
     }
 
+    /// <summary>PXD035689's finding said 1 of its 20 channels had no SDRF row, and then listed all 20.</summary>
+    [Test]
+    public void TheFindingNamesTheChannelsTheSdrfLeavesOut()
+    {
+        Write(SdrfPath,
+            ["source name\tcharacteristics[organism]\tcharacteristics[biological replicate]\tassay name\tcomment[label]\tcomment[technical replicate]\tcomment[fraction identifier]\tcomment[data file]",
+             .. new[] { (FileA, "young", "TMT126"), (FileA, "old", "TMT127N"), (FileA, "pool", "TMT131"), (FileB, "young", "TMT126"), (FileB, "old", "TMT127N") }
+                 .Select(s => $"{s.Item2}\tHomo sapiens\t1\t{s.Item1}\t{s.Item3}\t1\t1\t{s.Item1}.raw")]);
+        var message = (string)Table(Ingest(), "findings").Single(f => Equals(f["code"], "isobaric_channels_not_in_sdrf"))["message"]!;
+        Assert.That(message, Does.StartWith("1 of the 6 channels").And.EndWith($"E.g. `{Accession}:{FileB}:TMT131N`."));
+    }
+
     // ---------------------------------------------------------------- G107 for an isobaric search: operator_sdrf
 
     private const string SdrfHeader =

@@ -251,6 +251,10 @@ public static partial class Ingester
             findings.AddRange(DuplicateFindings(collapsed, datasetId));
         }
         findings.AddRange(DiaFindings(reading, datasetId));
+        findings.Add(Finding(datasetId, "dia_precursor_quantities_only", "info",
+            "This dataset's quantities (`quant_values`) are of precursors alone: MetaMorpheus's DIA search writes none for a peptide "
+            + "or a protein group, and datarepo does not work one out. So no row for a protein means that it was not quantified as a "
+            + "protein, not that it was absent."));
         findings.Add(Finding(datasetId, "occupancy_not_ingested", "info",
             "PTM site occupancy was not stored: for a DIA search it comes only from MetaMorpheus's own DIA writer, which "
             + "MetaMorpheus 1.1.16 does not have, and the ingest never computes it (dataRepo D79). `ptm_stoichiometry` has no rows "
