@@ -108,6 +108,40 @@ public partial class PepFilterIngestTests
         Assert.That(Lines(IngestAndBuild(), Counts).Select(l => l.Split(" | ")[0]), Is.EqualTo(new[] { "peptides", "psms_1pct" }));
     }
 
+    /// <summary>A bundle written before cs-1.7.0 can hold a contaminant share of 0 that nobody computed: its search recorded no file's.
+    /// With a file's share there, the 0 is a measurement and stays.</summary>
+    [TestCase(false)]
+    [TestCase(true)]
+    public void AContaminantShareNobodyComputedIsLeftOut(bool measured)
+    {
+        var bundle = Ingester.Ingest(Manifest, Accession, Store, overwrite: true).BundlePath;
+        var metrics = Path.Combine(bundle, "metrics.parquet").Replace('\\', '/');
+        const string share = "0.0 AS value, 'aging:DEF-MS2' AS definition_id, 'old' AS source";
+        using (var con = new DuckDBConnection("Data Source=:memory:"))
+        {
+            con.Open();
+            using var command = con.CreateCommand();
+            foreach (var sql in new[]
+                     {
+                         $"CREATE TABLE t AS SELECT * FROM read_parquet('{metrics}') WHERE name NOT LIKE 'contamination_intensity_share%'",
+                         $"INSERT INTO t BY NAME SELECT 'dataset' AS scope, '{Accession}' AS scope_id, 'contamination_intensity_share_max' AS name, {share}",
+                         measured ? $"INSERT INTO t BY NAME SELECT 'run' AS scope, '{Accession}:QE-002106_GM1_a' AS scope_id, 'contamination_intensity_share' AS name, {share}" : "SELECT 1",
+                         $"COPY t TO '{metrics}' (FORMAT parquet)",
+                     })
+            {
+                command.CommandText = sql;
+                command.ExecuteNonQuery();
+            }
+            command.CommandText = "SELECT count(*) FROM t";
+            var n = Convert.ToInt64(command.ExecuteScalar());
+            Rewrite(Path.Combine(bundle, "bundle.json"), t => Regex.Replace(t, @"(""metrics"": )\d+", $"${{1}}{n}"));
+        }
+        var manifest = PXReprise.Ingest.Manifest.Load(Manifest);
+        var catalog = CatalogBuilder.BuildCatalog(CatalogBuilder.SelectBundles(manifest, [Accession], Store), Path.Combine(_root, "catalog.duckdb"), manifest: manifest).Path;
+        Assert.That(Lines(catalog, "SELECT value FROM metrics WHERE name = 'contamination_intensity_share_max'"), Is.EqualTo(measured ? new[] { "0" } : []));
+        Assert.That(Lines(catalog, "SELECT rows FROM catalog_tables WHERE table_name = 'metrics'"), Is.EqualTo(Lines(catalog, "SELECT count(*) FROM metrics")));
+    }
+
     /// <summary>One id with two meanings: an agent asking for the definition is given both, and told which number follows which.</summary>
     [Test]
     public void DescribeGivesEveryVersionOfADefinitionThatChanged()
@@ -126,14 +160,14 @@ public partial class PepFilterIngestTests
         }
         using var server = new CatalogServer(catalog);
         var described = server.Describe("pxreprise:DEF-PSM-1PCT");
-        var texts = ((List<Dictionary<string, object?>>)described["texts"]!).Select(t => ($"{t["version"]}", Convert.ToInt32(t["n_datasets"]), (string)t["text"]!));
+        var texts = ((List<Dictionary<string, object?>>)described["other_texts"]!).Select(t => ($"{t["version"]}", Convert.ToInt32(t["n_datasets"]), (string)t["text"]!));
         Assert.Multiple(() =>
         {
             Assert.That(described["versions"], Is.EqualTo(new object[] { "v10", "v2", "v1" }));
             Assert.That(described["text"], Is.EqualTo("the tenth text"));
-            Assert.That((string)described["text_is"]!, Does.StartWith("v10's").And.Contain("`metrics.definition_version`"));
-            Assert.That(texts, Is.EqualTo(new[] { ("v10", 1, "the tenth text"), ("v2", 1, Definitions.PxrPsm1pctV2.Text), ("v1", 2, "the first text") }));
-            Assert.That(server.Describe("pxreprise:DEF-ID-RATE").ContainsKey("texts"), Is.False, "one version");
+            Assert.That((string)described["text_is"]!, Does.StartWith("v10's, which 1 dataset(s) here follow").And.Contain("`metrics.definition_version`"));
+            Assert.That(texts, Is.EqualTo(new[] { ("v2", 1, Definitions.PxrPsm1pctV2.Text), ("v1", 2, "the first text") }));
+            Assert.That(server.Describe("pxreprise:DEF-ID-RATE").ContainsKey("other_texts"), Is.False, "one version");
             Assert.That(System.Text.Json.JsonSerializer.Serialize(server.Describe("metrics")), Does.Contain("Compare them only under one version"));
         });
     }

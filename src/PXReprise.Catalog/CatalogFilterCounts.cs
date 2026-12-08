@@ -28,9 +28,10 @@ public static partial class CatalogBuilder
     /// <summary>One number the build files for a dataset.</summary>
     private sealed record FilterCount(string Name, double Value, Def Definition, string Source);
 
-    /// <summary>Files every bundle's filter counts and their definitions' texts, then gives each <c>metrics</c> row the
-    /// version its bundle's <c>definitions</c> names.</summary>
-    /// <returns>How many rows were added, by bundle and table, for the check that a copied table holds its bundle's rows.</returns>
+    /// <summary>Files every bundle's filter counts and their definitions' texts, leaves out the contaminant shares nobody
+    /// computed, and gives each <c>metrics</c> row the version its bundle's <c>definitions</c> names.</summary>
+    /// <returns>How many rows were added (below 0: left out), by bundle and table, for the check that a copied table holds its
+    /// bundle's rows.</returns>
     private static Dictionary<(string BundleId, string Table), long> AddFilterCounts(DuckDBConnection con, IReadOnlyList<BundleRef> bundles)
     {
         var added = new Dictionary<(string, string), long>();
@@ -49,6 +50,14 @@ public static partial class CatalogBuilder
             }
             foreach (var table in FilterCountTables) added[(r.BundleId, table)] = counts.Count;
         }
+        // An ingest before cs-1.7.0 stored a contaminant intensity share of 0 where the search recorded no file's share. That 0 is
+        // a number nobody computed, and it reads as "no contamination".
+        const string uncomputed = "scope = 'dataset' AND value = 0 AND name IN ('contamination_intensity_share_median', "
+            + "'contamination_intensity_share_min', 'contamination_intensity_share_max') AND bundle_id NOT IN "
+            + "(SELECT bundle_id FROM metrics WHERE scope = 'run' AND name = 'contamination_intensity_share')";
+        foreach (var row in Query(con, $"SELECT bundle_id, count(*) FROM metrics WHERE {uncomputed} GROUP BY 1"))
+            added[((string)row[0]!, "metrics")] = added.GetValueOrDefault(((string)row[0]!, "metrics")) - PyInt(row[1]!);
+        Exec(con, $"DELETE FROM metrics WHERE {uncomputed}");
         Exec(con, $"ALTER TABLE metrics ADD COLUMN {DefinitionVersionColumn} VARCHAR");
         Exec(con, $"UPDATE metrics SET {DefinitionVersionColumn} = d.version FROM definitions d WHERE d.bundle_id = metrics.bundle_id AND d.definition_id = metrics.definition_id");
         return added;

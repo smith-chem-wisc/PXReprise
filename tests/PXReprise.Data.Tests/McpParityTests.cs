@@ -363,6 +363,17 @@ public class McpParityTests
         (new Regex(" " + Regex.Escape(CatalogBuilder.NoProteinGroupsDoc), RegexOptions.CultureInvariant), ""),
         (new Regex(Regex.Escape(" A dataset whose protein groups are not included has no rows here, which is not ") + @"\\""no protein\\"""
             + Regex.Escape(": its `dataset_overview.n_protein_groups_1pct` is NULL."), RegexOptions.CultureInvariant), ""),
+        // Format 19 also leaves a flag about the machine out of n_open_findings, and says so.
+        (new Regex(Regex.Escape(CatalogBuilder.LowCoreUseDoc), RegexOptions.CultureInvariant), ""),
+        (new Regex(Regex.Escape(CatalogBuilder.ReagentSitesDoc), RegexOptions.CultureInvariant), ""),
+        // Schema 0.0.19 says whose q-value each one is: the peptide's, or a spectrum's. Both were called the supporting PSMs'.
+        .. new[]
+        {
+            SchemaColumn("peptidoforms", "best_q_value"), SchemaColumn("peptidoforms", "best_q_value_notch"), SchemaColumn("ptm_sites", "best_q_value"),
+            "Lowest q-value among the supporting PSMs.", "Lowest notch q-value among the supporting PSMs.",
+        }.Select(text => (new Regex(Regex.Escape(text), RegexOptions.CultureInvariant), "<a best q-value: rewritten in schema 0.0.19>")),
+        (new Regex(Regex.Escape(" No dataset in the instance populates this table today: the three ingested SDRFs carry only organism and biological replicate."),
+            RegexOptions.CultureInvariant), ""),
         // 1.5.0 also adds sdrf's word `community sdrf` to sample_characteristics.source and runs.fraction_source. Both
         // descriptions are already masked whole since schema 0.0.16 (above), so no mask is added for it.
         // 1.4.5 (PXR-R32, catalog format 16): the indexes count DEPOSITS, so their dataset columns are reworded; old and new

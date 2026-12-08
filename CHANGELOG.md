@@ -122,6 +122,9 @@ deposit ingested or re-ingested on this release gets a new bundle id (schema 0.0
 - **An AI reader is told when a dataset is unfit for the use at hand.** The operator's `restrictions` and `excluded_runs` were in
   tables of their own, which a query of the numbers never met: aging restricts 91 datasets. Now a `datarepo_sql` answer that
   reads those numbers lists them, as `restricted_datasets` and `excluded_runs`, with each reason. No row is taken out.
+- **An AI reader is told that the peptide model's p-values are too small** (QuantProject, DATAREPO-108). Label-free samples that do not
+  differ get p < 0.05 for 10.6% of proteins, where 5% is right. An answer that reads `differential_results` now says so, in
+  `p_values_too_small`. The statistics themselves are corrected when the method is, and run again.
 - **A DIA dataset's proteins take their gene and species names from the searched databases** where the protein-group table
   names none. Only the members of a protein group had them.
 - **A PTM site's kind of modification** (PXR-R55, Alex's issue). `ptm_sites_by_chemistry` gains `mzlib_category`, the
@@ -133,14 +136,26 @@ deposit ingested or re-ingested on this release gets a new bundle id (schema 0.0
 - **Fixed: a search on MetaMorpheus's PEP filter was flagged `unexplained`** in `catalog_reconciliation`, and named in
   `catalog_bundles.reconciliation_failed`, though its counts agree with its producer. The build recounted its PSMs on the
   q-value rule. All 18 such deposits on aging's catalog read so. They agree from the next rebuild.
+- **An AI reader can read the catalog's first answer.** Asked what it holds, the MCP server listed every dataset and bundle: 171,000
+  characters on aging's catalog, more than most AI clients let a tool return. A catalog of more than 25 datasets is now summarised
+  in 17,000. Also, from what an outside reader met:
+  - every table and column has a description, the catalog's own tables among them (`catalog_reconciliation`);
+  - a definition that the catalog names and holds no text of can be looked up;
+  - `low_core_use`, about the machine that ran the search, no longer counts in `dataset_overview.n_open_findings`;
+  - a peptide's q-value is no longer described as a spectrum's (`peptidoforms.best_q_value`). `ptm_sites` reads spectra, so a site
+    can pass 1% on a peptide that does not, and both descriptions now say so;
+  - a search for `phosphorylation` also finds the sites that UniProt names `Phosphoserine`, which are most of them;
+  - the `isobaric_channels_not_in_sdrf` finding names the channels it counts, not every channel;
+  - the hint on a failed query is about what failed;
+  - a DIA dataset has a finding that says its quantities are of precursors alone (`dia_precursor_quantities_only`).
 - **Fixed: a search by MetaMorpheus 1.1.15 or later had no PSM, peptide or protein-group count and no ID rate in `metrics`**
   (PXR-R84). Such a search counts by its own identification filter, which v1 of those definitions does not describe. The build now
   files the four numbers under v2, from the copies that each bundle keeps, so nothing is re-ingested. `metrics` gains
   `definition_version`, and an AI reader that asks for a definition whose versions differ is given each one. A dataset's page on the
   site shows its ID rate again.
 - **Fixed: a contaminant intensity share nobody computed was stored as 0** (`metrics`,
-  `contamination_intensity_share_median` and `_max`). An ingest on `cs-1.7.0` stores none where no run has a share. A bundle
-  written before keeps its 0 until it is re-ingested: 88 of aging's 229, all 76 isobaric ones among them.
+  `contamination_intensity_share_median` and `_max`). An ingest on `cs-1.7.0` stores none where no run has a share, and
+  the build leaves out the 0 that a bundle written before holds: 88 of aging's 229, all 76 isobaric ones among them.
 - **A covered-zero occupancy is a bound** (QuantProject v3.44, OCCZERO-Q1). N PSMs covered the site and none carried the
   modification, so its occupancy is probably low. Four `ptm_stoichiometry` descriptions said it was a measured zero or
   let a reader take it for one. Schema 0.0.19 says it is censored from above: never averaged in as 0, never dropped as NA.
