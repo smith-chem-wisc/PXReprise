@@ -3119,6 +3119,53 @@ public class BatchRunnerTests
         Assert.That(st["datasets"]!["PXD000005"]!["differential_register_rc"], Is.Null);
     }
 
+    // G176 (QuantProject 221 item 5, aging REQ-QP-19): a deposit the question keeps the stage off is never registered, at its
+    // delivery or by the catch-up, even with a stage on disk from before (PXD005184 and PXD027232 have one).
+    [Test]
+    public async Task AStageTheQuestionKeepsOffIsNotRegisteredAtItsDelivery()
+    {
+        const string acc = "PXD034059";
+        var (machine, args, _) = DifferentialDatarepo();
+        var (runner, _, _, dir) = Runner("[publish]\nmanifest = \"q/manifest.yaml\"\n"
+            + $"[exceptions.{acc}]\nreason = \"no statistics (REQ-QP-19)\"\ndifferential = false\n", machine);
+        runner.IngestJsonForTest = true;
+        SearchedRun(dir, acc);
+        StageOnDisk(dir, acc);
+
+        await runner.DeliverAsync(new QueueEntry(acc, "t", "human"), Profiles["label-free-dda@1"], CancellationToken.None);
+
+        var calls = File.ReadAllLines(args).Select(l => l.Trim()).ToList();
+        Assert.That(calls, Has.Count.EqualTo(1), "the ingest only");
+        Assert.That(calls[0], Does.Not.Contain("differential.register"));
+        var entry = runner.State()["datasets"]![acc]!;
+        Assert.That(entry["ingest_rc"]!.GetValue<int>(), Is.Zero, "delivered as any deposit");
+        Assert.That(entry["differential_register_rc"], Is.Null);
+    }
+
+    [Test]
+    public async Task TheCatchUpSkipsAStageTheQuestionKeepsOff()
+    {
+        var (machine, args, _) = DifferentialDatarepo();
+        string hook = OperatingSystem.IsWindows() ? $"echo hook>> {args}" : $"echo hook >> \"{args}\"";
+        var (runner, _, _, dir) = Runner($"[publish]\nmanifest = \"manifest.yaml\"\ncommand = {ShellToml(hook)}\nevery_h = 6\ntimeout_h = 1\n"
+            + "[exceptions.PXD000002]\nreason = \"no statistics (REQ-QP-19)\"\ndifferential = false\n", machine);
+        File.WriteAllText(Path.Combine(dir, "manifest.yaml"), "manifest_version: 1\nstore: store\n");
+        foreach (var acc in new[] { "PXD000001", "PXD000002" })
+        {
+            StageOnDisk(dir, acc);
+            runner.Record(acc, ("ingest_rc", 0), ("profile", "label-free-dda@1"));
+        }
+
+        Assert.That(await runner.PublishIfDueAsync(true, CancellationToken.None), Is.Zero);
+
+        var calls = File.ReadAllLines(args).Select(l => l.Trim()).ToList();
+        Assert.That(calls, Has.Count.EqualTo(2));
+        Assert.That(calls[0], Does.StartWith("run differential.register PXD000001 "), "only the deposit the question leaves alone");
+        Assert.That(calls[1], Is.EqualTo("hook"));
+        Assert.That(runner.State()["datasets"]!["PXD000002"]!["differential_register_rc"], Is.Null);
+        Assert.That(File.ReadAllText(Path.Combine(dir, "state", "batch.log")), Does.Contain("registering 1 of 1 delivered deposit(s)"), "and it is not counted as behind");
+    }
+
     [Test]
     public async Task ARegistrationThatCannotRunIsRecordedAndThePublishGoesOn()
     {

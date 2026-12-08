@@ -163,7 +163,8 @@ public sealed record DepositException(
     IReadOnlyDictionary<string, FileReplacement>? ReplaceFiles = null,
     SplitGroup? Split = null,
     double? MinIdentificationRate = null,
-    int? MinMs2 = null)
+    int? MinMs2 = null,
+    bool? Differential = null)
 {
     public const string NoAlkylation = "none";
 
@@ -199,6 +200,7 @@ public sealed record DepositException(
         if (ReplaceFiles is { Count: > 0 } rf) parts.Add($"replace_files {rf.Count} ({string.Join(", ", rf.Keys.Order(StringComparer.Ordinal))})");
         if (MinIdentificationRate is { } floor) parts.Add($"min_identification_rate {floor.ToString(System.Globalization.CultureInfo.InvariantCulture)}");
         if (MinMs2 is { } minMs2) parts.Add($"min_ms2 {minMs2}");
+        if (Differential == false) parts.Add("differential off");
         return $"{string.Join(", ", parts)} ({Reason})";
     }
 }

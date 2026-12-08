@@ -708,10 +708,52 @@ public class DifferentialStageTests
         Assert.That(Directory.Exists(Path.Combine(offDir, "runs", acc, "06_differential")), Is.False, "turned off");
     }
 
-    private static (BatchRunner Runner, string Dir) Runner(string extraMachine)
+    // G176 (QuantProject 221 item 5, aging REQ-QP-19: "please keep the stage off PXD005184 and PXD027232"): the question keeps the
+    // stage off one deposit, or one group of a split, whatever the machine says. The deposit is recorded as such and goes on.
+    [Test]
+    public void TheQuestionKeepsTheStageOffOneDeposit()
+    {
+        var (runner, dir) = Runner("", "[exceptions.PXD000001]\nreason = \"no statistics (REQ-QP-19)\"\ndifferential = false\n");
+        foreach (var acc in new[] { "PXD000001", "PXD000002" })
+            CopyDirectory(LabelFree(new[] { "A", "A", "A", "B", "B", "B" }), Path.Combine(dir, "runs", acc, "04_search"));
+
+        runner.Differential("PXD000001");
+        runner.Differential("PXD000002");
+
+        Assert.That(Directory.Exists(Path.Combine(dir, "runs", "PXD000001", "06_differential")), Is.False, "kept off");
+        Assert.That(Directory.Exists(Path.Combine(dir, "runs", "PXD000002", "06_differential")), Is.True, "every other deposit follows the machine");
+        var ds = runner.State()["datasets"]!;
+        Assert.That(ds["PXD000001"]!["differential_off"]!.GetValue<string>(), Is.EqualTo("no statistics (REQ-QP-19)"));
+        Assert.That(ds["PXD000002"]!["differential_off"], Is.Null);
+        Assert.That(File.ReadAllText(Path.Combine(dir, "state", "batch.log")),
+            Does.Contain("PXD000001 DIFFERENTIAL not run: the question keeps the stage off this deposit (no statistics (REQ-QP-19))"));
+    }
+
+    [Test]
+    public void TheQuestionKeyIsFalseOnlyAndCountsAsAChange()
     {
         string dir = TestSupport.TempDir();
-        string q = TestSupport.MinimalQuestion + "\n[batch]\nrun_root = \"runs\"\nstate_dir = \"state\"\nqueue = \"queue.json\"\n";
+        Question Load(string block) => QuestionLoader.Load(TestSupport.WriteFile(dir, "q.toml", TestSupport.MinimalQuestion + "\n" + block));
+        var alone = Load("[exceptions.PXD005184]\nreason = \"x\"\ndifferential = false\n").ExceptionFor("PXD005184")!;
+        Assert.That(alone.Differential, Is.False);
+        Assert.That(alone.Describe(), Is.EqualTo("differential off (x)"), "a change on its own, and the manifest note quotes it");
+        Assert.That(Assert.Throws<ConfigException>(() => Load("[exceptions.PXD005184]\nreason = \"x\"\ndifferential = true\n"))!.Message,
+            Does.Contain("differential = true changes nothing"));
+        Assert.Throws<ConfigException>(() => Load("[exceptions.PXD005184]\nreason = \"x\"\ndifferential = \"no\"\n"));
+        Assert.That(Assert.Throws<ConfigException>(() => Load("[exceptions.PXD005184]\nreason = \"x\"\n"))!.Message, Does.Contain("differential = false"),
+            "the empty entry's message names the new key");
+
+        // A split group takes it like every other exception key (PXD011967's twelve sets: no statistics per set, QuantProject 164).
+        var split = Load("[splits.PXD011967]\nreason = \"x\"\nby = \"plex\"\n"
+            + "[splits.PXD011967.set01]\ninclude_files = \"_set01_\"\ndifferential = false\n[splits.PXD011967.set02]\ninclude_files = \"_set02_\"\n");
+        Assert.That((split.ExceptionFor("PXD011967-set01")!.Differential, split.ExceptionFor("PXD011967-set02")!.Differential),
+            Is.EqualTo(((bool?)false, (bool?)null)));
+    }
+
+    private static (BatchRunner Runner, string Dir) Runner(string extraMachine, string extraQuestion = "")
+    {
+        string dir = TestSupport.TempDir();
+        string q = TestSupport.MinimalQuestion + "\n[batch]\nrun_root = \"runs\"\nstate_dir = \"state\"\nqueue = \"queue.json\"\n" + extraQuestion;
         var question = QuestionLoader.Load(TestSupport.WriteFile(dir, "question.toml", q));
         var machine = Machine.Load(TestSupport.WriteFile(dir, "machine.toml",
             $"work_root = '{dir}'\nmin_free_gb = 0\nmax_threads = 2\n{extraMachine}[metamorpheus]\n\"1.1.11\" = 'C:/nowhere/CMD.exe'\n"));
