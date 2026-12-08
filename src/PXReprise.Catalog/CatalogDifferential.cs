@@ -223,7 +223,9 @@ public static partial class CatalogBuilder
                     ["covariate"] = "For a slope, the covariate; NULL for a two-level contrast.",
                     ["covariate_unit"] = "For a slope, the unit the effect is per.",
                     ["covariate_scale"] = "For a slope, how the stored covariate became that unit.",
-                    ["log2_effect"] = "The effect on the log2 scale (log2 ratio numerator over denominator); NULL when not fitted.",
+                    ["log2_effect"] = "The effect on the log2 scale: numerator over denominator, so above 0 is higher in the numerator. Read "
+                        + "`numerator` and `denominator` before saying which way a protein changes: with young over aged, one that rises with age is "
+                        + "below 0. NULL when not fitted.",
                     ["natural_effect"] = "The effect on its natural scale (`natural_unit`, e.g. a ratio).",
                     ["natural_unit"] = "The natural effect's unit, e.g. `ratio`.",
                     ["delta_percentage_points"] = "For an effect on a fraction, the difference in percentage points.",

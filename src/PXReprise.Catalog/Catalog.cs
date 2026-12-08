@@ -2691,7 +2691,8 @@ public static partial class CatalogBuilder
     /// <summary>Every schema table as the union of the bundles that hold it: a copy, or with <paramref name="views"/> a
     /// view over the bundles' Parquet (D48 step 1).</summary>
     /// <remarks>In a views catalog <c>samples</c> is still copied (a few thousand rows): its <c>&lt;column&gt;_name</c>
-    /// columns are added by ALTER and UPDATE (G74), which a view cannot take, and so are <see cref="FilterCountTables"/>. ptmQtl's tables come from their artefacts
+    /// columns are added by ALTER and UPDATE (G74), which a view cannot take. So are <see cref="FilterCountTables"/> and <c>findings</c>, whose
+    /// rows <see cref="AddFilterCounts"/> adds and leaves out. ptmQtl's tables come from their artefacts
     /// (<see cref="LoadPtmQtlRows"/>), and go's three are derived by <see cref="BuildGo"/> in both layouts, so here they are
     /// left for that.</remarks>
     private static Dictionary<string, long> LoadTables(DuckDBConnection con, IReadOnlyList<BundleRef> bundles, bool views = false)
@@ -2704,7 +2705,7 @@ public static partial class CatalogBuilder
             if (GoActive && Runner.GoTables.Contains(table)) continue;  // never in a bundle; derived from go's reference tables
             if (views && GoActive && PtmQtlTables.Values.Contains(table)) continue;
             if (LeftInBundles.Contains(table)) continue;
-            var asView = views && table != "samples" && !FilterCountTables.Contains(table);
+            var asView = views && table is not ("samples" or "findings") && !FilterCountTables.Contains(table);
             var parts = new List<string>();
             foreach (var r in bundles)
             {
@@ -2915,7 +2916,7 @@ public static partial class CatalogBuilder
             (SELECT count(*) FROM ptm_sites ps WHERE ps.dataset_id = d.dataset_id) AS n_ptm_sites,
             (SELECT count(*) FROM quant_values q WHERE q.dataset_id = d.dataset_id) AS n_quant_values,
             (SELECT count(*) FROM findings f
-              WHERE f.dataset_id = d.dataset_id AND f.severity IN ('warning', 'error'){AboutTheDataSql("f.code")}) AS n_open_findings
+              WHERE f.dataset_id = d.dataset_id AND f.severity IN ('warning', 'error'){AboutTheDataSql("f.code")}{(SchemaContract.IsPython0320 ? "" : $" AND NOT ({OnlyEmptyChannelsSql("f")})")}) AS n_open_findings
         FROM datasets d
 ";
 

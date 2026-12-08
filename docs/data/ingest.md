@@ -671,7 +671,7 @@ It exits 1 on any failure. Against aging's 0.9.0 bundles it fails (PXD036557: 29
 | `search_settings_missing` | warning | The MetaMorpheus settings folder (`--mm-settings`, or `<work_root>/mm_settings/<release>`) is not on disk, so no modification definitions were loaded; those left unresolved are in `unresolved_modifications`. |
 | `collapsed_duplicate_rows` | info | The producer wrote a row more than once, identical in every column; the copies were dropped. |
 | `metric_conflict` | warning | One metric reached the bundle from two sources under one definition, and they disagree. |
-| `isobaric_channels_not_in_sdrf` | warning | Channels of the search's `TmtDesign.txt` that no SDRF row names by file and label; their assays sit on the design's own sample. |
+| `isobaric_channels_not_in_sdrf` | warning | Channels of the search's `TmtDesign.txt` that hold a sample and that no SDRF row names by file and label; their assays sit on the design's own sample. |
 | `isobaric_files_uncalibrated` | info | Files an isobaric search read as acquired, not calibrated (no `-calib` in their searched name). |
 | `isobaric_reference_channels` | info | Channels whose design `Sample Type` is not `study sample`: their values measure that reference; an `empty` channel's assay has no sample (from 1.5.0). |
 | `isobaric_plex_exceeded` | warning | A file of the design has more channels than the manifest's `labelling_plex`. |

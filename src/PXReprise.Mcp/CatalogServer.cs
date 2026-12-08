@@ -327,9 +327,10 @@ public sealed partial class CatalogServer : IDisposable
         // moves when the bundles under it do. Both ids are exact -- only one is durable.
         output["catalog_kind"] = PyValues.Truthy(Identity.Release) ? "release" : "working build";
         if (!PyValues.Truthy(Identity.Release))
-            output["catalog_kind_means"] =
-                "a working catalog is rebuilt in place, so this catalog_id identifies the data "
-                + "exactly today but the file at this path may be replaced. Cite a release.";
+            output["catalog_kind_means"] = SchemaContract.IsPython0320
+                ? "a working catalog is rebuilt in place, so this catalog_id identifies the data "
+                    + "exactly today but the file at this path may be replaced. Cite a release."
+                : "a newer build may replace this file. Cite catalog_id, which names its data exactly. For a paper, use a release if there is one: its file is kept.";
         var changed = CatalogFileChanged;
         if (changed is not null) output["catalog_file_changed"] = changed;
         return output;

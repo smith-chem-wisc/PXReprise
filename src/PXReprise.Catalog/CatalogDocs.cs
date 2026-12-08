@@ -13,6 +13,13 @@ public static partial class CatalogBuilder
     /// <param name="column">The column that holds the finding's code.</param>
     public static string AboutTheDataSql(string column) => SchemaContract.IsPython0320 ? "" : $" AND {column} <> '{LowCoreUse}'";
 
+    /// <summary>An SQL condition on a row of <c>findings</c>: the warning that channels have no SDRF row, where every channel it counts is
+    /// one the design marks <c>empty</c>. Nothing was put in those, so the SDRF left nothing out. An ingest before cs-1.7.0 stored
+    /// it, on 18 of aging's 229 datasets.</summary>
+    /// <param name="finding">The alias of the findings row.</param>
+    private static string OnlyEmptyChannelsSql(string finding) => $"{finding}.code = 'isobaric_channels_not_in_sdrf' AND split_part({finding}.message, ' ', 1) "
+        + $"= (SELECT CAST(count(*) AS VARCHAR) FROM assays a WHERE a.dataset_id = {finding}.dataset_id AND a.sample_id IS NULL)";
+
     /// <summary>The sentence on <c>dataset_overview.n_open_findings</c> that says so.</summary>
     internal const string LowCoreUseDoc = " `low_core_use` is not counted: it is about the machine that ran the search.";
 
