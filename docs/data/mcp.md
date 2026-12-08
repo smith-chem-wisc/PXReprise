@@ -167,6 +167,9 @@ NULL there is not "unknown" (aging 078).
 When the statement reads `protein_groups` or `protein_groups_1pct` and a DIA dataset's protein groups are not in the catalog,
 the result also carries **`datasets_without_protein_groups`**, which names it. No row there is not "no protein".
 
+When the statement reads statistics whose p-values are known to be too small (`differential_results`' peptide model, as
+QuantProject measured), the result says so in **`p_values_too_small`**.
+
 When the statement reads numbers that the instance's operator has ruled on, the result also carries **`restricted_datasets`** (each
 use a whole dataset is unfit for, with the reason and the datasets) or **`excluded_runs`**. Neither takes a row out of the
 answer: leave the dataset or the run out yourself. Only a ruling that bears on what was read is listed, so a query of

@@ -122,6 +122,9 @@ deposit ingested or re-ingested on this release gets a new bundle id (schema 0.0
 - **An AI reader is told when a dataset is unfit for the use at hand.** The operator's `restrictions` and `excluded_runs` were in
   tables of their own, which a query of the numbers never met: aging restricts 91 datasets. Now a `datarepo_sql` answer that
   reads those numbers lists them, as `restricted_datasets` and `excluded_runs`, with each reason. No row is taken out.
+- **An AI reader is told that the peptide model's p-values are too small** (QuantProject, DATAREPO-108). Label-free samples that do not
+  differ get p < 0.05 for 10.6% of proteins, where 5% is right. An answer that reads `differential_results` now says so, in
+  `p_values_too_small`. The statistics themselves are corrected when the method is, and run again.
 - **A DIA dataset's proteins take their gene and species names from the searched databases** where the protein-group table
   names none. Only the members of a protein group had them.
 - **A PTM site's kind of modification** (PXR-R55, Alex's issue). `ptm_sites_by_chemistry` gains `mzlib_category`, the

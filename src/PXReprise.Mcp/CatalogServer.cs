@@ -705,6 +705,7 @@ public sealed partial class CatalogServer : IDisposable
                 "ptm_sites is keyed on the search engine's own name for a modification, which is "
                 + "the grain it was measured at; ptm_sites_by_chemistry groups the handful of sites "
                 + "that reach one dataset under two names.";
+        if (table == CatalogBuilder.DifferentialResultsTable && HoldsSmallPValues) output["p_values_too_small"] = SmallPValuesMean;
         return output;
     }
 

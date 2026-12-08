@@ -47,10 +47,30 @@ public sealed partial class CatalogServer
             },
         ]).ToList();
 
-    /// <summary>Adds to a <c>sql</c> answer what the operator has ruled about the tables it read, and nothing when that is nothing.</summary>
+    /// <summary>The rows whose p-values the method's owner has measured to be too small: QuantProject's peptide model, label-free
+    /// (DATAREPO-108, 2026-12-08) and TMT (REQ-QP-15). Named by version, so that a version with the model put right is not accused of
+    /// it. A row of these versions stays as it is until its statistics are run again, so none is ever taken off the list.</summary>
+    private const string SmallPValues = "quant_style IN ('lfq', 'tmt') AND model_used LIKE 'peptide_mixed_model%' "
+        + "AND method_version IN ('diff-1.0', 'diff-1.1', 'diff-1.2') AND p_value IS NOT NULL";
+
+    internal const string SmallPValuesMean =
+        "Where `model_used` starts with `peptide_mixed_model`, the p-values are too small, and so are `p_adjusted`, `se` and the confidence "
+        + "interval. Do not quote them, rank by them or count the significant rows. Tested on label-free samples that do not differ, this model gave "
+        + "p < 0.05 to 10.6% of proteins and p < 0.01 to 5.1%, where 5% and 1% are right (QuantProject, 2026-12-08); it finds differences too "
+        + "easily in TMT as well. The size of a change (`log2_effect`) is not in question, and label-free rows whose `model_used` is `moderated_t` passed the same test.";
+
+    private bool? _holdsSmallPValues;
+
+    /// <summary>Whether this catalog serves any of those rows.</summary>
+    private bool HoldsSmallPValues => _holdsSmallPValues ??= Box.HasTable(CatalogBuilder.DifferentialResultsTable)
+        && Box.Dicts($"SELECT 1 AS found FROM {CatalogBuilder.DifferentialResultsTable} WHERE {SmallPValues} LIMIT 1").Count > 0;
+
+    /// <summary>Adds to a <c>sql</c> answer what the operator has ruled about the tables it read, and what is known to be wrong with
+    /// the numbers in them; nothing when that is nothing.</summary>
     private void AddRulings(Dictionary<string, object?> output, List<Dictionary<string, object?>>? touched)
     {
         var read = (touched ?? []).Select(t => (string)t["table"]!).ToHashSet(StringComparer.Ordinal);
+        if (read.Contains(CatalogBuilder.DifferentialResultsTable) && HoldsSmallPValues) output["p_values_too_small"] = SmallPValuesMean;
 
         var uses = RestrictedTables.Where(kv => kv.Value.Any(read.Contains)).Select(kv => kv.Key).ToList();
         if (uses.Count > 0 && Box.HasTable(CatalogBuilder.RestrictionsTable))

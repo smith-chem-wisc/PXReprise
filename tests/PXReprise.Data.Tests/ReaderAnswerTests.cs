@@ -154,6 +154,24 @@ public class ReaderAnswerTests
         Assert.That(found.Select(r => r.GetValueOrDefault("modification_name")), Does.Contain("Phosphorylation on S").And.Contain("Phosphoserine on S"));
     }
 
+    /// <summary>The peptide model's p-values are known to be too small (DATAREPO-108), and nothing in a row says so.</summary>
+    [TestCase("lfq", "peptide_mixed_model", "diff-1.0", true)]
+    [TestCase("tmt", "peptide_mixed_model_reduced", "diff-1.1", true)]
+    [TestCase("lfq", "moderated_t", "diff-1.0", false)]
+    [TestCase("tmt", "protein_summary", "diff-1.2", false)]
+    [TestCase("lfq", "peptide_mixed_model", "diff-2.0", false)]
+    public void AnAnswerFromStatisticsThatAreTooSureSaysSo(string style, string model, string version, bool said)
+    {
+        using var server = new CatalogServer(Changed("stats.duckdb", "INSERT INTO differential_results BY NAME SELECT 'PXD999999' AS dataset_id, "
+            + $"'{style}' AS quant_style, '{model}' AS model_used, '{version}' AS method_version, 1e-9 AS p_value"));
+        Assert.Multiple(() =>
+        {
+            Assert.That(server.Sql("SELECT min(p_value) FROM differential_results").ContainsKey("p_values_too_small"), Is.EqualTo(said));
+            Assert.That(server.Describe("differential_results").ContainsKey("p_values_too_small"), Is.EqualTo(said));
+            Assert.That(server.Sql("SELECT count(*) FROM runs").ContainsKey("p_values_too_small"), Is.False);
+        });
+    }
+
     [TestCase("One raw file.", "One raw file.")]
     [TestCase("What this catalog is: one row. Cite `catalog_id`.", "What this catalog is: one row.")]
     [TestCase("Its rows. `x` names one.", "Its rows.")]
