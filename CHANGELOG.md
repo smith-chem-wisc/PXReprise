@@ -116,6 +116,9 @@ deposit ingested or re-ingested on this release gets a new bundle id (schema 0.0
     since the last publish.
   - Each deleted folder leaves its own record in `<store>/_pruned/`.
   - On aging's store it lists 458 bundles (69 GB) and 502 runs (31 GB).
+- **An AI reader is told when a dataset is unfit for the use at hand.** The operator's `restrictions` and `excluded_runs` were in
+  tables of their own, which a query of the numbers never met: aging restricts 91 datasets. Now a `datarepo_sql` answer that
+  reads those numbers lists them, as `restricted_datasets` and `excluded_runs`, with each reason. No row is taken out.
 - **A DIA dataset's proteins take their gene and species names from the searched databases** where the protein-group table
   names none. Only the members of a protein group had them.
 - **A PTM site's kind of modification** (PXR-R55, Alex's issue). `ptm_sites_by_chemistry` gains `mzlib_category`, the

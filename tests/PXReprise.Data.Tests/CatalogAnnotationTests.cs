@@ -1,6 +1,7 @@
 using PXReprise.Bundle;
 using PXReprise.Catalog;
 using PXReprise.Ingest;
+using PXReprise.Mcp;
 
 namespace PXReprise.Data.Tests;
 
@@ -160,6 +161,91 @@ public class CatalogAnnotationTests
         var (noArtefacts, noChecks) = CatalogBuilder.SelectArtefacts(Store, bundles);
         var unlisted = CatalogBuilder.BuildCatalog(bundles, Path.Combine(_root, "unlisted.duckdb"), artefacts: noArtefacts, engineChecks: noChecks);
         Assert.That(Overview(unlisted), Is.Null);
+    }
+
+    private const string Run1 = "QE-002106_GM1_a", Run2 = "QE-002107_GM1_b";
+
+    /// <summary>A ruling on the data filters no row, so an answer that reads what it rules on says so itself (D19), and no other does.</summary>
+    [Test]
+    public void AnAnswerNamesTheRulingsOnTheTablesItRead()
+    {
+        Ingest();
+        EditManifest(FlagsLine, FlagsLine + "    restrictions:\n      occupancy: \"a phospho pulldown\"\n      age_analysis: \"age follows the channel\"\n"
+            + $"    excluded_runs:\n      {Run2}: a failed injection\n      {Run1}: a failed injection\n");
+        using var server = new CatalogServer(Build("ruled.duckdb").Path);
+        List<(string Use, string Reason, string Datasets)> Restricted(string sql) =>
+            server.Sql(sql).GetValueOrDefault("restricted_datasets") is List<Dictionary<string, object?>> rows
+                ? rows.Select(r => ((string)r["use"]!, (string)r["reason"]!, string.Join(" ", ((System.Collections.IEnumerable)r["datasets"]!).Cast<object>()))).ToList() : [];
+        var occupancy = ("occupancy", "a phospho pulldown", "PXD999999");
+        var age = ("age_analysis", "age follows the channel", "PXD999999");
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(Restricted("SELECT count(*) FROM ptm_stoichiometry"), Is.EqualTo(new[] { age, occupancy }));
+            Assert.That(Restricted("SELECT median(value) FROM quant_values"), Is.EqualTo(new[] { age }), "occupancy is not read from a quantity");
+            Assert.That(Restricted("WITH q AS (SELECT * FROM quant_values) SELECT count(*) FROM q"), Is.EqualTo(new[] { age }), "whatever the query calls it");
+            Assert.That(Restricted("SELECT count(*) FROM peptidoforms_1pct"), Is.Empty, "an identification is neither");
+            Assert.That(Restricted("SELECT 1"), Is.Empty);
+        });
+
+        var answer = server.Sql("SELECT count(*) FROM quant_values");
+        var runs = ((List<Dictionary<string, object?>>)answer["excluded_runs"]!).Single();
+        Assert.Multiple(() =>
+        {
+            Assert.That((string)answer["restricted_datasets_mean"]!, Does.Contain("were NOT left out").And.Contain("terms"));
+            Assert.That((runs["dataset_id"], runs["reason"]), Is.EqualTo(((object?)"PXD999999", (object?)"a failed injection")));
+            Assert.That(((System.Collections.IEnumerable)runs["runs"]!).Cast<object>(), Is.EqualTo(new[] { Run1, Run2 }));
+            Assert.That((string)answer["excluded_runs_mean"]!, Does.Contain("were NOT left out"));
+            Assert.That(server.Sql("SELECT count(*) FROM peptidoforms").ContainsKey("excluded_runs"), Is.False);
+            Assert.That(System.Text.Json.JsonSerializer.Serialize(answer["restricted_datasets"]), Does.Contain("\"datasets\":[\"PXD999999\"]"), "a list, as an agent reads it");
+        });
+    }
+
+    /// <summary>The reasons are in every answer, so a use with many gives its datasets and where to read them.</summary>
+    [Test]
+    public void AUseWithManyReasonsNamesItsDatasetsAndWhereTheReasonsAre()
+    {
+        static Dictionary<string, object?> Ruling(string use, string reason, params string[] datasets) => new() { ["use"] = use, ["reason"] = reason, ["datasets"] = datasets.ToList() };
+        var few = Enumerable.Range(0, CatalogServer.MostReasons).Select(i => Ruling("age_analysis", $"reason {i}", $"PXD{i}")).ToList();
+        var many = Enumerable.Range(0, CatalogServer.MostReasons + 1).Select(i => Ruling("occupancy", $"reason {i}", $"PXD{9 - i}", $"PXD{9 - i}-b")).ToList();
+        var shortened = CatalogServer.Shortened([.. few, .. many]);
+        Assert.That(shortened.Take(few.Count), Is.EqualTo(few));
+        var last = shortened.Skip(few.Count).Single();
+        Assert.That(last["use"], Is.EqualTo("occupancy"));
+        Assert.That(last["reason"], Is.EqualTo("4 different reasons: SELECT dataset_id, reason FROM dataset_restrictions WHERE \"use\" = 'occupancy'"));
+        Assert.That(last["datasets"], Is.EqualTo(new[] { "PXD6", "PXD6-b", "PXD7", "PXD7-b", "PXD8", "PXD8-b", "PXD9", "PXD9-b" }));
+    }
+
+    [Test]
+    public void ADatasetUnfitForAnyAnalysisIsNamedWhateverIsMeasured()
+    {
+        Ingest();
+        EditManifest(FlagsLine, FlagsLine + "    restrictions:\n      any_analysis: \"searched with the wrong enzyme\"\n");
+        using var server = new CatalogServer(Build("unfit.duckdb").Path);
+        foreach (var table in new[] { "quant_values", "peptidoforms_1pct", "protein_groups", "ptm_sites_by_chemistry", "protein_index" })
+            Assert.That(server.Sql($"SELECT count(*) FROM {table}").ContainsKey("restricted_datasets"), table);
+        Assert.That(server.Sql("SELECT count(*) FROM runs").ContainsKey("restricted_datasets"), Is.False, "what was acquired is not an analysis");
+    }
+
+    [Test]
+    public void AnAnswerAboutDataNobodyRuledOnSaysNothingOfRulings()
+    {
+        Ingest();
+        using var server = new CatalogServer(Build("plain.duckdb").Path);
+        var answer = server.Sql("SELECT count(*) FROM quant_values JOIN ptm_stoichiometry USING (dataset_id)");
+        Assert.That(answer.Keys.Where(k => k.Contains("restricted") || k.Contains("excluded")), Is.Empty);
+    }
+
+    /// <summary>Each use a manifest may name has the tables it bears on, and each of those is a table a catalog holds: a use or a table
+    /// missed here would be ruled on and never said.</summary>
+    [Test]
+    public void EveryUseNamesTablesThatACatalogHolds()
+    {
+        Ingest();
+        var catalog = Build("tables.duckdb").Path;
+        var held = CatalogBuilder.RunQuery(catalog, "SELECT table_name FROM information_schema.tables").Rows.Select(r => (string)r[0]!).ToHashSet();
+        Assert.That(CatalogServer.RestrictedTables.Keys, Is.EquivalentTo(DatasetEntry.RestrictionUses.Keys));
+        Assert.That(CatalogServer.RestrictedTables.Values.SelectMany(t => t).Except(held), Is.Empty);
     }
 
     /// <summary>DATAREPO-74: a use outside the fixed list, or one with no reason, refuses the manifest by name. A misspelt
