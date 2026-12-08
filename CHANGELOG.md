@@ -24,7 +24,8 @@ to 0.8.0.
 
 **MetaMorpheus:** unchanged (1.1.16).
 
-**Machine file:** no new key.
+**Machine file:** no new key. `[ptmqtl] site_traits` is now on by default wherever `[ptmqtl]` names a `catalog`; set it to
+`false` to keep it off.
 
 **Safe mid-batch?** Yes: swap the pin and its datarepo together, as usual. A question that splits by `cohort` loads only
 on this release and ingests only with its datarepo: write such a block once both are live, since a question the running
@@ -87,6 +88,39 @@ deposit ingested or re-ingested on this release gets a new bundle id (schema 0.0
       them in order.
     - **Recorded:** `corrected_sdrf.condition_columns` and `condition_columns_from` (`search` or `corrected_sdrf`) say
       which.
+- **ptmQtl's site-trait fits are `ptmQtl:DEF-SITE-TRAIT v3`: runs seen in one form are kept, and the fit takes
+  covariates** (ptmQtl G64's second half, D37, D90; PXR-P30, PXR-P31).
+  - **One-form runs enter as counts.** `datarepo run ptmqtl.site_traits` read only runs with both forms quantified. It
+    now reads the cells as type A does (bounds), and mzLib fits a ceiling, a floor, a count-only cell or a covered zero
+    as "k of N covering peptidoforms carried the modification" (`BoundCellModel.Sampling`), with each sample's depth
+    (log2 target PSMs, as type A's) in its detection link. A sample with no depth, or with no trait value, is left out
+    of the fit, and counted.
+  - **Peptidoform counts on every cell.** Every stored cell now takes the engine's covering and modified peptidoform
+    counts for its run, not only count-only cells: a one-form cell enters as its count, and the detection link is fitted
+    on every cell's counts. Type A reads them only on count-only cells, so its rows do not change. A one-form cell the
+    engine does not see has no count, and is counted in `left_out`. So is a cell whose counts show another form, such as
+    a ceiling (modified only) the engine counted as 0 of N: those counts are not taken (ptmQtl G68).
+  - **Covariates.** Every column of `--input traits` past `dataset`, `run`, `replicate`, `trait_id` and `value` is a
+    categorical covariate named by its header (for example `sex`, `acquisition_batch`). The engine codes it as
+    indicators against the level that sorts first, and names each term `<column>=<level>`. Every run needs a value, and
+    a sample's runs must agree. A covariate with one level is not fitted. When the covariates cannot be told apart from
+    the trait, no site is fitted and no term is dropped. Every site's row has the status `CovariateConfounded` and no
+    value (aging's `not_estimable:confounded`). Which covariates to give is the consumer's rule (aging's DEF-AGE-EFFECT
+    §3.3). Run depth is never one (§3.4).
+  - **`site_trait_fits.tsv` gains three columns:** `covariates` (the terms fitted, in the order of `covariate_effects`),
+    `residual_variance_borrowed` and `counted_runs`. The run record's `engine_summary` gains `covariates`,
+    `covariates_not_fitted`, `covariate_confounded` (which covariates, when they cannot be told apart from the trait)
+    and `trait_depth`: the trait's Spearman correlation with depth over the samples fitted, shown as evidence and never
+    used as a filter.
+  - `trait_effects` keeps its columns. `definition_id` is `ptmQtl:DEF-SITE-TRAIT v3`, and so a new artefact id.
+  - **Tests.** ptmQtl's reference case v4 (`Fixtures/ptmqtl-reference-v4`) replaces v3. It adds D4, a deposit built for
+    the fit (12 animals, 4 of them injected twice, 10 sites with one-form runs of every kind, age and sex crossed), and
+    sex as a covariate of D1's and D4's fits. Its pair rows are v3's, unchanged.
+  - **Cost:** with bounds the fit costs far more than without. On ptmQtl's timings (64 cores) the median deposit takes
+    tens of seconds and their largest timed about 16 minutes per trait once mzLib carries ptmQtl's #1629.
+- **The batch runs ptmQtl's per-site trait fit by default.** `[ptmqtl] site_traits` was off until the pin carried
+  DEF-SITE-TRAIT v3 (above). It now runs before each publish wherever `[ptmqtl]` names a `catalog` (the catalogs folder),
+  and `site_traits = false` turns it off. With no catalog named, the log says it was not run.
 - **A search with no per-file contaminant intensity share now records none, not 0** (dataRepo PXR-R97).
   - **Which searches:** every isobaric search, whose protein-group table has no label-free intensities, and a label-free
     search whose samples each span several files.
