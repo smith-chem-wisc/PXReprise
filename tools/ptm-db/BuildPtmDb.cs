@@ -8,7 +8,8 @@
 // Selection (aging, 2026-09-27):
 //   - catalog ptm_sites: target, best_q_value <= 0.01, best_ambiguity_level = '1';
 //   - biological classes only (Bio below); deamidation, citrullination, Gla, sulfo-Y, ADP-ribosyl excluded, and since
-//     agingPTM-v5 hydroxy-P and hydroxy-K, since agingPTM-v7 malonyl-K;
+//     agingPTM-v5 hydroxy-P and hydroxy-K, since agingPTM-v7 malonyl-K, since agingPTM-v11 dimethyl-K, trimethyl-K and
+//     dimethyl-R (UniProt's own sites of these classes are not touched);
 //   - n_psms >= --min-psms (5), summed over the organism's datasets;
 //   - dropped when the accession is not in the proteome (isoforms), the residue or position disagrees, or UniProt
 //     already has a 'modified residue' of the same chemistry there. mzLib loads only 'modified residue' and 'lipid
@@ -870,8 +871,13 @@ static partial class Program
     {
         ["Phosphorylation on S"] = ("phospho", 'S'), ["Phosphorylation on T"] = ("phospho", 'T'), ["Phosphorylation on Y"] = ("phospho", 'Y'),
         ["Acetylation on K"] = ("acetylK", 'K'), ["Acetylation on X"] = ("acetylNterm", null),
-        ["Methylation on K"] = ("me1K", 'K'), ["Dimethylation on K"] = ("me2K", 'K'), ["Trimethylation on K"] = ("me3K", 'K'),
-        ["Methylation on R"] = ("me1R", 'R'), ["Dimethylation on R"] = ("me2R", 'R'),
+        ["Methylation on K"] = ("me1K", 'K'), ["Methylation on R"] = ("me1R", 'R'),
+        // agingPTM-v11 (the maintainer, 2026-12-08: "i agree with your recommendations for what to remove from the xml"):
+        // Dimethylation on K, Trimethylation on K and Dimethylation on R are not selected. Each keeps the residue's charge,
+        // so a real one hardly moves its peptide's elution against the unmodified form (UniProt's sites: 1-2% of the
+        // gradient), yet GPTMD's sites of these three move 9-12%, and more matches per site do not make them agree.
+        // UniProt's own sites of the three are kept or left out as before (--uniprot-sites). The comparison rests on few
+        // UniProt peptides (3, 13 and 20), so put them back if a larger reference disagrees.
         // agingPTM-v5 (the maintainer, 2026-10-26/27: "clean the databases and keep them clean until other PRs produce clean
         // databases"): Hydroxylation on P and K are not selected. GPTMD's sites of both carry the misplaced Met/Trp
         // oxidation fingerprint. Put them back once GPTMD's own filters make them clean.
