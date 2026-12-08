@@ -42,6 +42,13 @@ deposit ingested or re-ingested on this release gets a new bundle id (schema 0.0
   records `differential_off` with the entry's reason, and its manifest note says `differential off`. A stage already on
   disk from before is never registered, at delivery or by the publish's catch-up. `differential = true` is refused, since
   it changes nothing. A question with this key loads only on this release.
+- **Statistics run again can replace the ones registered** (`datarepo run differential.register --replace`). A catalog serves
+  one differential stage per bundle, so a stage run again over the same search was refused until the operator moved the old
+  artefact out of the store by hand. With `--replace` it is registered, and no build serves the old one. Nothing is deleted:
+  moving the new artefact out brings the old one back. With nothing registered yet, `--replace` changes nothing. **Once a
+  stage is replaced, 1.1.0 and earlier refuse to build that store.**
+- **The catalog's descriptions fit statistics split by tissue and mzLib's coming `diff-1.2`.** `differential_results` says
+  that each `stratum` has its own rows, and that rows of two `method_version`s are never ranked or pooled together.
 - **A corrected TMT SDRF may leave some channels' factor unknown** (`differential --sdrf`; PXR-T41, QuantProject 221).
   mzLib refused the whole design when any study channel's condition factor read `not available`, so PXD005953,
   PXD017786 and PXD032900-tmt could not be analysed. The stage now reads the SDRF with mzLib's

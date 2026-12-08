@@ -41,10 +41,14 @@ internal static class RunCommand
             output.WriteLine($"  rows     {PyFormat.Repr(reference.RowCounts.ToDictionary(kv => kv.Key, kv => (object?)kv.Value))}");
             if (summary?.GetValueOrDefault("analysed") is false)
                 output.WriteLine($"  analysed none: {PyFormat.Repr(summary.GetValueOrDefault("finding_kinds"))}");
+            if (reference.Replaces.Count > 0)
+                output.WriteLine($"  replaces {string.Join(", ", reference.Replaces)} (still in the store, and not served)");
         }
         foreach (var reference in registered.AlreadyDone)
             output.WriteLine($"done     {reference.Engine} artefact {reference.ArtefactId} already exists; nothing re-run");
     }
+
+    private const string Usage = "usage: datarepo run [-h] --store STORE [--input ROLE=PATH] [--bundle PXD=ID] [--latest] [--replace] engine [accession ...]";
 
     public static int Run(string[] argv)
     {
@@ -55,13 +59,16 @@ internal static class RunCommand
             .Option("--input", Args.Kind.Append, "an input file by role; repeatable", metavar: "ROLE=PATH")
             .Option("--bundle", Args.Kind.Append, "pin a dataset to one bundle id", metavar: "PXD=ID")
             .Option("--latest", Args.Kind.Flag, "take each dataset's newest bundle")
+            .Option("--replace", Args.Kind.Flag, "differential.register: serve this stage in place of any the bundle already has, which stays in the store")
             .Parse(argv);
         var engine = a.Positional("engine");
         // Retired in 1.5.0: say what replaced it, rather than only that it is not a choice.
         if (engine == PXReprise.Catalog.Runner.GoEngine) throw new RunnerException(GoReferenceEngines.Retired);
         if (!EngineRunner.Engines.Contains(engine))
-            throw new Args.UsageException("usage: datarepo run [-h] --store STORE [--input ROLE=PATH] [--bundle PXD=ID] [--latest] engine [accession ...]",
+            throw new Args.UsageException(Usage,
                 $"argument engine: invalid choice: '{engine}' (choose from {string.Join(", ", EngineRunner.Engines.Select(e => $"'{e}'"))})");
+        if (a.Flag("--replace") && engine != DifferentialEngine.Engine)
+            throw new Args.UsageException(Usage, $"argument --replace: only for {DifferentialEngine.Engine}, not {engine}");
         var store = a.Value("--store")!;
         var inputs = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var item in a.List("--input"))
@@ -123,12 +130,11 @@ internal static class RunCommand
             return 0;
         }
         if (accessions.Count == 0)
-            throw new Args.UsageException("usage: datarepo run [-h] --store STORE [--input ROLE=PATH] [--bundle PXD=ID] [--latest] engine [accession ...]",
-                $"{engine} needs at least one accession");
+            throw new Args.UsageException(Usage, $"{engine} needs at least one accession");
         var bundles = PickBundles(store, accessions, pins, a.Flag("--latest"));
         if (engine == DifferentialEngine.Engine)
         {
-            ReportRegistered(DifferentialEngine.Run(store, bundles, inputs), Console.Out);
+            ReportRegistered(DifferentialEngine.Run(store, bundles, inputs, replace: a.Flag("--replace")), Console.Out);
             return 0;
         }
         if (engine.StartsWith("ptmqtl.", StringComparison.Ordinal))

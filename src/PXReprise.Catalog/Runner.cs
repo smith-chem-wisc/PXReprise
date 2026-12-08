@@ -37,6 +37,10 @@ public sealed record ArtefactRef(string Path, IReadOnlyDictionary<string, object
 
     public IReadOnlyDictionary<string, long> RowCounts => CatalogBuilder.StrMap(SourcesPy.Get(Record, "tables"), CatalogBuilder.PyInt);
 
+    /// <summary>The artefacts its registration replaced, by id (<c>differential.register --replace</c>); none for any other.</summary>
+    public IReadOnlyList<string> Replaces =>
+        (SourcesPy.Get(Record, Runner.ReplacesKey) as IEnumerable<object?> ?? []).Select(id => SourcesPy.Str(id)).ToList();
+
     /// <summary>The table's Parquet file, or null when the artefact did not write one.</summary>
     public string? TablePath(string table)
     {
@@ -53,6 +57,9 @@ public static class Runner
     public const string EngineDir = "_engine";
 
     public const string RunRecord = "run.json";
+
+    /// <summary>The <c>run.json</c> key that names the artefacts this one replaces (<see cref="NotReplaced"/>).</summary>
+    public const string ReplacesKey = "replaces";
 
     /// <summary>Core tables that only an engine artefact fills, and the engine that fills each. A bundle never
     /// holds one; <c>build</c> loads them from <c>&lt;store&gt;/_engine/</c> instead.</summary>
@@ -147,6 +154,16 @@ public static class Runner
         foreach (var a in list)
             (Serves(a) && System.Version.Parse(a.SchemaVersion) == newest[Key(a)] ? served : skipped).Add(a);
         return (served, skipped);
+    }
+
+    /// <summary>The artefacts of <paramref name="all"/> that no other of them replaces, in its order. Which one replaces which is
+    /// settled before <see cref="ServedArtefacts"/> looks at schemas, so a replaced one stays replaced when its successor is
+    /// registered again under a newer schema.</summary>
+    public static List<ArtefactRef> NotReplaced(IEnumerable<ArtefactRef> all)
+    {
+        var list = all.ToList();
+        var replaced = list.SelectMany(a => a.Replaces).ToHashSet(StringComparer.Ordinal);
+        return list.Where(a => !replaced.Contains(a.ArtefactId)).ToList();
     }
 
     /// <summary>Every engine artefact in the store (or one engine's), ordered by engine and id.</summary>

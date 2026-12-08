@@ -77,8 +77,23 @@ public class DifferentialEngineTests
         return stage;
     }
 
-    private RunResult Register(BundleRef bundle, string stage) =>
-        DifferentialEngine.Run(Store, [bundle], new Dictionary<string, string> { ["stage"] = stage }, StandInInstall);
+    private RunResult Register(BundleRef bundle, string stage, bool replace = false) =>
+        DifferentialEngine.Run(Store, [bundle], new Dictionary<string, string> { ["stage"] = stage }, StandInInstall, replace);
+
+    /// <summary>Makes a registered artefact one an older schema wrote: its own version, and so an id of its own (the id hashes the
+    /// schema version).</summary>
+    private static string AsOfSchema(ArtefactRef artefact, string version)
+    {
+        var id = new string(artefact.ArtefactId.Reverse().ToArray());
+        var dir = Path.Combine(Path.GetDirectoryName(artefact.Path)!, id);
+        Directory.Move(artefact.Path, dir);
+        EditJson(Path.Combine(dir, PXReprise.Catalog.Runner.RunRecord), r =>
+        {
+            r["schema_version"] = version;
+            r["artefact_id"] = id;
+        });
+        return id;
+    }
 
     /// <summary>Registers into a store of its own, for a test that registers more than one stage of the bundle (a store
     /// takes one per bundle).</summary>
@@ -484,6 +499,7 @@ public class DifferentialEngineTests
         var registered = Register(bundle, stage);
         RunCommand.ReportRegistered(registered, printed);
         RunCommand.ReportRegistered(RegisterElsewhere(bundle, nothing), printed);
+        Assert.That(printed.ToString(), Does.Not.Contain("replaces"));
         var aid = registered.Written.Single().ArtefactId;
         Assert.That(printed.ToString(), Does.Contain($"written  differential.register artefact {aid}")
             .And.Contain($"  bound    PXD999999 bundle {bundle.BundleId}")
@@ -567,9 +583,9 @@ public class DifferentialEngineTests
         var second = Stage(bundle, "one_condition");
         Assert.That(() => Register(bundle, second), Throws.TypeOf<RunnerException>().With.Message.EqualTo(
             $"PXD999999's bundle {bundle.BundleId} already has a registered stage: {first.ArtefactId} (from {BundleWriter.PathText(Path.GetFullPath(firstStage))}). "
-            + "A catalog serves one stage per bundle, so this one is not registered. To serve it instead, the operator first moves the "
-            + $"registered artefact out of {BundleWriter.PathText(Path.Combine(Store, "_engine", "differential.register"))}."),
-            "the refusal names the stage already registered, and where to move it from");
+            + "A catalog serves one stage per bundle, so this one is not registered. To serve it instead, run this again with --replace. "
+            + $"The other stays in {BundleWriter.PathText(Path.Combine(Store, "_engine", "differential.register"))}, and no build serves it."),
+            "the refusal names the stage already registered, and how to serve this one");
         Assert.That(PXReprise.Catalog.Runner.DiscoverArtefacts(Store, DifferentialEngine.Engine).Select(a => a.ArtefactId), Is.EqualTo(new[] { first.ArtefactId }),
             "nothing written");
 
@@ -608,15 +624,7 @@ public class DifferentialEngineTests
         var bundle = Ingest();
         var firstStage = Stage(bundle);
         var first = Register(bundle, firstStage).Written.Single();
-        // As an older schema writes it: its own version, and so an id of its own (the id hashes the schema version).
-        var olderId = new string(first.ArtefactId.Reverse().ToArray());
-        var olderDir = Path.Combine(Path.GetDirectoryName(first.Path)!, olderId);
-        Directory.Move(first.Path, olderDir);
-        EditJson(Path.Combine(olderDir, PXReprise.Catalog.Runner.RunRecord), r =>
-        {
-            r["schema_version"] = "0.0.16";
-            r["artefact_id"] = olderId;
-        });
+        var olderId = AsOfSchema(first, "0.0.16");
 
         using (SchemaContract.ServingOlder("0.0.16"))
         {
@@ -631,6 +639,95 @@ public class DifferentialEngineTests
                 Is.EqualTo($"skipped, other schema: {olderId} (schema 0.0.16)"), "replaced by the new registration");
         }
     }
+
+    /// <summary>The artefact a catalog built now serves, and what its coverage check says.</summary>
+    private (string Artefact, string? Detail) Served()
+    {
+        var built = Build(Path.Combine(_root, $"served-{Guid.NewGuid():N}.duckdb"));
+        return (Rows(built.Path, "SELECT DISTINCT artefact_id FROM differential_stages").Single(),
+            built.Checks.Single(c => c.Name.StartsWith("differential.register coverage", StringComparison.Ordinal)).Detail);
+    }
+
+    /// <summary>Statistics run again over the same search, as a new method asks for, take the place of the old.</summary>
+    [Test]
+    public void AStageRunAgainReplacesTheOneRegistered()
+    {
+        var bundle = Ingest();
+        var oldStage = Stage(bundle);
+        var newStage = Stage(bundle, "one_condition");
+        var old = Register(bundle, oldStage, replace: true).Written.Single();
+        Assert.That(old.Replaces, Is.Empty, "nothing to replace is no mistake, so a batch can always ask for it");
+
+        var written = Register(bundle, newStage, replace: true);
+        var replacement = written.Written.Single();
+        Assert.That(replacement.Replaces, Is.EqualTo(new[] { old.ArtefactId }));
+        Assert.That(File.Exists(Path.Combine(old.Path, PXReprise.Catalog.Runner.RunRecord)), "nothing is deleted");
+        Assert.That(Served(), Is.EqualTo((replacement.ArtefactId, "replaced by a later stage, and not served: 1")));
+        var printed = new StringWriter();
+        RunCommand.ReportRegistered(written, printed);
+        Assert.That(printed.ToString(), Does.Contain($"  replaces {old.ArtefactId} (still in the store, and not served)"));
+
+        Assert.That(Register(bundle, newStage).AlreadyDone.Single().ArtefactId, Is.EqualTo(replacement.ArtefactId));
+        foreach (var replace in new[] { false, true })
+            Assert.That(() => Register(bundle, oldStage, replace), Throws.TypeOf<RunnerException>().With.Message.EqualTo(
+                $"PXD999999: this stage is registered as {old.ArtefactId}, and was replaced by {replacement.ArtefactId} (from {BundleWriter.PathText(Path.GetFullPath(newStage))}). "
+                + $"To serve it again, the operator first moves that artefact out of {BundleWriter.PathText(Path.Combine(Store, "_engine", "differential.register"))}."),
+                "already done would say it is served");
+        var third = Stage(bundle, edit: s => File.WriteAllText(Path.Combine(s, "note.txt"), "a third"));
+        Assert.That(() => Register(bundle, third), Throws.TypeOf<RunnerException>().With.Message.Contains($"already has a registered stage: {replacement.ArtefactId} (from"),
+            "one replacement does not let the next one in, and the refusal names the stage that is served");
+
+        var last = Register(bundle, third, replace: true).Written.Single();
+        Assert.That(() => Register(bundle, oldStage), Throws.TypeOf<RunnerException>().With.Message.Contains("first moves those artefacts out of"),
+            "each of the two replaces the old one");
+        Directory.Move(last.Path, Path.Combine(_root, "moved-out-last"));
+        Assert.That(Served().Artefact, Is.EqualTo(replacement.ArtefactId));
+
+        Directory.Move(replacement.Path, Path.Combine(_root, "moved-out"));
+        Assert.That(Served(), Is.EqualTo((old.ArtefactId, (string?)null)), "moving the replacement out brings the old one back");
+    }
+
+    /// <summary>A stage registered under two schemas is two artefacts, of which a build serves the newer. Most of aging's are. Replacing
+    /// only the one served would leave the build serving the other beside the replacement, and so refusing both.</summary>
+    [Test]
+    public void AReplacementReplacesEveryEarlierRegistration()
+    {
+        var bundle = Ingest();
+        var stage = Stage(bundle);
+        using (SchemaContract.ServingOlder("0.0.16"))
+        {
+            var olderId = AsOfSchema(Register(bundle, stage).Written.Single(), "0.0.16");
+            var newer = Register(bundle, stage).Written.Single();
+            var replacement = Register(bundle, Stage(bundle, "one_condition"), replace: true).Written.Single();
+            Assert.That(replacement.Replaces, Is.EquivalentTo(new[] { olderId, newer.ArtefactId }));
+            Assert.That(Served(), Is.EqualTo((replacement.ArtefactId, "replaced by a later stage, and not served: 2")));
+        }
+    }
+
+    /// <summary>The replacement registered again under a newer schema: what it replaced stays replaced, with the older artefact there or gone.</summary>
+    [Test]
+    public void WhatWasReplacedStaysReplacedUnderANewerSchema()
+    {
+        var bundle = Ingest();
+        var newStage = Stage(bundle, "one_condition");
+        using (SchemaContract.ServingOlder("0.0.16"))
+        {
+            var old = Register(bundle, Stage(bundle)).Written.Single();
+            var olderId = AsOfSchema(Register(bundle, newStage, replace: true).Written.Single(), "0.0.16");
+            var again = Register(bundle, newStage).Written.Single();
+            Assert.That(again.Replaces, Is.EqualTo(new[] { old.ArtefactId }));
+            Assert.That(Served(), Is.EqualTo((again.ArtefactId, $"skipped, other schema: {olderId} (schema 0.0.16); replaced by a later stage, and not served: 1")));
+            Directory.Delete(Path.Combine(Path.GetDirectoryName(again.Path)!, olderId), true);
+            Assert.That(Served(), Is.EqualTo((again.ArtefactId, "replaced by a later stage, and not served: 1")));
+        }
+    }
+
+    [TestCase("argument --replace: only for differential.register, not logs.resolve_genes", "logs.resolve_genes", "PXD999999", "--replace")]
+    [TestCase("differential.register needs at least one accession", "differential.register", "--replace")]
+    [TestCase("argument engine: invalid choice: 'differential.replace'", "differential.replace", "PXD999999")]
+    public void ACommandThatNamesNoStageSaysWhatItTakes(string message, params string[] argv) =>
+        Assert.That(() => RunCommand.Run([.. argv, "--store", Store]), Throws.TypeOf<Args.UsageException>().With.Message.Contains(message)
+            .And.Property("Usage").Contains("[--replace] engine"));
 
     [Test]
     public void EveryDifferentialColumnIsDocumented()
