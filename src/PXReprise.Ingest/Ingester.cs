@@ -711,7 +711,7 @@ public static partial class Ingester
             // D84: the search's own counts follow its identification filter (MetaMorpheus 1.1.15, #2982 and #2989), as its
             // results.txt names it; up to 1.1.14 the rule was the q-value and the notch together. The 1% counts become
             // metrics only under that older rule, the one their definitions (DEF-*-1PCT v1) describe; under another
-            // filter they serve the reconciliation alone until the definitions say what they count.
+            // filter they serve the reconciliation here, and the catalog's build files them under v2.
             producerFilter = Identifications.FilterOf(resultsFilter, engineVersion, read.FdrEngineLineNamesFilter);
             metrics.AddRange(ResultsMetrics(results, datasetId, runNames, searchNamespace, rules,
                 onePercentCounts: producerFilter == ProducerFilter.QValueAndNotch));

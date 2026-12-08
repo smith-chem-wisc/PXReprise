@@ -25,8 +25,8 @@ once, in one place. `protein_groups_1pct` is the search engine's own q-value rul
 `peptidoforms_1pct` is each search's own identification filter, the one its results.txt names
 (`datasets.confidence_rule`): for every MetaMorpheus up to 1.1.14 the q-value and the notch q-value, at or
 below 0.01; from 1.1.15 the filter the search was set to; for a DIA search, the peptide-level q-value. It is not the engine's own
-peptide count, which is in `metrics` (`name = 'peptides'`, `scope = 'dataset'`), and two datasets on
-different rules rest on different q-values.
+peptide count, which is in `metrics` (`name = 'peptides'`, `scope = 'dataset'`; a DIA search has none), and
+two datasets on different rules rest on different q-values.
 
 ```sql
 SELECT 'peptidoforms' AS t, (SELECT count(*) FROM peptidoforms) AS raw,

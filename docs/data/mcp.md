@@ -111,7 +111,8 @@ over SQL the agent would write anyway, and several answer questions no measureme
   one line per column.
 - **an enum name** (`Acquisition`, `QuantMethod`, …) — its permissible values.
 - **a definition id** (`aging:DEF-PSM-1PCT`, `PROVISIONAL:…`) — the published text behind a stored
-  number, and which metrics cite it.
+  number, and which metrics cite it. Where versions of it differ, each version's text, with how many
+  datasets follow it.
 - **`"tables"`** — every table with its kind and what one row of it is.
 
 The column meanings are generated from `schemas/datarepo/datarepo.yaml` into

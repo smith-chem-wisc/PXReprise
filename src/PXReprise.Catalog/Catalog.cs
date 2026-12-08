@@ -274,7 +274,9 @@ public static partial class CatalogBuilder
     /// <c>precursors_1pct</c>, <c>dataset_overview.n_precursors_1pct</c>, a <c>quant_scale</c> of its own and <c>dia</c> checks,
     /// <c>CatalogDia.cs</c>), adds <c>modification_categories</c> with <c>mzlib_category</c> and <c>sequence_window</c> on
     /// <c>ptm_sites_by_chemistry</c> (PXR-R55), adds <c>age_effects_by_lifespan</c> over aging's layer 0.8.0, and counts the
-    /// protein groups of a DIA dataset that has none stored as NULL, not 0 (PXR-R98).</remarks>
+    /// protein groups of a DIA dataset that has none stored as NULL, not 0 (PXR-R98). It also files the 1% counts and the ID
+    /// rate of a search by MetaMorpheus 1.1.15 or later, and adds <c>metrics.definition_version</c>
+    /// (<c>CatalogFilterCounts.cs</c>).</remarks>
     public static string CatalogVersion => SchemaContract.IsPython0320 ? "8" : "19";
 
     /// <summary>Bundle tables a catalog does not hold. PSMs are archived per deposit, never in a catalog (PXReprise's
@@ -641,7 +643,7 @@ public static partial class CatalogBuilder
           + "a DDA search it is the test the ingest applied to `peptidoform_ions`, "
           + "so the two hold the same peptidoforms wherever the search left the AllPeptides.psmtsv the ions are read from. "
           + "Contaminants are left out. **It is not the producer's own peptide count:** that is in `metrics` "
-          + "(`name = 'peptides'`, `scope = 'dataset'`); `dataset_overview.n_peptidoforms_1pct` counts this view. For "
+          + "(`name = 'peptides'`, `scope = 'dataset'`; a DIA search has none); `dataset_overview.n_peptidoforms_1pct` counts this view. For "
           + "every search up to 1.1.14 this is the rule datarepo 1.4.5 used. Compare counts across datasets on one rule "
           + "(`confidence_rule`) and one MetaMorpheus release (`datasets.search_engine_version`).";
 
@@ -655,7 +657,7 @@ public static partial class CatalogBuilder
     internal const string OverviewPeptidoformsDoc =
         "Target peptidoforms in `peptidoforms_1pct`: those that pass the search's own filter, as `confidence_rule` names "
         + "it, at or below 0.01. Not the producer's peptide count, which is in `metrics` (`name = 'peptides'`, "
-        + "`scope = 'dataset'`).";
+        + "`scope = 'dataset'`; a DIA search has none).";
 
     /// <summary>What the derived tables and views MEAN, for <c>datarepo mcp</c>'s describe tool.</summary>
     /// <remarks>
@@ -1375,6 +1377,7 @@ public static partial class CatalogBuilder
                     + "the SDRF was asked and answered `not available` (G42), and no row says it was never "
                     + "asked. Never mapped to a term here.",
                 StringComparer.Ordinal),
+            ["metrics"] = new Dictionary<string, string>(StringComparer.Ordinal) { [DefinitionVersionColumn] = DefinitionVersionDoc },
         };
 
     /// <summary>The core table the discovery census fills at build (<see cref="CandidateCensus"/>).</summary>
@@ -2014,6 +2017,8 @@ public static partial class CatalogBuilder
             using (var con = Open(staging, readOnly: false))
             {
                 rowCounts = LoadTables(con, bundles, views);
+                var filterCounts = AddFilterCounts(con, bundles);
+                foreach (var ((_, table), n) in filterCounts) rowCounts[table] = rowCounts.GetValueOrDefault(table) + n;
                 Lap("tables");
                 var derivedChecks = BuildDerived(con, bundles, Lap, derivedRoot, out derivedComputed, out derivedReused, out var reconciliationTerms);
                 studyCounts = CreateStudyTables(con, study);
@@ -2038,7 +2043,7 @@ public static partial class CatalogBuilder
                 if (census is not null) rowCounts[CandidateCensus.Table] = LoadCandidates(con, census, bundles);
                 Lap("manifest");
                 checks = [
-                    .. CheckRowCounts(con, bundles),
+                    .. CheckRowCounts(con, bundles, filterCounts),
                     .. views ? [IntegrityCheckedAtIngest()] : CheckIntegrity(con),
                     .. CheckDia(con),
                     .. derivedChecks,
@@ -2685,7 +2690,7 @@ public static partial class CatalogBuilder
     /// <summary>Every schema table as the union of the bundles that hold it: a copy, or with <paramref name="views"/> a
     /// view over the bundles' Parquet (D48 step 1).</summary>
     /// <remarks>In a views catalog <c>samples</c> is still copied (a few thousand rows): its <c>&lt;column&gt;_name</c>
-    /// columns are added by ALTER and UPDATE (G74), which a view cannot take. ptmQtl's tables come from their artefacts
+    /// columns are added by ALTER and UPDATE (G74), which a view cannot take, and so are <see cref="FilterCountTables"/>. ptmQtl's tables come from their artefacts
     /// (<see cref="LoadPtmQtlRows"/>), and go's three are derived by <see cref="BuildGo"/> in both layouts, so here they are
     /// left for that.</remarks>
     private static Dictionary<string, long> LoadTables(DuckDBConnection con, IReadOnlyList<BundleRef> bundles, bool views = false)
@@ -2698,7 +2703,7 @@ public static partial class CatalogBuilder
             if (GoActive && Runner.GoTables.Contains(table)) continue;  // never in a bundle; derived from go's reference tables
             if (views && GoActive && PtmQtlTables.Values.Contains(table)) continue;
             if (LeftInBundles.Contains(table)) continue;
-            var asView = views && table != "samples";
+            var asView = views && table != "samples" && !FilterCountTables.Contains(table);
             var parts = new List<string>();
             foreach (var r in bundles)
             {
@@ -3055,7 +3060,9 @@ public static partial class CatalogBuilder
     /// and a table left in the bundles (<see cref="LeftInBundles"/>), is counted from each Parquet file's footer, all
     /// footers in one read. Counting a view per bundle lists every bundle's file each time: on aging's 170 bundles,
     /// 0.13 s for each of 3,310 checks.</para></remarks>
-    private static List<CatalogCheck> CheckRowCounts(DuckDBConnection con, IReadOnlyList<BundleRef> bundles)
+    /// <param name="added">The rows the build itself added to a copied table (<see cref="AddFilterCounts"/>).</param>
+    private static List<CatalogCheck> CheckRowCounts(DuckDBConnection con, IReadOnlyList<BundleRef> bundles,
+        IReadOnlyDictionary<(string BundleId, string Table), long> added)
     {
         var copied = Query(con, "SELECT table_name FROM information_schema.tables WHERE table_type = 'BASE TABLE'")
             .Select(row => (string)row[0]!).ToHashSet(StringComparer.Ordinal);
@@ -3074,7 +3081,8 @@ public static partial class CatalogBuilder
                 }
                 long? observed;
                 if (copied.Contains(table))
-                    (observed, _) = CountAndExample(con, $"SELECT count(*), NULL FROM \"{table}\" WHERE bundle_id = ?", r.BundleId);
+                    observed = CountAndExample(con, $"SELECT count(*), NULL FROM \"{table}\" WHERE bundle_id = ?", r.BundleId).Count
+                        - added.GetValueOrDefault((r.BundleId, table));
                 else
                     observed = r.TablePath(table) is { } path ? footers.GetValueOrDefault(AsPosix(path)) : 0;
                 checks.Add(new CatalogCheck($"{r.DatasetId}/{table}", "row_count", observed == expected, observed, expected,
