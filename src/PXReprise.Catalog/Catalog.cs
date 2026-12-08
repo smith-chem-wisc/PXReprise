@@ -1520,6 +1520,14 @@ public static partial class CatalogBuilder
         return found;
     }
 
+    /// <summary>The newest of one layer's deliveries that this build can load: written at the version of the layer it carries.</summary>
+    /// <remarks>A build refuses a delivery of another version. While an instance moves between releases its store holds both versions, so
+    /// the newest of all would stop whichever program did not write it. Where none can be loaded, this is the newest, which the build
+    /// then refuses and says why.</remarks>
+    /// <param name="deliveries">The layer's deliveries, oldest first (<see cref="DiscoverStudyBundles"/>); at least one.</param>
+    public static StudyBundleRef NewestDelivery(string layer, IReadOnlyList<StudyBundleRef> deliveries) =>
+        (Tables.Study.ContainsKey(layer) ? deliveries.LastOrDefault(d => d.LayerVersion == SchemaContract.StudyVersion(layer)) : null) ?? deliveries[^1];
+
     /// <summary>Choose at most one study bundle per layer, and load none unless asked.</summary>
     /// <remarks><b>Study bundles are opt-in.</b> A build that names no layer gets the empty study tables it has
     /// had since 0.6.0, which is the honest default: a catalog that silently picked up whichever model results
@@ -1527,7 +1535,7 @@ public static partial class CatalogBuilder
     /// earlier, with nothing in either to say why.</remarks>
     /// <param name="store">The instance's bundle store; study bundles live under its <c>_study/</c> directory.</param>
     /// <param name="pins"><c>{layer: bundle id or unique prefix}</c>.</param>
-    /// <param name="latest">Layers to take the newest delivery of.</param>
+    /// <param name="latest">Layers to take the newest delivery of, as <see cref="NewestDelivery"/> chooses it.</param>
     /// <param name="release">The release this catalog is for. <paramref name="latest"/> is then refused, for
     /// the same reason D11 refuses it for datasets -- a release that can pick up a later re-fit is not a release.</param>
     /// <exception cref="CatalogException">A layer has no delivery, a pin matches none or several, a layer is both
@@ -1560,7 +1568,7 @@ public static partial class CatalogBuilder
                     + "Run `datarepo study` for it first.");
             if (!pins.TryGetValue(layer, out var pin))
             {
-                chosen.Add(candidates[^1]);
+                chosen.Add(NewestDelivery(layer, candidates));
                 continue;
             }
             var matches = candidates.Where(c => c.BundleId.StartsWith(pin, StringComparison.Ordinal)).ToList();
@@ -3216,8 +3224,31 @@ public static partial class CatalogBuilder
                 checks.Add(new CatalogCheck($"{layer}.curated_design_factors: one sample's runs carry the same factor rows",
                     "study-design", split == 0, split, 0, split == 0 ? null : $"e.g. sample {PyStr(example)}"));
             }
+            if (AnnotationsActive) checks.AddRange(CheckEffects(con, r));
         }
         return checks;
+    }
+
+    /// <summary>Whether a delivery's age effects are ones its datasets could have given (G166): the organism is the datasets' own, and no
+    /// fit took more samples than the dataset has assays. Only a table the delivery fills is checked.</summary>
+    /// <remarks>The bound is assays, not samples. One mouse's two extracts are one sample and two values of a paired fit: PXD036532 has 34
+    /// samples and fits of 68.</remarks>
+    private static IEnumerable<CatalogCheck> CheckEffects(DuckDBConnection con, StudyBundleRef delivery)
+    {
+        CatalogCheck Check(string claim, string sql)
+        {
+            var (wrong, example) = CountAndExample(con, sql);
+            return new CatalogCheck($"{delivery.Layer}.{claim}", "study-effect", wrong == 0, wrong, 0, wrong == 0 ? null : $"e.g. {PyStr(example)}");
+        }
+        foreach (var (table, dataset) in new[] { ("age_effects", "dataset_id"), ("age_effect_refusals", "dataset_id"), ("age_effect_meta", "unnest(dataset_ids)") })
+            if (delivery.RowCounts.GetValueOrDefault(table) > 0)
+                yield return Check($"{table}.organism is its datasets' own",
+                    $"SELECT count(*), min(dataset || ' ' || organism) FROM (SELECT DISTINCT {dataset} AS dataset, organism FROM \"{table}\") e "
+                    + "WHERE NOT EXISTS (SELECT 1 FROM samples s WHERE s.dataset_id = e.dataset AND s.organism = e.organism)");
+        if (delivery.RowCounts.GetValueOrDefault("age_effects") > 0)
+            yield return Check("age_effects.n_samples is at most the dataset's assays",
+                "SELECT count(*), min(dataset_id || ' ' || n) FROM (SELECT dataset_id, max(n_samples) AS n FROM age_effects GROUP BY 1) e "
+                + "WHERE n > (SELECT count(*) FROM assays a WHERE a.dataset_id = e.dataset_id)");
     }
 
     /// <summary>The catalog's account of itself: what went in, what came out, and what was checked.</summary>

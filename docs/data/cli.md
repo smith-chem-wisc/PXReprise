@@ -211,7 +211,7 @@ options:
   --store STORE          where bundles live; default is the manifest's store
   --out OUT              catalog to write: a <name>.duckdb file, or a catalog folder (see build); default is <store>/../catalog.duckdb
   --keep N               with a folder --out, keep the newest N catalog files
-  --study-latest LAYER   load a study layer's newest delivery; repeatable. None is loaded unless named
+  --study-latest LAYER   load a study layer's newest delivery of the version this build carries; repeatable. None is loaded unless named
   --title TITLE          the site's name; default from the catalog's instance
   --base-url BASE_URL    where the site will be served, for absolute links and the sitemap
   --data-url DATA_URL    where the bundle store is served; enables downloads and croissant.json
@@ -242,7 +242,7 @@ options:
   --bundle PXD=ID        pin a dataset to one bundle id; repeatable
   --latest               when a dataset has several bundles, take the newest instead of refusing
   --study LAYER=ID       load a study layer's delivery, pinned to one bundle id; repeatable
-  --study-latest LAYER   load a study layer's newest delivery; repeatable, refused with --release
+  --study-latest LAYER   load a study layer's newest delivery of the version this build carries; repeatable, refused with --release
   --release RELEASE      release version this catalog is for; requires every dataset pinned with --bundle
   --overwrite            rebuild a catalog that is current
   -v, --verbose          list every check that ran

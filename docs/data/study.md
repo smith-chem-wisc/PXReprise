@@ -113,7 +113,7 @@ the old one, so a catalog that cited the previous fit still resolves.
 
 ```bash
 datarepo build manifest.yaml --study aging=5c44672424   # pin one delivery
-datarepo build manifest.yaml --study-latest aging       # take the newest
+datarepo build manifest.yaml --study-latest aging       # take the newest it can load
 ```
 
 **Study bundles are opt-in.** A build that names no layer gets the empty study tables it has had
@@ -121,6 +121,10 @@ since 0.6.0. A catalog that silently picked up whichever model results happened 
 would answer a benchmark question differently from one built an hour earlier, with nothing in either
 to say why. When a delivery is on offer and none was loaded, `build` says so and prints the flag
 that would include it.
+
+**A build loads only deliveries of the layer version it carries.** A newer release of datarepo can carry a newer version, and then
+`datarepo study` must be run again with it. `--study-latest` takes the newest delivery of the build's own version, and says when it
+passed over a newer one, so a program and its successor can publish from one store.
 
 `--study-latest` is refused with `--release`, for the reason D11 refuses `--latest` for datasets: a
 release that can pick up a later re-fit is not a release.
@@ -146,6 +150,7 @@ Run on the union and reported in `catalog_checks`, and a failure refuses the bui
 | `study-unique` | no table repeats its own declared key |
 | `study-reference` | `age_effects.dataset_id` and `age_effect_refusals.dataset_id` are datasets the catalog holds; `sample_ages.sample_id` and `curated_sample_characteristics.sample_id` are samples it holds; `curated_run_design.run_id` and `curated_design_factors.run_id` are runs it holds, and every run of `curated_design_factors` is in `curated_run_design`; `clock_features.clock_id` is a clock it holds |
 | `study-design` | every run of one sample (through `assays`) carries the same `curated_design_factors` rows |
+| `study-effect` | each `organism` in `age_effects`, `age_effect_refusals` and `age_effect_meta` is one that its datasets' samples have; no `age_effects.n_samples` is more than the dataset's assays |
 
 An age effect naming a dataset the catalog does not hold is **refused, not dropped**. Section D's
 answer would otherwise come back smaller than the delivery supports, with nothing to say why.

@@ -183,7 +183,7 @@ GROUP BY 1 ORDER BY median_beta;
 ```
 
 **Loading a delivery is opt-in, and it moves the catalog id.** `--study aging=<bundle-id>` pins one;
-`--study-latest aging` takes the newest and is refused with `--release`. A build that names no layer
+`--study-latest aging` takes the newest of the layer version this build carries, and is refused with `--release`. A build that names no layer
 gets the empty tables, and says which deliveries were on offer. A catalog built with age effects and
 one built without them answer 46 benchmark questions differently, so they cannot share an id.
 Loading one also adds `study-unique` and `study-reference` checks, and records the delivery in
