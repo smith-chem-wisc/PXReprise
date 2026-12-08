@@ -50,6 +50,11 @@ public static class SchemaContract
         ("0.0.18", "datasets", "spectral_library_sha256"),
         ("0.0.18", "runs", "source_repository"),
         ("0.0.18", "peptidoforms", "peptide_q_value"),
+        ("0.0.19", "precursors", "quantity_kind"),
+        ("0.0.19", "precursors", "quantity_floor"),
+        ("0.0.19", "precursors", "ms1_quantity"),
+        ("0.0.19", "precursors", "ms1_quantity_kind"),
+        ("0.0.19", "precursors", "ms1_quantity_floor"),
     ];
 
     /// <summary>Every value added to an existing core enum after Python 0.32.0's schema 0.0.13, with the version that
@@ -100,7 +105,7 @@ public static class SchemaContract
 
     /// <summary>The older core schema versions whose bundles and engine artefacts a build serves beside its own (D75's minor
     /// rule). 0.0.17, which PXReprise 1.0.0 to 1.0.3 wrote: 0.0.18 only adds to it (the DIA ingest). 0.0.18, which 1.1.0 wrote:
-    /// 0.0.19 changes descriptions alone.</summary>
+    /// 0.0.19 only adds to it (a DIA quantity's kind and floor) and corrects descriptions.</summary>
     /// <remarks>
     /// <para>A version is listed only when every change from it to <see cref="Tables.SchemaVersion"/> is an addition: a table,
     /// a column that may be NULL, or an enum value. Its bundle then lacks only what was added since. The build reads each column

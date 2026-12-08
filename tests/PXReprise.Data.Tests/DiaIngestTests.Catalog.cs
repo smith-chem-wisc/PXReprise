@@ -123,7 +123,7 @@ public partial class DiaIngestTests
             Assert.That(dda[5], Is.Null, "and has no precursors to count");
         });
 
-        Assert.That(Rows(catalog, "SELECT name, ok FROM catalog_checks WHERE kind = 'dia'").Select(r => (bool)r[1]!), Is.EqualTo(new[] { true, true, true, true }));
+        Assert.That(Rows(catalog, "SELECT name, ok FROM catalog_checks WHERE kind = 'dia'").Select(r => (bool)r[1]!), Is.EqualTo(new[] { true, true, true, true, true }));
         Assert.That(One(Catalog(folder, Dda()), "SELECT count(*) FROM catalog_checks WHERE kind = 'dia'"), Is.Zero, "a catalog with no DIA dataset has no such rows");
     }
 
@@ -134,6 +134,7 @@ public partial class DiaIngestTests
     [TestCase("precursors", "SELECT * FROM {t} WHERE false", "every DIA dataset has some")]
     [TestCase("precursors", "SELECT * REPLACE (CASE WHEN run_id LIKE '%old_1' THEN replace(run_id, 'old_1', 'old_2') ELSE run_id END AS run_id) FROM {t}",
         "quantified only in a run that identified it")]
+    [TestCase("precursors", "SELECT * REPLACE ('NotLooked' AS quantity_kind) FROM {t}", "none where the search says it measured none")]
     [TestCase("datasets", "SELECT * REPLACE ('DDA' AS acquisition) FROM {t}", "a DIA acquisition is read by the DIA rule")]
     [TestCase("datasets", "SELECT * REPLACE ('q_value' AS confidence_rule) FROM {t}", "a DIA acquisition is read by the DIA rule")]
     public void ABundleThatBreaksADiaRuleIsRefused(string table, string select, string check)

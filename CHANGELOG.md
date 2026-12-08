@@ -135,6 +135,14 @@ deposit ingested or re-ingested on this release gets a new bundle id (schema 0.0
   - **The site's protein counts leave it out.** With no parsimony, a peptide counts for every accession it matches.
   - The key is in the bundle id. An entry without it keeps its id. Any other part, and any non-DIA entry, is refused.
     datarepo 1.1.0 and earlier ignore the key and store the groups, so ingest such a deposit on this release.
+- **A DIA search that says what each quantity is can be ingested** (dataRepo G160). MetaMorpheus #3009, in no release yet, writes
+  whether each precursor's quantity was measured, with the floor it was judged against, and an MS1 quantity. Until now the
+  ingest refused such a file.
+  - They are five new columns of `precursors`: `quantity_kind` (`Value`, `BelowFloor` or `NotLooked`), `quantity_floor`,
+    `ms1_quantity`, `ms1_quantity_kind` and `ms1_quantity_floor`. They are NULL for a search by 1.1.16.
+  - The MS1 quantity is not in `quant_values`, so no sum over a DIA dataset's quantities can mix it with the fragment areas.
+  - A quantity that does not fit its kind is refused (QuantProject DEF-DIA-KIND), and a fifth `dia` check re-runs the rule
+    on every catalog.
 - **A DIA dataset's proteins take their gene and species names from the searched databases** where the protein-group table
   names none. Only the members of a protein group had them.
 - **A PTM site's kind of modification** (PXR-R55, Alex's issue). `ptm_sites_by_chemistry` gains `mzlib_category`, the

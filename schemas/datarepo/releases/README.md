@@ -26,7 +26,7 @@ A version is here when a datarepo release carried it:
   `v1.0.0` tag, which is byte for byte its text at `v1.0.3`, by the change that moved the working schema to 0.0.18 (the
   DIA ingest). It is the first version listed in `SchemaContract.ServedOlder`.
 - 0.0.18 was carried by PXReprise 1.1.0 (2026-12-02). It was frozen from its text at the `v1.1.0` tag by the change that
-  moved the working schema to 0.0.19, which changes descriptions alone, so it is listed in `SchemaContract.ServedOlder` too.
+  moved the working schema to 0.0.19, which only adds to it, so it is listed in `SchemaContract.ServedOlder` too.
 
 Each file is the text at the last commit that carried that version number. Where a release tag exists, that text is byte for
 byte the text at the version's last tag: v0.32.0 for 0.0.13, v1.0.0 for 0.0.14, v1.3.6 for 0.0.15, v1.4.5 for 0.0.16 (the

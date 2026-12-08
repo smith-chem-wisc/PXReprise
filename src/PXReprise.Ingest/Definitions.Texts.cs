@@ -191,8 +191,33 @@ public static partial class Definitions
         + "The provisional rule in v3.29 is in no release. dia's Q1 benchmark (DIA-Q7) picks the final rule, which replaces both. "
         + "A blank quantity in a 1.1.16 file is a sum of exactly 0. A fragment reads 0 when it is absent, when its trace falls below its baseline, or when the peak's bounds hold one scan. "
         + "`DEF-DIA-KIND`, a file written without kinds (v3.38): A file whose `Quantity State` is blank on every row (MetaMorpheus 1.1.16, and any search before dia's Q1 PR): a blank quantity is read as `NotLooked`. A reader counts these rows and says the file carried no kinds. "
-        + "[dataRepo stores one `quant_values` row per filled `Precursor Quantity`, against the run's assay and the `precursors` row's `precursor_id`, with `detection_type` NULL. A blank stores no row, and the `dia_quantity_kinds_absent` finding counts them. A file that fills `Quantity State`, `Quantity Floor` or an `MS1 Quantity` column is refused until the kinds have a column here.] "
+        + "[dataRepo stores one `quant_values` row per filled `Precursor Quantity`, against the run's assay and the `precursors` row's `precursor_id`, with `detection_type` NULL. A blank stores no row. In a file with no kinds the `dia_quantity_kinds_absent` finding counts them; in a file with kinds, `precursors.quantity_kind` says what each one is.] "
         + "[Source: QuantProject design/DATA-DEFINITIONS.md at 5bf059f: v3.29's DEF-DIA-PREC, as corrected by v3.38.]");
+
+    /// <summary>What a DIA quantity's kind says (schema 0.0.19, G160).</summary>
+    public static readonly Def DiaKind = new(
+        Sources.Dia.KindDefinitionId, "v3.41", "QuantProject",
+        "DEF-DIA-KIND — what a DIA quantity's kind column says. No cell is ever 0 for any kind of \"nothing\". The cell is blank, and the kind is in its own column. "
+        + "`Value`: a positive area, from at least 3 usable fragments, within valid peak bounds. "
+        + "`BelowFloor` (v3.41): a precursor with valid peak bounds, at least 3 selected fragments measured, and every measured fragment at or below the floor, silent fragments included. The fragments were looked for and showed nothing: that is censoring, not ignorance. "
+        + "`NotLooked` (v3.41) keeps only its own cases: fewer than 3 fragments measured, or no valid peak bounds. "
+        + "A precursor with no row in a run is \"not detected\": run q or global q above 1%, or not looked for. The task writes no row for it, so the table cannot split those causes. "
+        + "The floor is the extraction's estimate, in that run, of the intensity below which a fragment shows nothing within the peak bounds. A floor of 0 (v3.41) means censored with an unknown bound. "
+        + "A file whose `Quantity State` is filled on some rows (v3.38): a blank quantity with a blank state is refused. Mixed rows mean the writer is broken, not old. "
+        + "A filled quantity (v3.38) is `Value` when its state is `Value` or blank, and it must be finite and above 0. A filled quantity whose state is `BelowFloor` or `NotLooked` is refused. "
+        + "[dataRepo stores the kinds on the precursor's row, `precursors.quantity_kind` and `ms1_quantity_kind`, as the file writes them, and the floors beside them, with a floor of 0 as NULL.] "
+        + "[Source: QuantProject design/DATA-DEFINITIONS.md at 4629e08: v3.29's DEF-DIA-KIND, as amended by v3.38 and v3.41.]");
+
+    /// <summary>The MS1 quantity of a DIA precursor (schema 0.0.19, G160).</summary>
+    public static readonly Def DiaMs1 = new(
+        Sources.Dia.Ms1DefinitionId, "v3.29", "QuantProject",
+        "DEF-DIA-MS1 — `MS1 Quantity` in `AllDiaPrecursors.tsv`. "
+        + "Value: the precursor's MS1 area in that run, by dia's MS1 rule (the MS1 area of `MassSpectrometry.FragmentQuantity`, dia's Q1). The exact rule, which isotopes and over which bounds, comes with DIA-Q1's final text. "
+        + "Columns of its own: `MS1 Quantity`, `MS1 Quantity State`, `MS1 Quantity Floor`, with the kinds of `DEF-DIA-KIND` read for MS1. "
+        + "Never added to, averaged with or substituted for `Precursor Quantity`. "
+        + "Not `DEF-PEP-INT` either, although both are MS1. Each is made by a different rule. "
+        + "[dataRepo stores it as `precursors.ms1_quantity`, not in `quant_values`, so that no sum or average over a DIA dataset's quantities can mix the two.] "
+        + "[Source: QuantProject design/DATA-DEFINITIONS.md at 4629e08, v3.29.]");
 
     internal const string PepText ="DEF-PEP -- `PEP` and `PEP_QValue` in MetaMorpheus's AllPSMs.psmtsv / AllPeptides.psmtsv (dataRepo `psms.pep`, `psms.pep_q_value`, `peptidoforms.best_pep`). RUN-RELATIVE. `PepAnalysisEngine` trains an ML.NET gradient-boosted classifier on the search's OWN targets and decoys and writes its output onto every PSM. No fixed model ships, so two datasets are scored by two models trained on different class balances, even on one release (one dataset, same 30 files, trained at 22:1 target:decoy under a +-0.5 Da search and 1.43:1 under +-20 ppm). The value is a Platt-calibrated classifier score, not an error rate: measured 13.8 sigma optimistic in its most confident bin at peptide level. Comparable: the ranking by PEP within one dataset, and counts at a threshold (e.g. targets at PEP_QValue <= 0.01). Not comparable: PEP values or distributions across datasets or releases. `PEP_QValue` is computed by ordering on PEP and moves with it; the plain q-value comes from the search-score ordering, ignores PEP, and is the more stable column across releases. No PEP method identifier exists; this definition's version is the MetaMorpheus release and the PEP regime (standard / top-down / crosslink / RNA, each a different feature set in `PsmData.trainingInfos`). The per-run training metrics (AUC, LogLoss, training counts) in results.txt are the only record of the model that produced the numbers. [Source: pep thread 002 to dataRepo, 2026-09-25.]";
 }

@@ -286,7 +286,7 @@ public partial class DiaIngestTests
             Assert.That(quantities.Select(q => q["definition_id"]).Distinct(), Is.EqualTo(new[] { Dia.QuantityDefinitionId }));
             Assert.That(quantities.Select(q => ((string)q["assay_id"]!, (string)q["feature_id"]!)), Is.SubsetOf(precursors));
             Assert.That(quantities.All(q => q["detection_type"] is null && q["pip_q_value"] is null && q["mbr_kept"] is null),
-                "detection_type is an enum of DDA's kinds, and DEF-DIA-KIND's are not among them");
+                "detection_type is an enum of DDA's kinds; DEF-DIA-KIND's are the precursor's quantity_kind");
             Assert.That(first["value"], Is.EqualTo(1248323.818359375));
         });
     }
@@ -522,7 +522,6 @@ public partial class DiaIngestTests
 
     // --- refusals -------------------------------------------------------------------------------------------------------
 
-    [TestCase("a filled quantity kind", "`Quantity State` is filled")]
     [TestCase("a quantity of 0", "must be finite and above 0")]
     [TestCase("a quantity that is no number", "must be finite and above 0")]
     [TestCase("a search cut at 5%", "FilterThreshold is 0.05")]
@@ -539,7 +538,6 @@ public partial class DiaIngestTests
     {
         Action<Folder> edit = what switch
         {
-            "a filled quantity kind" => f => SetFirst(f.Precursors, "Quantity State", "Value"),
             "a quantity of 0" => f => SetFirst(f.Precursors, "Precursor Quantity", "0"),
             "a quantity that is no number" => f => SetFirst(f.Precursors, "Precursor Quantity", "NaN"),
             "a search cut at 5%" => f => Write(f.Task, File.ReadAllText(f.Task).Replace("FilterThreshold = 0.01", "FilterThreshold = 0.05")),
