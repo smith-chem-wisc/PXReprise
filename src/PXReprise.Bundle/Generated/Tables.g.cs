@@ -219,6 +219,11 @@ public static partial class Tables
             new ColumnSpec("apex_irt", ColumnType.Float64, IsList: false, Nullable: true),
             new ColumnSpec("apex_rt_min", ColumnType.Float64, IsList: false, Nullable: true),
             new ColumnSpec("apex_scan", ColumnType.Int64, IsList: false, Nullable: true),
+            new ColumnSpec("quantity_kind", ColumnType.String, IsList: false, Nullable: true),
+            new ColumnSpec("quantity_floor", ColumnType.Float64, IsList: false, Nullable: true),
+            new ColumnSpec("ms1_quantity", ColumnType.Float64, IsList: false, Nullable: true),
+            new ColumnSpec("ms1_quantity_kind", ColumnType.String, IsList: false, Nullable: true),
+            new ColumnSpec("ms1_quantity_floor", ColumnType.Float64, IsList: false, Nullable: true),
         ]),
         new TableSpec("protein_groups", "ProteinGroup",
         [

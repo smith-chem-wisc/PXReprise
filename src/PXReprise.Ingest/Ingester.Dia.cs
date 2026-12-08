@@ -294,6 +294,9 @@ public static partial class Ingester
         var used = c.Metrics.Select(m => (string)m["definition_id"]!)
             .Concat(quantValues.Select(q => (string)q["definition_id"]!))
             .ToHashSet(StringComparer.Ordinal);
+        // `precursors` cites these two by name, in its column descriptions: a quantity's kind and the MS1 quantity are its columns.
+        if (reading.QuantityKinds.Count + reading.Ms1QuantityKinds.Count > 0) used.Add(Dia.KindDefinitionId);
+        if (precursors.Any(p => p["ms1_quantity"] is not null)) used.Add(Dia.Ms1DefinitionId);
         writer.Add("definitions", Definitions.Rows(used));
 
         writer.Notes["instance"] = c.Manifest.Instance;
@@ -326,7 +329,7 @@ public static partial class Ingester
             },
         };
         writer.Notes["occupancy"] = new OrderedDictionary<string, object?> { ["read"] = false, ["reason"] = "DIA: MetaMorpheus's DIA writer only (D79)" };
-        writer.Notes["dia"] = new OrderedDictionary<string, object?>
+        var diaNotes = new OrderedDictionary<string, object?>
         {
             ["rule"] = Dia.RuleName,
             ["filter_threshold"] = threshold,
@@ -335,11 +338,14 @@ public static partial class Ingester
             ["peptide_rows"] = reading.PeptideRows,
             ["quantities"] = (long)quantValues.Count,
             ["blank_quantities"] = reading.BlankQuantities,
-            ["quantity_kinds"] = "none in the file: a blank quantity reads NotLooked (QuantProject DEF-DIA-KIND v3.38)",
+            ["quantity_kinds"] = reading.QuantityKinds.Count > 0 ? Counts(reading.QuantityKinds)
+                : "none in the file: a blank quantity reads NotLooked (QuantProject DEF-DIA-KIND v3.38)",
             ["colliding_quantities"] = reading.CollidingQuantities,
             ["table_notes"] = reading.Notes.Cast<object?>().ToList(),
             ["library"] = libraryNote,
         };
+        if (reading.Ms1QuantityKinds.Count > 0) diaNotes["ms1_quantity_kinds"] = Counts(reading.Ms1QuantityKinds);
+        writer.Notes["dia"] = diaNotes;
         writer.Notes["reconciliation"] = checks.Select(x => x.AsDict()).ToList();
         writer.Notes["collapsed_duplicates"] = collapsed.Select(x => new OrderedDictionary<string, object?>
         {
@@ -354,6 +360,13 @@ public static partial class Ingester
         return new IngestResult(
             datasetId, output, writer.BundleId, rowCounts, checks.Select(x => x.AsDict()).ToList(), findings,
             new Dictionary<string, long>(c.Proforma.Unresolved), new Dictionary<string, long>(c.RunNames.Unmatched), skippedWrite);
+    }
+
+    private static OrderedDictionary<string, object?> Counts(SortedDictionary<string, long> counts)
+    {
+        var note = new OrderedDictionary<string, object?>();
+        foreach (var (key, n) in counts) note[key] = n;
+        return note;
     }
 
     private static IEnumerable<IReadOnlyDictionary<string, object?>> Inputs(IReadOnlyDictionary<string, object?> provenance) =>
@@ -429,10 +442,11 @@ public static partial class Ingester
     /// could not be stored.</summary>
     private static IEnumerable<Row> DiaFindings(Dia.Reading reading, string datasetId)
     {
-        yield return Finding(datasetId, "dia_quantity_kinds_absent", "info",
-            $"{Dia.PrecursorFile} carries no quantity kinds: `Quantity State` is blank on every row, as MetaMorpheus 1.1.16 writes it. "
-            + $"So its {reading.BlankQuantities} blank `Precursor Quantity` cell(s) are read as NotLooked (QuantProject DEF-DIA-KIND v3.38) and store no "
-            + "row in `quant_values`, as an unmeasured LFQ intensity stores none. Such a file cannot tell a precursor below the floor from one not looked for.");
+        if (reading.QuantityKinds.Count == 0)
+            yield return Finding(datasetId, "dia_quantity_kinds_absent", "info",
+                $"{Dia.PrecursorFile} carries no quantity kinds: `Quantity State` is blank on every row, as MetaMorpheus 1.1.16 writes it. "
+                + $"So its {reading.BlankQuantities} blank `Precursor Quantity` cell(s) are read as NotLooked (QuantProject DEF-DIA-KIND v3.38) and store no "
+                + "row in `quant_values`, as an unmeasured LFQ intensity stores none. Such a file cannot tell a precursor below the floor from one not looked for.");
         if (reading.BlankAccessionRows > 0)
             yield return Finding(datasetId, "dia_precursors_without_accession", "info",
                 $"{reading.BlankAccessionRows} precursor row(s) ({reading.BlankAccessionPrecursors.Count} precursor(s)) name no protein: their library "

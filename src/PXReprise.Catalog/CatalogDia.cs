@@ -45,7 +45,8 @@ public static partial class CatalogBuilder
         + "peptides read `peptidoforms_1pct`. The search quantifies precursors only: there is no peptide or protein-group quantity "
         + "for a DIA dataset. A precursor's quantity in a run is `quant_values` (`feature_type = 'precursor'`, `feature_id "
         + "= precursor_id`, on that run's assay): a sum of fragment areas, on `quant_scale` `dia_fragment_area`, never pooled with "
-        + "a DDA intensity. A precursor with no row in a run was not identified there, which is not a quantity of 0.";
+        + "a DDA intensity. A row with no quantity was identified and not measured, and `quantity_kind` says why where the search wrote "
+        + "it. A precursor with no row in a run was not identified there. Neither is a quantity of 0.";
 
     /// <summary>What a NULL protein-group count means, for each description of one.</summary>
     internal const string NoProteinGroupsDoc =
@@ -89,6 +90,13 @@ public static partial class CatalogBuilder
                 + "LEFT JOIN assays a ON a.dataset_id = q.dataset_id AND a.assay_id = q.assay_id "
                 + $"WHERE q.feature_type = 'precursor' AND q.dataset_id {these}) s WHERE NOT EXISTS (SELECT 1 FROM precursors p "
                 + "WHERE p.dataset_id = s.dataset_id AND p.precursor_id = s.feature_id AND p.run_id = s.run_id)"),
+            // Two engine names can be one precursor in one run, and one of them may have no quantity: either may be the measured one.
+            Check("quant_values (precursor): none where the search says it measured none",
+                "SELECT count(*), min(s.feature_id) FROM (SELECT q.dataset_id, q.feature_id, a.run_id FROM quant_values q "
+                + "JOIN assays a ON a.dataset_id = q.dataset_id AND a.assay_id = q.assay_id "
+                + $"WHERE q.feature_type = 'precursor' AND q.dataset_id {these}) s JOIN (SELECT dataset_id, precursor_id, run_id FROM precursors "
+                + $"WHERE dataset_id {these} GROUP BY ALL HAVING bool_and(quantity_kind IS NOT NULL AND quantity_kind <> '{Dia.MeasuredKind}')) p "
+                + "ON p.dataset_id = s.dataset_id AND p.precursor_id = s.feature_id AND p.run_id = s.run_id"),
         ];
     }
 }

@@ -23,7 +23,7 @@ Generic core schema for an AI-ready repository of reanalyzed public proteomics d
 | [Psm](#psm) | One peptide-spectrum match. |
 | [Peptidoform](#peptidoform) | One peptidoform in one dataset (best evidence across runs). |
 | [PeptidoformIon](#peptidoformion) | The fragment ions matched by a peptidoform's best spectrum, as MetaMorpheus's AllPeptides.psmtsv writes them (schema 0.0.17; D53, PXR-R44). One row per AllPeptides.psmtsv row that is a target (`T` or `ET`) and passes the dataset's `confidence_rule`, at or below 0.01, so the peptidoforms here are those `peptidoforms_1pct` holds. Contaminant rows are left out, as `peptidoforms_1pct` leaves them out (the user, 2026-11-11). Two engine names can resolve to one ProForma, so one peptidoform can have several rows: the key is (`peptidoform_id`, `full_sequence`). An ambiguous row (`full_sequence` naming several options joined by `\|`, 138 rows on aging's store) is kept: MetaMorpheus writes the ions it matched to the first option (`SpectralMatch.cs`, "the ions matched to the best peptide option"), which is the one `peptidoform_id` names. The six `matched_ion_*` cells are VERBATIM, never parsed or reordered: one bracketed, `, `-separated list per product type, the lists joined by `;`. A dataset with no row passing its rule has no rows here, and that is not missing data; a bundle whose search left no AllPeptides.psmtsv has none either, and a `peptidoform_ions_not_read` finding says so. |
-| [Precursor](#precursor) | One precursor (a peptidoform at one charge) identified in one run of a DIA library search, as MetaMorpheus's AllDiaPrecursors.tsv writes it (schema 0.0.18). The search writes a row only for a target or contaminant whose run q-value and global q-value both pass its `dia_q_value` rule, so every row here passes; a precursor with no row in a run was not identified there (QuantProject DEF-DIA-PREC). The key is (`precursor_id`, `run_id`, `full_sequence`): two engine names can resolve to one ProForma. A DDA dataset has no rows here. The search's per-run quantity is in `quant_values` (`feature_type = precursor`). |
+| [Precursor](#precursor) | One precursor (a peptidoform at one charge) identified in one run of a DIA library search, as MetaMorpheus's AllDiaPrecursors.tsv writes it (schema 0.0.18). The search writes a row only for a target or contaminant whose run q-value and global q-value both pass its `dia_q_value` rule, so every row here passes; a precursor with no row in a run was not identified there (QuantProject DEF-DIA-PREC). The key is (`precursor_id`, `run_id`, `full_sequence`): two engine names can resolve to one ProForma. A DDA dataset has no rows here. The search's per-run quantity is in `quant_values` (`feature_type = precursor`), and `quantity_kind` says why a row has none (schema 0.0.19). |
 | [ProteinGroup](#proteingroup) | One protein group in one dataset. |
 | [Protein](#protein) | One UniProt entry (isoforms are separate rows). |
 | [PtmSite](#ptmsite) | One modified residue on one protein in one dataset, from PSM evidence. In a DIA dataset (schema 0.0.18) the evidence is the passing precursors instead (`precursors`), and a site sits where the spectral library's entry put it: the search does not localize. There `n_psms` and `best_ambiguity_level` are NULL, and `best_q_value` is the lowest global precursor q-value. |
@@ -359,7 +359,7 @@ The fragment ions matched by a peptidoform's best spectrum, as MetaMorpheus's Al
 
 ## Precursor
 
-One precursor (a peptidoform at one charge) identified in one run of a DIA library search, as MetaMorpheus's AllDiaPrecursors.tsv writes it (schema 0.0.18). The search writes a row only for a target or contaminant whose run q-value and global q-value both pass its `dia_q_value` rule, so every row here passes; a precursor with no row in a run was not identified there (QuantProject DEF-DIA-PREC). The key is (`precursor_id`, `run_id`, `full_sequence`): two engine names can resolve to one ProForma. A DDA dataset has no rows here. The search's per-run quantity is in `quant_values` (`feature_type = precursor`).
+One precursor (a peptidoform at one charge) identified in one run of a DIA library search, as MetaMorpheus's AllDiaPrecursors.tsv writes it (schema 0.0.18). The search writes a row only for a target or contaminant whose run q-value and global q-value both pass its `dia_q_value` rule, so every row here passes; a precursor with no row in a run was not identified there (QuantProject DEF-DIA-PREC). The key is (`precursor_id`, `run_id`, `full_sequence`): two engine names can resolve to one ProForma. A DDA dataset has no rows here. The search's per-run quantity is in `quant_values` (`feature_type = precursor`), and `quantity_kind` says why a row has none (schema 0.0.19).
 
 | Column | Type | Req | Meaning |
 |---|---|---|---|
@@ -380,6 +380,11 @@ One precursor (a peptidoform at one charge) identified in one run of a DIA libra
 | `apex_irt` | `float` |  | `ApexIrt`: the apex of its elution peak in this run, on the iRT scale. |
 | `apex_rt_min` | `float` |  | `ApexRtMin`: the apex in this run, in minutes. |
 | `apex_scan` | `integer` |  | `ApexScanNumber`: the scan at the apex in this run. |
+| `quantity_kind` | [DiaQuantityKind](#diaquantitykind) |  | `Quantity State`: what the search says of this precursor's quantity in this run (QuantProject DEF-DIA-KIND). Only a `Value` has a row in `quant_values`. NULL when the search wrote no kinds, as MetaMorpheus 1.1.16 does (the `dia_quantity_kinds_absent` finding); a precursor with no quantity then reads as `NotLooked`. Added in schema 0.0.19. |
+| `quantity_floor` | `float` |  | `Quantity Floor`: the area at or below which the search calls one fragment silent, in the quantity's units. On a `BelowFloor` row every measured fragment was at or below it, so it bounds each fragment and not their sum. NULL when the floor is not known; a search that sets no floor writes 0, which means the same (QuantProject v3.41), so a 0 is stored as NULL. Added in schema 0.0.19. (range 0..None) |
+| `ms1_quantity` | `float` |  | `MS1 Quantity`: the precursor's MS1 area in this run (QuantProject DEF-DIA-MS1). Arbitrary units, on a scale of its own: never add it to, average it with or use it in place of the fragment-area quantity in `quant_values`, and never pool it with a DDA intensity. NULL when the search wrote none (`ms1_quantity_kind`). Added in schema 0.0.19. (range 0..None) |
+| `ms1_quantity_kind` | [DiaQuantityKind](#diaquantitykind) |  | `MS1 Quantity State`: `quantity_kind`'s vocabulary, for the MS1 area, which is one trace rather than several fragments. The two kinds often differ. NULL when the search wrote no MS1 kinds. Added in schema 0.0.19. |
+| `ms1_quantity_floor` | `float` |  | `MS1 Quantity Floor`: as `quantity_floor`, for the MS1 area. Added in schema 0.0.19. (range 0..None) |
 
 ## ProteinGroup
 
@@ -505,7 +510,7 @@ QPX view: `feature` (table-level; column mapping not yet verified).
 | `feature_type` | [FeatureType](#featuretype) | yes | Which table feature_id points into. |
 | `feature_id` | `string` | yes | ID in the table named by feature_type. |
 | `value` | `float` |  | The quantity, IN THE UNITS OF ITS `definition_id` AND IN NO OTHER. This column holds several incommensurable quantities at once -- on aging's catalog, FlashLFQ intensities (median 1.2e6) and spectral counts (median 3) sit in the same column, separable only by `definition_id`. Always group or filter by `definition_id`; a median, sum or ratio taken across the bare column mixes units and is meaningless. An agent that did exactly that reported a spurious million-fold protein difference between two of aging's datasets, which is the grain rule (U8) broken inside a single column rather than between tables. Absent row or NA when not measured, never 0. A stored 0 is a measured zero and appears only for a definition that says so -- a spectral count (QuantProject:DEF-PROT-SPC); an intensity is never stored as 0. Count detections with `value > 0`, not by counting rows. |
-| `detection_type` | [DetectionType](#detectiontype) |  | How the value was obtained: MS/MS or match-between-runs. NULL for a DIA precursor quantity: a DIA search has no match-between-runs, and the kind QuantProject's DEF-DIA-KIND gives a DIA quantity (`Value`, `BelowFloor`, `NotLooked`) is not this vocabulary. MetaMorpheus 1.1.16 writes no kind, and the ingest refuses a file that does until the kinds have a column of their own (schema 0.0.18). |
+| `detection_type` | [DetectionType](#detectiontype) |  | How the value was obtained: MS/MS or match-between-runs. NULL for a DIA precursor quantity: a DIA search has no match-between-runs, and the kind QuantProject's DEF-DIA-KIND gives a DIA quantity is in `precursors.quantity_kind` (schema 0.0.19). |
 | `pip_q_value` | `float` |  | FlashLFQ MBR peak q (PIP Q-Value). (range 0..1) |
 | `mbr_kept` | `boolean` |  | Passes the producer's MBR filter (QuantProject DEF-MBR-KEPT). |
 | `definition_id` | [Definition](#definition) | yes | e.g. apex intensity (aging D13). |
@@ -927,6 +932,16 @@ How a quantity was obtained.
 | `MBR` |  |
 | `imputed` | Never produced by dataRepo; allowed only if a producer writes it and marks it. |
 | `not_detected` |  |
+
+### DiaQuantityKind
+
+What a DIA search says of a precursor's quantity in a run that identified it (QuantProject DEF-DIA-KIND v3.41). The values are MetaMorpheus's own, stored as it writes them. A precursor that the run did not identify has no row at all.
+
+| Value | Meaning |
+|---|---|
+| `Value` | Measured: at least three fragments were measured, one or more of them above the floor. The quantity is their summed area. |
+| `BelowFloor` | Looked for, and too little to measure: at least three fragments were measured in valid peak bounds, and every one was at or below the floor. CENSORED low, never a quantity of 0. |
+| `NotLooked` | Not measured: fewer than three fragments could be measured, or the peak had no valid bounds. It says nothing about how much was there. |
 
 ### FeatureType
 

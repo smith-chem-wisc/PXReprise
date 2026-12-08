@@ -104,11 +104,12 @@ text and `notch_ambiguous` the conclusion. A catalog built before format 13 has 
 **A DIA dataset has no PSMs** (catalog format 19). Its `n_psms_1pct` and `n_psms_all` are NULL, and `n_precursors_1pct`
 counts its target precursors, each once however many runs found it. Its `quant_scale` is `dia_fragment_area`: a DIA
 quantity is a sum of MS2 fragment areas, and is never pooled with a DDA intensity. Where a DIA dataset is served, the
-build runs four `dia` checks, and refuses the catalog if one fails:
+build runs five `dia` checks, and refuses the catalog if one fails:
 - a DIA acquisition is read by the DIA rule, and no other is;
 - every DIA dataset has precursors;
 - every precursor passes both q-values;
-- every precursor quantity is in a run that identified the precursor.
+- every precursor quantity is in a run that identified the precursor;
+- no precursor has a quantity in a run where the search says that it measured none.
 
 **A DIA dataset may have no protein groups:** its operator left them out, or its search wrote none. Then
 `dataset_overview.n_protein_groups_1pct` and its `protein_datasets.n_protein_groups` are NULL. A 0 would say that no protein

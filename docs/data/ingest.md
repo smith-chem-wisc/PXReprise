@@ -302,8 +302,8 @@ tables, one column per file and channel. When the search wrote them:
 - The isobaric reader's version is declared into each isobaric bundle's id (`isobaric_reader`), so a change to it moves
   isobaric bundles alone. `bundle.json`'s `isobaric` block counts what each table gave and left out.
 
-**A DIA library search** (schema 0.0.18, ingest path `cs-1.6.0`; G158 (b), D79). MetaMorpheus 1.1.16's
-`DiaLibrarySearch` task writes `AllDiaPrecursors.tsv`, `AllDiaPeptides.tsv` and `AllDiaProteinGroups.tsv`, and no PSMs.
+**A DIA library search** (schema 0.0.18, ingest path `cs-1.6.0`; G158 (b), D79). MetaMorpheus's
+`DiaLibrarySearch` task, from 1.1.16, writes `AllDiaPrecursors.tsv`, `AllDiaPeptides.tsv` and `AllDiaProteinGroups.tsv`, and no PSMs.
 The bundle has label-free's shape: peptidoforms, protein groups, proteins and sites as a DDA bundle has them. Its per-run
 quantity sits on a precursor where label-free's sits on a peptidoform.
 
@@ -318,13 +318,18 @@ quantity sits on a precursor where label-free's sits on a peptidoform.
   - `protein_accessions` is NULL where the library entry named no protein (`dia_precursors_without_accession`).
 - **`quant_values` holds one `DEF-DIA-PREC` value per filled `Precursor Quantity`**, as `feature_type` `precursor` on the
   run's assay.
-  - 1.1.16 writes no quantity kind, floor or MS1 quantity, so a blank is read as `NotLooked` (`DEF-DIA-KIND`) and stores
-    no row, as an unmeasured label-free intensity stores none. `dia_quantity_kinds_absent` counts the blanks.
-  - A file that fills `Quantity State`, `Quantity Floor` or an MS1 column is refused: this schema has no column for
-    them, and storing the file without them would drop what it says.
+  - A blank stores no row, as an unmeasured label-free intensity stores none.
   - A filled quantity that is not finite and above 0 is refused.
-  - `detection_type`, `pip_q_value` and `mbr_kept` are NULL. They name DDA's kinds, and `DEF-DIA-KIND`'s are not
-    among them.
+  - `detection_type`, `pip_q_value` and `mbr_kept` are NULL. They name DDA's kinds.
+- **What each quantity is, where the search says it** (schema 0.0.19; MetaMorpheus #3009, unreleased):
+  - `precursors.quantity_kind` is the file's `Quantity State`, word for word: `Value`, `BelowFloor` or `NotLooked`
+    (`DEF-DIA-KIND`). `quantity_floor` is its `Quantity Floor`. A floor of 0 means the floor is not known, so it is NULL.
+  - `ms1_quantity`, `ms1_quantity_kind` and `ms1_quantity_floor` are the MS1 columns (`DEF-DIA-MS1`). They stay out of
+    `quant_values`, so a sum over a DIA dataset's quantities cannot mix MS1 areas with fragment areas.
+  - **Refused:** a kind with another name; a quantity without `Value`, or `Value` without a quantity; a floor that is not a
+    finite number, 0 or more; and, in a file that carries kinds, a row with neither a quantity nor a kind.
+  - 1.1.16 writes none of these, so they are NULL and a blank quantity reads as `NotLooked`. `dia_quantity_kinds_absent`
+    counts the blanks.
 - **`peptidoforms` come from both tables:** every passing precursor, and every row of `AllDiaPeptides.tsv`.
   - `best_q_value` is the lowest global precursor q-value.
   - `peptide_q_value` is the peptide table's `QValue_Peptide_Global`, NULL for a peptidoform with no peptide row.
