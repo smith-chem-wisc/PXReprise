@@ -147,6 +147,8 @@ deposit ingested or re-ingested on this release gets a new bundle id (schema 0.0
   - a search for `phosphorylation` also finds the sites that UniProt names `Phosphoserine`, which are most of them;
   - the `isobaric_channels_not_in_sdrf` finding names the channels it counts, not every channel;
   - the hint on a failed query is about what failed;
+  - `differential_results.log2_effect` says which way it points: with young over aged, a protein that rises with age is below 0;
+  - an answer from a working catalog no longer says both that its `catalog_id` is the whole citation and to cite a release;
   - a DIA dataset has a finding that says its quantities are of precursors alone (`dia_precursor_quantities_only`).
 - **Fixed: a search by MetaMorpheus 1.1.15 or later had no PSM, peptide or protein-group count and no ID rate in `metrics`**
   (PXR-R84). Such a search counts by its own identification filter, which v1 of those definitions does not describe. The build now
