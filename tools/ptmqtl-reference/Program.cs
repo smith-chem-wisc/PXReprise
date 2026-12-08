@@ -1,5 +1,5 @@
-// G37, G62: the ptmqtl.* reference case, v3. Builds a small synthetic catalog slice (inputs/), then applies
-// design/DEFINITIONS.md (DEF-PTM-PAIR v3, DEF-SITE-TRAIT v2) using mzLib calls only, and writes the rows the engine must
+// G37, G62: the ptmqtl.* reference case, v5. Builds a small synthetic catalog slice (inputs/), then applies
+// design/DEFINITIONS.md (DEF-PTM-PAIR v4, DEF-SITE-TRAIT v2) using mzLib calls only, and writes the rows the engine must
 // reproduce (expected/). Every rule the definitions state is exercised once:
 //   S2 categories in (Common Biological, UniProt, Trypsin Digested) and out (Common Variable, the exclusion list,
 //      AspN Digested on D); S3 an enriched deposit gives P rows only; S4 two fractions combined, two injections kept;
@@ -13,6 +13,9 @@
 //     with its runs' depth.
 //   - D78's depth null (D83) runs on each deposit's type A and labels it; a labelled deposit's type A rows, and a pooled
 //     row with one behind it, carry the depth_like flag. expected/depth_null.tsv holds the null's counts.
+// v5 adds the fewest spectra a modification must be seen in (D96; v4 is the open site-trait change, smith #65):
+//   - P5 S23 is seen modified in 2 spectra of D1, so it is in none of D1's type A pairs, and in 3 of D2, so it is in D2's.
+//   - P6 S33 is seen modified in 3 spectra of D1, so it is in D1's. Every other cell seen modified holds 2 spectra.
 // Reference cases v1 and v2 were built by this program in ptmQtl, at 1ff86a2.
 // usage: dotnet run -c Release --project tools/ptmqtl-reference -- <out_dir>
 // (moved here from ptmQtl's tools/ReferenceCase, 2026-11-23)
@@ -24,7 +27,7 @@ string outDir = args[0];
 Directory.CreateDirectory(Path.Combine(outDir, "inputs"));
 Directory.CreateDirectory(Path.Combine(outDir, "expected"));
 string F(double v) => double.IsNaN(v) ? "" : v.ToString("R", inv);
-const string PairDefinition = "ptmQtl:DEF-PTM-PAIR v3", TraitDefinition = "ptmQtl:DEF-SITE-TRAIT v2";
+const string PairDefinition = "ptmQtl:DEF-PTM-PAIR v4", TraitDefinition = "ptmQtl:DEF-SITE-TRAIT v2";
 
 const string Ph = "Common Biological:Phosphorylation on S", GG = "Trypsin Digested:GG (Ubiquitination Site) on K",
     PhU = "UniProt:Phosphoserine on S", Ac = "UniProt:N-acetylalanine on A", Formyl = "Common Biological:Formylation on K",
@@ -97,6 +100,17 @@ foreach (var (ds, run, _, _, _) in runs)
     if (!p3Ceiling) Add("AGVKR", "P3", 2, .5 * T * (1 - d), 'M');
     Add($"AD[{Sumo}]K", "P4", 7, .05 * T);                              // S2: AspN Digested on D, refused (mzLib #1431)
     Add("ADK", "P4", 7, .95 * T);
+    bool p5 = run is "S2" or "S9" or "R2" or "R6" or "R10", p6 = run is "S2" or "S6" or "S10";   // D96: one spectrum each
+    if (ds is "D1" or "D2")
+    {
+        if (p5) Add($"GGS[{Ph}]AAK", "P5", 21, .10 * T);
+        Add("GGSAAK", "P5", 21, (p5 ? .90 : 1) * T);
+    }
+    if (ds == "D1")
+    {
+        if (p6) Add($"TTS[{Ph}]VVK", "P6", 31, .10 * T);
+        Add("TTSVVK", "P6", 31, (p6 ? .90 : 1) * T);
+    }
 }
 
 // Stored occupancy (stand-in for MetaMorpheus's IntensityOccupancy_ cells): per raw run, every site, named as the
@@ -106,6 +120,7 @@ static double Sig4(double v) => v == 0 ? 0 : Math.Round(v, 3 - (int)Math.Floor(M
 string Idm(string mod) => mod[(mod.IndexOf(':') + 1)..];
 bool WritesCoveredZero(string ds) => Version.Parse(release[ds]) >= new Version(1, 1, 13);
 string State(OccupancyState s) => s switch { OccupancyState.CountOnly => "count_only", OccupancyState.NotDetected => "covered_zero", _ => s.ToString().ToLowerInvariant() };
+long ModifiedPsms(SiteRunOccupancy c) => c.State == OccupancyState.NotDetected ? 0 : c.Site.ProteinAccession is "P5" or "P6" ? 1 : 2;
 var stored = new List<(string ds, SiteRunOccupancy cell)>();
 foreach (var g in obs.GroupBy(x => x.ds))
     foreach (var c in SiteOccupancyCalculator.Calculate(g.Select(x => x.o)))
@@ -113,9 +128,9 @@ foreach (var g in obs.GroupBy(x => x.ds))
             stored.Add((g.Key, c));
 using (var w = new StreamWriter(Path.Combine(outDir, "inputs", "occupancy.tsv")))
 {
-    w.WriteLine("dataset\trun\tprotein\tposition\tresidue\tsite_type\tmodification\tstate\tfraction\tintensity_modified\tintensity_total\tunmodified_quantified");
+    w.WriteLine("dataset\trun\tprotein\tposition\tresidue\tsite_type\tmodification\tstate\tfraction\tintensity_modified\tintensity_total\tunmodified_quantified\tn_modified_psms");
     foreach (var (ds, c) in stored)
-        w.WriteLine($"{ds}\t{c.Run}\t{c.Site.ProteinAccession}\t{c.Site.Position}\t{c.Site.Residue}\t{(c.Site.ProteinAccession == "P3" && c.Site.Position == 2 ? "protein_n_term" : "residue")}\t{Idm(c.Site.Modification)}\t{State(c.State)}\t{F(Math.Round(c.Fraction, 4))}\t{F(Sig4(c.ModifiedIntensity))}\t{F(Sig4(c.CoveringIntensity))}\t{c.UnmodifiedQuantified}");
+        w.WriteLine($"{ds}\t{c.Run}\t{c.Site.ProteinAccession}\t{c.Site.Position}\t{c.Site.Residue}\t{(c.Site.ProteinAccession == "P3" && c.Site.Position == 2 ? "protein_n_term" : "residue")}\t{Idm(c.Site.Modification)}\t{State(c.State)}\t{F(Math.Round(c.Fraction, 4))}\t{F(Sig4(c.ModifiedIntensity))}\t{F(Sig4(c.CoveringIntensity))}\t{c.UnmodifiedQuantified}\t{ModifiedPsms(c)}");
 }
 using (var w = new StreamWriter(Path.Combine(outDir, "inputs", "observations.tsv")))
 {
@@ -179,16 +194,17 @@ var readBack = File.ReadLines(Path.Combine(outDir, "inputs", "occupancy.tsv")).S
         "covered_zero" => OccupancyState.NotDetected, var other => throw new InvalidDataException(other) };
     var site = new ModificationSite(f[2], int.Parse(f[3], inv), f[4][0], $"{categoryOf[f[6]]}:{f[6]}");
     double D(string v) => v.Length == 0 ? double.NaN : double.Parse(v, inv);
-    return (ds: f[0], covered: f[7] == "covered_zero", cell: new SiteRunOccupancy(site, f[1], state, D(f[9]), D(f[10]), bool.Parse(f[11]))
+    return (ds: f[0], covered: f[7] == "covered_zero", psms: long.Parse(f[12], inv), cell: new SiteRunOccupancy(site, f[1], state, D(f[9]), D(f[10]), bool.Parse(f[11]))
         { ReportedFraction = state == OccupancyState.Quantified ? D(f[8]) : null });
 }).Where(x => Biological(x.cell.Site.Modification)).ToList();
 
-// Type A's cells (v3, S1): the stored ones, a stored covered-zero a bound; up to 1.1.12 the engine's covered-zeros where
+// Type A's cells. D96: a site seen modified in fewer than 3 of the deposit's spectra is left out. Then (v3, S1): the stored
+// ones, a stored covered-zero a bound; up to 1.1.12 the engine's covered-zeros where
 // nothing is stored; every count-only cell with the engine's peptidoform counts. Matched on accession, position and
 // IdWithMotif. Per run, before S4 combines fractions.
 List<SiteRunOccupancy> TypeACells(string ds)
 {
-    var cells = readBack.Where(x => x.ds == ds).Select(x => x.cell).ToList();
+    var cells = readBack.Where(x => x.ds == ds).GroupBy(x => x.cell.Site).Where(g => g.Sum(x => x.psms) >= 3).SelectMany(g => g).Select(x => x.cell).ToList();
     var siteOf = cells.Select(c => c.Site).Distinct().ToDictionary(s => (s.ProteinAccession, s.Position, Idm(s.Modification)));
     var storedAt = cells.Select(c => (c.Site, c.Run)).ToHashSet();
     var counts = new Dictionary<(ModificationSite, string), (int?, int?)>();
