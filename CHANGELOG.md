@@ -124,6 +124,9 @@ deposit ingested or re-ingested on this release gets a new bundle id (schema 0.0
 - **A PTM site's kind of modification** (PXR-R55, Alex's issue). `ptm_sites_by_chemistry` gains `mzlib_category`, the
   category MetaMorpheus wrote the modification under, the list `mzlib_categories`, and `sequence_window`. The build reads
   the category from what each bundle already holds, into `modification_categories`.
+- **Statistics from the next mzLib can be registered.** mzLib #1632 adds three columns to `DifferentialResults.tsv` that describe a
+  slope's covariate (`n_covariate_values`, `covariate_min`, `covariate_max`), and `differential.register` refused any file but
+  1.0.601's. It now reads both. `differential_results` has the three columns, NULL for a stage registered without them.
 - **Fixed: a search on MetaMorpheus's PEP filter was flagged `unexplained`** in `catalog_reconciliation`, and named in
   `catalog_bundles.reconciliation_failed`, though its counts agree with its producer. The build recounted its PSMs on the
   q-value rule. All 18 such deposits on aging's catalog read so. They agree from the next rebuild.

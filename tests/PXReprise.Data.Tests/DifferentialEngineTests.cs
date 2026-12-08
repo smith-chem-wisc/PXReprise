@@ -275,6 +275,88 @@ public class DifferentialEngineTests
         Assert.That(() => Register(bundle, header), Throws.TypeOf<RunnerException>().With.Message.Contains("not known: new_column"));
     }
 
+    private static readonly string[] CovariateColumns = ["n_covariate_values", "covariate_min", "covariate_max"];
+
+    private static List<string[]> Cells(string path) => File.ReadAllLines(path).Select(l => l.Split('\t')).ToList();
+
+    /// <summary>Makes a fixture stage's results as mzLib #1632 writes them: the covariate's columns after <c>n_samples_total</c>, and its
+    /// first fitted row a slope over ages.</summary>
+    private static void AsASlope(string stage)
+    {
+        var rows = Cells(Results(stage));
+        var header = rows[0].ToList();
+        var (at, status) = (header.IndexOf("n_samples_total") + 1, header.IndexOf("status"));
+        var slope = rows.FindIndex(r => r[status] == "fitted");
+        File.WriteAllLines(Results(stage), rows.Select((row, i) =>
+        {
+            var cells = row.ToList();
+            if (i == slope) cells[header.IndexOf("covariate")] = "age";
+            cells.InsertRange(at, i == 0 ? CovariateColumns : i == slope ? ["9", "25", "75.5"] : ["", "", ""]);
+            return string.Join('\t', cells);
+        }));
+    }
+
+    /// <summary>mzLib's own file, its golden of #1632, holds exactly the columns read here: a header worked out from the PR's text would
+    /// agree with itself.</summary>
+    [Test]
+    public void MzLibsOwnFileWithTheCovariateColumnsReads()
+    {
+        var rows = DifferentialEngine.ReadTsv(Path.Combine(FixtureDir, "golden-1632", DifferentialEngine.ResultsFile), CatalogBuilder.DifferentialResultColumns, "golden",
+            CatalogBuilder.DifferentialCovariateColumns);
+        Assert.That(rows, Has.Count.EqualTo(9));
+        Assert.That(rows.Select(r => r["covariate"]).OfType<string>(), Is.EqualTo(new[] { "age" }), "one slope, and eight contrasts of two levels");
+        foreach (var row in rows)
+            Assert.That(CovariateColumns.Select(c => row[c]), Is.EqualTo(row["covariate"] is null ? new object?[] { null, null, null } : [9L, 25.0, 75.5]));
+    }
+
+    /// <summary>A file of mzLib 1.0.601, without the covariate's columns, and one with them are both registered, and one catalog serves
+    /// both; a file with only some of them is neither.</summary>
+    [Test]
+    public void AResultsFileIsReadWithOrWithoutTheCovariateColumns()
+    {
+        var bundle = Ingest();
+        foreach (var column in CovariateColumns)
+        {
+            var some = Stage(bundle, edit: s =>
+            {
+                AsASlope(s);
+                var rows = Cells(Results(s));
+                var at = Array.IndexOf(rows[0], column);
+                File.WriteAllLines(Results(s), rows.Select(r => string.Join('\t', r.Where((_, i) => i != at))));
+            });
+            Assert.That(() => Register(bundle, some), Throws.TypeOf<RunnerException>().With.Message.Contains($"the header is not mzLib's; missing {column}."));
+        }
+
+        var without = RegisterElsewhere(bundle, Stage(bundle)).Written.Single();
+        Assert.That(ArrowTables.ReadParquet(without.TablePath("differential_results")!).Rows.SelectMany(r => CovariateColumns.Select(c => r[c])), Is.All.Null);
+
+        var with = Register(bundle, Stage(bundle, edit: AsASlope)).Written.Single();
+        const string Read = "SELECT covariate, n_covariate_values, covariate_min, covariate_max, count(*) FROM differential_results GROUP BY ALL ORDER BY 1 NULLS LAST";
+        Assert.That(Rows(Build(Path.Combine(_root, "with.duckdb")).Path, Read), Is.EqualTo(new[] { "age|9|25|75.5|1", "NULL|NULL|NULL|NULL|11" }));
+        Assert.That(with.ArtefactId, Is.Not.EqualTo(without.ArtefactId));
+    }
+
+    /// <summary>A stage registered by 1.1.0 has no such columns in its Parquet. The catalog's table has them all the same, in their place.</summary>
+    [Test]
+    public void AStageRegisteredBeforeTheColumnsIsServedWithThemNull()
+    {
+        var bundle = Ingest();
+        var artefact = Register(bundle, Stage(bundle)).Written.Single();
+        var path = artefact.TablePath("differential_results")!;
+        var earlier = CatalogBuilder.DifferentialResultColumns.Where(c => !CovariateColumns.Contains(c.Name)).ToList();
+        var rows = ArrowTables.ReadParquet(path).Rows.Select(r => earlier.ToDictionary(c => c.Name, c => r[c.Name])).ToList();
+        ArrowTables.WriteParquet(ArrowTables.FromRows("differential_results", earlier, rows), path);
+
+        foreach (var name in new[] { "earlier.duckdb", "folder" })
+        {
+            var catalog = Build(Path.Combine(_root, name)).Path;
+            Assert.That(Rows(catalog, "SELECT count(*), count(n_covariate_values), count(covariate_min), count(covariate_max) FROM differential_results").Single(),
+                Is.EqualTo("12|0|0|0"), name);
+            Assert.That(Rows(catalog, "SELECT column_name FROM information_schema.columns WHERE table_name = 'differential_results' ORDER BY ordinal_position"),
+                Is.EqualTo((string[])["dataset_id", "bundle_id", .. CatalogBuilder.DifferentialResultColumns.Select(c => c.Name), "artefact_id"]), name);
+        }
+    }
+
     [Test]
     public void TheCountsTheStageRecordedMustBeTheFiles()
     {
