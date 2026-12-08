@@ -43,7 +43,7 @@ internal static class CatalogCommands
         .Option("--bundle", Args.Kind.Append, "pin a dataset to one bundle id; repeatable", metavar: "PXD=ID")
         .Option("--latest", Args.Kind.Flag, "when a dataset has several bundles, take the newest instead of refusing")
         .Option("--study", Args.Kind.Append, "load a study layer's delivery, pinned to one bundle id; repeatable", metavar: "LAYER=ID")
-        .Option("--study-latest", Args.Kind.Append, "load a study layer's newest delivery; repeatable, refused with --release", metavar: "LAYER")
+        .Option("--study-latest", Args.Kind.Append, "load a study layer's newest delivery of the version this build carries; repeatable, refused with --release", metavar: "LAYER")
         .Option("--release", Args.Kind.Value, "release version this catalog is for; requires every dataset pinned with --bundle")
         .Option("--overwrite", Args.Kind.Flag, "rebuild a catalog that is current")
         .Option("--verbose", Args.Kind.Flag, "list every check that ran", shortName: "-v");
@@ -90,6 +90,12 @@ internal static class CatalogCommands
             return 1;
         }
         var studyBundles = CatalogBuilder.SelectStudyBundles(store, Pins(studyPins, "--study", "layer"), studyLatest, release);
+        // Said before the build, which may find its catalog unchanged and print little else.
+        foreach (var taken in studyBundles.Where(r => studyLatest.Contains(r.Layer)))
+            foreach (var newer in CatalogBuilder.DiscoverStudyBundles(store, taken.Layer).SkipWhile(r => r.BundleId != taken.BundleId).Skip(1))
+                Console.WriteLine(
+                    $"note     study layer '{newer.Layer}': delivery {newer.BundleId} is newer and was not loaded. It is of layer version "
+                    + $"{newer.LayerVersion}, and this build carries {SchemaContract.StudyVersion(newer.Layer)}");
         var (artefacts, engineChecks) = CatalogBuilder.SelectArtefacts(store, bundles);
         // 1.5.0 item 12: each deposit's newest PRIDE record, as `datarepo pride` kept it. Reading them fetches nothing.
         var prideRecords = PrideRecords.Select(store, bundles);
@@ -137,7 +143,7 @@ internal static class CatalogCommands
             foreach (var (layer, refs) in CatalogBuilder.AvailableStudyLayers(store))
                 Console.WriteLine(
                     $"  note     study layer '{layer}' has {refs.Count} delivery on offer and none was "
-                    + $"loaded; --study {layer}={refs[^1].BundleId} to include it");
+                    + $"loaded; --study {layer}={CatalogBuilder.NewestDelivery(layer, refs).BundleId} to include it");
         }
         Console.WriteLine($"  tables   {string.Join(", ", result.RowCounts.OrderBy(kv => kv.Key, StringComparer.Ordinal).Select(kv => $"{kv.Key} {N(kv.Value)}"))}");
         if (result.Layout == CatalogLayout.Folder)
@@ -225,7 +231,7 @@ internal static class CatalogCommands
             .Option("--store", Args.Kind.Value, "where bundles live; default is the manifest's store")
             .Option("--out", Args.Kind.Value, "catalog to write: a <name>.duckdb file, or a catalog folder (see build); default is <store>/../catalog.duckdb")
             .Option("--keep", Args.Kind.Value, "with a folder --out, keep the newest N catalog files", metavar: "N")
-            .Option("--study-latest", Args.Kind.Append, "load a study layer's newest delivery; repeatable. None is loaded unless named", metavar: "LAYER")
+            .Option("--study-latest", Args.Kind.Append, "load a study layer's newest delivery of the version this build carries; repeatable. None is loaded unless named", metavar: "LAYER")
             .Option("--title", Args.Kind.Value, "the site's name; default from the catalog's instance")
             .Option("--base-url", Args.Kind.Value, "where the site will be served, for absolute links and the sitemap")
             .Option("--data-url", Args.Kind.Value, "where the bundle store is served; enables downloads and croissant.json")

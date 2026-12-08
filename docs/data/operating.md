@@ -395,7 +395,7 @@ and the site comes out byte-identical. Every flag is in [cli.md](cli.md#datarepo
 | `--purpose TEXT` | state the question your instance serves. It is shown in the tagline, the overview, `llms.txt` and the structured data. Without it no page claims a purpose |
 | `--about FILE` | give the front page a Markdown overview of your project |
 | `--keyword WORD` | add a schema.org keyword to every dataset page (repeatable) |
-| `--study-latest LAYER` | load that study layer's newest delivery. Study results are never loaded unless you name them |
+| `--study-latest LAYER` | load that study layer's newest delivery, of the layer version this datarepo carries. Study results are never loaded unless you name them |
 | `--base-url URL` | set where the site will be served. Enables the sitemap and absolute links |
 | `--data-url URL` | set where the bundle store is served. Enables download links and `croissant.json` |
 | `--notice TEXT` | put a banner on every page, e.g. "preview: data will be regenerated" |

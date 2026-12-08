@@ -73,7 +73,7 @@ public class AgingLayer080Tests
         ["dataset_id"] = "PXD999999", ["organism"] = "NCBITaxon:10116", ["effect_kind"] = "slope", ["age_centre_years"] = "1.5",
         ["feature_type"] = "protein_group", ["feature_id"] = feature, ["response"] = "abundance", ["estimator"] = "n/a",
         ["quant_basis"] = "msms_only", ["model_form"] = "linear", ["stratum"] = "all", ["beta"] = "-2", ["se"] = "0.5", ["ci_low"] = "-3",
-        ["ci_high"] = "-1", ["n_samples"] = "12", ["age_min"] = "0.25", ["age_max"] = "2", ["age_span_years"] = "1.75",
+        ["ci_high"] = "-1", ["n_samples"] = "2", ["age_min"] = "0.25", ["age_max"] = "2", ["age_span_years"] = "1.75",
         ["reference_lifespan_years"] = "3", ["life_course_version"] = "v1", ["stage_min"] = "young_adult", ["stage_max"] = "old",
         ["covariates"] = "sex", ["normalization"] = "shared_peptide_median", ["method"] = "mzLib", ["method_version"] = "diff-1.1",
         ["definition_id"] = "aging:DEF-AGE-EFFECT v4",
@@ -221,6 +221,7 @@ public class AgingLayer080Tests
 
     // --- the catalog ----------------------------------------------------------------------------------------------------
 
+    /// <summary>The fixture deposit, as a rat's: the rows above are.</summary>
     private BundleRef Search()
     {
         var instance = Path.Combine(_root, "instance-" + Guid.NewGuid().ToString("N")[..8]);
@@ -229,6 +230,14 @@ public class AgingLayer080Tests
             var to = Path.Combine(instance, Path.GetRelativePath(DataPaths.Instance, file));
             Directory.CreateDirectory(Path.GetDirectoryName(to)!);
             File.Copy(file, to);
+        }
+        foreach (var (path, human, rat) in new[] { ("manifest.yaml", "NCBITaxon:9606", "NCBITaxon:10116"),
+            ("work_root/run_test/PXD999999/02_fetch/metadata/PXD999999.sdrf.tsv", "Homo sapiens", "Rattus norvegicus") })
+        {
+            var file = Path.Combine(instance, path);
+            var text = File.ReadAllText(file);
+            Assert.That(text, Does.Contain(human), path);
+            File.WriteAllText(file, text.Replace(human, rat));
         }
         return BundleRef.Load(Ingester.Ingest(Path.Combine(instance, "manifest.yaml"), "PXD999999", Path.Combine(_root, "search")).BundlePath);
     }
@@ -266,6 +275,112 @@ public class AgingLayer080Tests
         var empty = Path.Combine(_root, "empty.duckdb");
         CatalogBuilder.BuildCatalog([Search()], empty);
         Assert.That(Rows(empty, "SELECT count(*) FROM age_effects_by_lifespan").Single()[0], Is.Zero, "a catalog with no delivery has it, empty");
+    }
+
+    private CatalogResult BuildWith(StudyBundleRef study) =>
+        CatalogBuilder.BuildCatalog([Search()], Path.Combine(_root, Guid.NewGuid().ToString("N")[..8] + ".duckdb"), studyBundles: [study]);
+
+    private static readonly (string Column, string Value)[] Mouse = [("organism", "NCBITaxon:10090")];
+
+    /// <summary>G166: an effect its dataset could not have given refuses the build, naming the dataset and what is wrong with it.</summary>
+    [Test]
+    public void TheBuildRefusesAnEffectItsDatasetCouldNotHaveGiven()
+    {
+        void Refused(string table, Dictionary<string, string> row, string check, string example) =>
+            Assert.That(() => BuildWith(Deliver(table, row)), Throws.InstanceOf<CatalogException>().With.Message.Contains(check).And.Message.Contains($"e.g. {example}"), check);
+        Refused("age_effects", With(Slope(), Mouse), "aging.age_effects.organism is its datasets' own", "PXD999999 NCBITaxon:10090");
+        Refused("age_effect_refusals", With(Refusal(), Mouse), "aging.age_effect_refusals.organism is its datasets' own", "PXD999999 NCBITaxon:10090");
+        Refused("age_effect_meta", With(Meta(), Mouse), "aging.age_effect_meta.organism is its datasets' own", "PXD999999 NCBITaxon:10090");
+        Refused("age_effect_meta", With(Meta(), ("n_datasets", "2"), ("dataset_ids", "PXD999999;PXD000001"), ("n_datasets_label_free", "2")),
+            "aging.age_effect_meta.organism is its datasets' own", "PXD000001 NCBITaxon:10116");
+        Refused("age_effects", With(Slope(), ("n_samples", "3")), "aging.age_effects.n_samples is at most the dataset's assays", "PXD999999 3");
+    }
+
+    /// <summary>Only a table the delivery fills is checked: a check that nothing could fail would vouch for rows nobody sent.</summary>
+    [Test]
+    public void AnEffectsChecksAreRunOnlyOnWhatWasDelivered()
+    {
+        List<string> Checks(StudyBundleRef study) => BuildWith(study).Checks.Where(c => c.Kind == "study-effect").Select(c => c.Name).ToList();
+        Assert.That(Checks(Deliver("age_effects", Slope(), Contrast())),
+            Is.EqualTo(new[] { "aging.age_effects.organism is its datasets' own", "aging.age_effects.n_samples is at most the dataset's assays" }));
+        Assert.That(Checks(Deliver("age_effect_meta", Meta())), Is.EqualTo(new[] { "aging.age_effect_meta.organism is its datasets' own" }));
+        Assert.That(Checks(Deliver("age_effect_refusals", Refusal())), Is.EqualTo(new[] { "aging.age_effect_refusals.organism is its datasets' own" }));
+    }
+
+    // --- which delivery ---------------------------------------------------------------------------------------------------
+
+    /// <summary>A copy of a delivery, as another datarepo would have left it: a later one, of another layer version.</summary>
+    private static StudyBundleRef Later(StudyBundleRef delivery, string id, string version)
+    {
+        var to = Path.Combine(Path.GetDirectoryName(delivery.Path)!, id);
+        Directory.CreateDirectory(to);
+        foreach (var file in Directory.EnumerateFiles(delivery.Path)) File.Copy(file, Path.Combine(to, Path.GetFileName(file)));
+        var json = Path.Combine(to, "study.json");
+        File.WriteAllText(json, File.ReadAllText(json).Replace(delivery.BundleId, id).Replace("\"layer_version\": \"0.8.0\"", $"\"layer_version\": \"{version}\"")
+            .Replace(delivery.WrittenUtc, "2099-01-01T00:00:00+00:00"));
+        return StudyBundleRef.Load(to);
+    }
+
+    /// <summary>G168: while an instance moves between releases its store holds both layer versions, and each program takes its own.</summary>
+    [Test]
+    public void TheNewestDeliveryIsTheNewestThisBuildCanLoad()
+    {
+        var older = Deliver("age_effects", Slope());
+        var own = Later(older, "0000000000000001", "0.8.0");
+        var newer = Later(own, "0000000000000002", "0.9.0");
+        var store = Path.Combine(_root, "store");
+        Assert.That(CatalogBuilder.DiscoverStudyBundles(store, "aging").Select(d => d.BundleId), Is.EqualTo(new[] { older.BundleId, own.BundleId, newer.BundleId }));
+        Assert.That(CatalogBuilder.SelectStudyBundles(store, latest: ["aging"]).Single().BundleId, Is.EqualTo(own.BundleId));
+        Assert.That(CatalogBuilder.SelectStudyBundles(store, new Dictionary<string, string> { ["aging"] = newer.BundleId }).Single().BundleId, Is.EqualTo(newer.BundleId),
+            "a pin is taken at its word, and the build refuses it");
+    }
+
+    /// <summary>With none it can load, it takes the newest, so that the build's own refusal says what to do.</summary>
+    [Test]
+    public void WithNoDeliveryItCanLoadTheBuildRefusesTheNewest()
+    {
+        var newer = Later(Deliver("age_effects", Slope()), "0000000000000002", "0.9.0");
+        Directory.Delete(CatalogBuilder.DiscoverStudyBundles(Path.Combine(_root, "store"), "aging")[0].Path, true);
+        var taken = CatalogBuilder.SelectStudyBundles(Path.Combine(_root, "store"), latest: ["aging"]).Single();
+        Assert.That(taken.BundleId, Is.EqualTo(newer.BundleId));
+        Assert.That(() => BuildWith(taken), Throws.InstanceOf<CatalogException>().With.Message.Contains(
+            "study bundle 0000000000000002 was written against aging 0.9.0, and this build carries 0.8.0").And.Message.Contains("re-run `datarepo study`"));
+        Assert.That(CatalogBuilder.NewestDelivery("a layer this build does not carry", [taken]), Is.SameAs(taken));
+    }
+
+    private static string Datarepo(params string[] argv)
+    {
+        var (stdout, oldOut) = (new StringWriter(), Console.Out);
+        Console.SetOut(stdout);
+        try
+        {
+            Assert.That(PXReprise.DataCli.Cli.Run(argv), Is.Zero);
+            return stdout.ToString().Replace("\r\n", "\n");
+        }
+        finally
+        {
+            Console.SetOut(oldOut);
+        }
+    }
+
+    /// <summary>A delivery passed over is said, also by a build that finds its catalog unchanged: an older fit is being served.</summary>
+    [Test]
+    public void ABuildSaysWhichNewerDeliveryItPassedOver()
+    {
+        var search = Search();
+        var own = Deliver("age_effects", Slope());
+        Later(own, "0000000000000002", "0.9.0");
+        Directory.Move(Path.Combine(_root, "store", "_study"), Path.Combine(_root, "search", "_study"));
+        var manifest = Directory.EnumerateFiles(Directory.EnumerateDirectories(_root, "instance-*").Single(), "manifest.yaml").Single();
+        string Build(params string[] options) =>
+            Datarepo(["build", manifest, search.DatasetId, "--store", Path.Combine(_root, "search"), "--out", Path.Combine(_root, "c.duckdb"), .. options]);
+
+        const string Note = "note     study layer 'aging': delivery 0000000000000002 is newer and was not loaded. It is of layer version 0.9.0, and this build carries 0.8.0\n";
+        var first = Build("--study-latest", "aging");
+        Assert.That(first, Does.StartWith(Note).And.Contain($"bundle {own.BundleId}  (0.8.0)"));
+        Assert.That(Build("--study-latest", "aging"), Does.StartWith(Note).And.Contain("unchanged:"));
+        Assert.That(Build("--study", "aging=" + own.BundleId), Does.Not.Contain("is newer"), "one pinned is not asked for its newest");
+        Assert.That(Build("--overwrite"), Does.Contain($"--study aging={own.BundleId} to include it"), "the one on offer is one it can load");
     }
 
     /// <summary>The build re-checks the key on what it loaded: two slopes alike, whose stage pair is empty, refuse it.</summary>

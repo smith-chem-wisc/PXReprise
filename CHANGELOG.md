@@ -116,6 +116,9 @@ deposit ingested or re-ingested on this release gets a new bundle id (schema 0.0
     since the last publish.
   - Each deleted folder leaves its own record in `<store>/_pruned/`.
   - On aging's store it lists 458 bundles (69 GB) and 502 runs (31 GB).
+- **`--study-latest` takes the newest delivery the build can load,** not the newest of all. A build refuses a delivery of another
+  layer version, so a delivery from a newer datarepo stopped the older one's publish. It now loads its own newest, and prints a
+  `note` naming the newer one it passed over. This helps from the release after this one: 1.1.0 still takes the newest of all.
 - **An AI reader is told when a dataset is unfit for the use at hand.** The operator's `restrictions` and `excluded_runs` were in
   tables of their own, which a query of the numbers never met: aging restricts 91 datasets. Now a `datarepo_sql` answer that
   reads those numbers lists them, as `restricted_datasets` and `excluded_runs`, with each reason. No row is taken out.
@@ -142,6 +145,8 @@ deposit ingested or re-ingested on this release gets a new bundle id (schema 0.0
     the species' lifespan.
   - A refusal is a status row in QuantProject's vocabulary, so a new reason never refuses a delivery.
   - Two rows for one effect are refused even where the key has empty cells, which a slope's always has.
+  - A build refuses an age effect whose organism is not its dataset's own, or that counts more samples than the dataset has
+    assays. Nothing checked either, so invented rows could be served.
   - A pooled effect counts its studies (`n_studies`, `study_ids`) apart from its datasets: several datasets of one study are one
     vote. `n_studies_shared` counts the studies whose number the protein shares with others in its group.
 
