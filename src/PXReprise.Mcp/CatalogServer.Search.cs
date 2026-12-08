@@ -432,6 +432,7 @@ public sealed partial class CatalogServer
                 + "Read `peptidoforms_1pct` for them, where a peptide carries every accession it matches, so a count of "
                 + "accessions is not a count of proteins.";
         }
+        AddRulings(output, touched);
         if (result.Truncated)
         {
             output["truncated_by"] = result.TruncatedBy;

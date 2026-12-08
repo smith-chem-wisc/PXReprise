@@ -228,7 +228,8 @@ The uses are a fixed list: `protein_statistics`, `quantitation`, `age_analysis`,
 `occupancy` and `cysteine`. Loading the manifest refuses any other key, and a use with no reason,
 because a misspelt key would sit where no filter on the real one finds it. The dataset stays in every
 table. The next `build` writes the restrictions to `dataset_restrictions` and onto the dataset's
-`dataset_overview.restrictions`, and moves the catalog id, with no re-ingest. `datarepo manifest` lists
+`dataset_overview.restrictions`, and moves the catalog id, with no re-ingest. An agent whose query reads the numbers a use
+bears on is told of it in the answer, reason included, so write the reason for that reader. `datarepo manifest` lists
 them as `restricted <use>: <reason>`.
 
 A **DIA** dataset can be stored without its protein groups (unreleased). MetaMorpheus writes `AllDiaProteinGroups.tsv` for
