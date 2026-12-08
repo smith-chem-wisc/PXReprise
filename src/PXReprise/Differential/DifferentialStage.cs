@@ -97,9 +97,11 @@ public static class DifferentialStage
     /// <param name="outDir">Where to write (<c>06_differential</c>); this stage's earlier outputs there are replaced.</param>
     /// <param name="correctedSdrf">An isobaric search's corrected SDRF; see <see cref="CorrectedDesign"/>.</param>
     /// <param name="maxThreads">As <see cref="DifferentialAnalysis.Run"/>; the output does not depend on it.</param>
+    /// <param name="strata">The question's strata for this deposit (<see cref="PlanStrata"/>): SDRF columns or
+    /// <see cref="PlexStratum"/>; empty for none; null for GR-5's <see cref="DefaultStrata"/>.</param>
     /// <exception cref="InvalidDataException">A search folder whose tables cannot be read.</exception>
     /// <exception cref="UsageException">A corrected SDRF for a label-free search, or one that changes more than the sample type.</exception>
-    public static JsonObject Run(string searchDir, string outDir, string? correctedSdrf = null, int maxThreads = -1)
+    public static JsonObject Run(string searchDir, string outDir, string? correctedSdrf = null, int maxThreads = -1, IReadOnlyList<string>? strata = null)
     {
         string started = Now();
         searchDir = Path.GetFullPath(searchDir);
@@ -122,7 +124,7 @@ public static class DifferentialStage
         foreach (string d in OwnOutputs.Select(o => Path.Combine(outDir, o)).Where(Directory.Exists)) Directory.Delete(d, recursive: true);
         foreach (string f in OwnFiles.Select(o => Path.Combine(outDir, o)).Where(File.Exists)) File.Delete(f);
 
-        var run = new StageRun(searchDir, task, searchProv, Path.GetFullPath(outDir), maxThreads);
+        var run = new StageRun(searchDir, task, searchProv, Path.GetFullPath(outDir), maxThreads, strata);
         run.Input(searchProvFile);
         try
         {
@@ -156,6 +158,7 @@ public static class DifferentialStage
             ["design"] = run.Design,
             ["corrected_sdrf"] = run.Corrected,
             ["individuals"] = run.IndividualsRecord,
+            ["strata"] = run.StrataRecord,
             ["samples_left_out"] = run.LeftOut,
             ["lost_transfer_files"] = run.LostTransfers,
             ["analysed"] = run.Analyses.Count > 0,
@@ -268,11 +271,160 @@ public static class DifferentialStage
         {
             string Cell(int i) => i < row.Length ? row[i].Trim() : "";
             var unknown = columns.Where(c => IsReserved(Cell(c.Index))).Select(c => c.Name).ToList();
-            string channel = SdrfIsobaricLabels.TryGetChannel(tag.TagType, Cell(label), out string? c) && c is not null ? c : Cell(label);
-            if (unknown.Count > 0) found[$"{Normalize(Cell(file))}\t{channel}"] = unknown;
+            if (unknown.Count > 0) found[$"{Normalize(Cell(file))}\t{Channel(tag, Cell(label))}"] = unknown;
         }
         return found;
     }
+
+    // ------------------------------------------------------------------ strata (GR-5; PXR-T40, PXR-T43)
+
+    /// <summary>
+    /// GR-5's default strata (QuantProject 221, PXR-T40; 227, PXR-T43): what a sample is. Each is read from
+    /// <c>characteristics[name]</c>, else <c>factor value[name]</c>, and is a stratum only where its known values differ among
+    /// the samples analysed. <c>preparation</c> and <c>fraction type</c> are GR-5's own names; <c>subcellular fraction</c> and
+    /// <c>cellular component</c> are its fraction type as our SDRFs write it (PXD025618, PXD014929).
+    /// </summary>
+    internal static readonly IReadOnlyList<string> DefaultStrata = ["organism part", "cell type", "preparation", "fraction type", "subcellular fraction", "cellular component"];
+
+    /// <summary>The question's name for an isobaric sample's plex as its stratum (PXD059562: the same rats in several plexes).</summary>
+    public const string PlexStratum = "plex";
+
+    /// <summary>The <c>StratumSource</c> of strata the question names (<c>[exceptions]</c> <c>strata</c>).</summary>
+    internal const string CuratedMarking = "curated_marking";
+
+    /// <summary>One analysed sample's place in the SDRF: its id, a file it is in, and (isobaric) its channel and plex.</summary>
+    internal readonly record struct SampleKey(string SampleId, string File, string? Channel = null, string? Plex = null);
+
+    /// <summary>What <see cref="PlanStrata"/> decided.</summary>
+    /// <param name="Strata">The strata in effect: each name, the SDRF column read (or <see cref="PlexStratum"/>) and its levels.</param>
+    /// <param name="Constant">Strata of the list present in the SDRF with fewer than two known values: they change nothing.</param>
+    /// <param name="BySample">Each kept sample's value of each stratum in effect.</param>
+    /// <param name="Unknown">Each sample left out, with the strata its SDRF rows leave unknown where other samples have a value.</param>
+    /// <param name="ConditionColumnsRemoved">The condition columns that are strata, so are no longer part of the condition.</param>
+    /// <param name="Conditions">Each kept sample's condition without those columns; empty when none was removed.</param>
+    internal sealed record StrataPlan(string Source, IReadOnlyList<(string Name, string Column, int Levels)> Strata, IReadOnlyList<string> Constant,
+        IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>> BySample, IReadOnlyDictionary<string, IReadOnlyList<string>> Unknown,
+        IReadOnlyList<string> ConditionColumnsRemoved, IReadOnlyDictionary<string, string> Conditions);
+
+    /// <summary>A column's name inside its brackets (<c>characteristics[organism part]</c> is <c>organism part</c>).</summary>
+    internal static string BareName(string column) =>
+        column.IndexOf('[') is int open and >= 0 && column.LastIndexOf(']') is int close && close > open ? column[(open + 1)..close].Trim() : column.Trim();
+
+    /// <summary>
+    /// The strata of one analysis (GR-5). <paramref name="marked"/> is the question's list (<see cref="CuratedMarking"/>),
+    /// which replaces <see cref="DefaultStrata"/>; empty means no strata. Each sample's value is read from its rows of
+    /// <paramref name="sdrf"/>, joined by file (and, isobaric, channel) as its individuals are. A sample whose value of a
+    /// stratum in effect is unknown is left out (QuantProject 227: it does not become a stratum of its own). A stratum is
+    /// never part of the condition: a condition column that is one is removed, and each kept sample's condition is rebuilt
+    /// from the others, as mzLib joins them, after checking that all of them give the condition the search wrote.
+    /// </summary>
+    /// <exception cref="StageRefusal">A stratum the question names that the search cannot give, a sample with two values of one
+    /// stratum, a condition the SDRF does not rebuild, or a condition made of strata alone.</exception>
+    internal static StrataPlan PlanStrata(string? sdrf, IReadOnlyList<SampleKey> keys, IsobaricMassTag? tag, IReadOnlyList<string>? marked,
+        IReadOnlyList<string> conditionColumns, IReadOnlyDictionary<string, string> conditionOf)
+    {
+        var lines = sdrf is not null && File.Exists(sdrf)
+            ? File.ReadAllLines(sdrf).Where(l => l.Length > 0).Select(l => l.TrimEnd('\r').Split('\t')).ToList()
+            : [];
+        var header = lines.Count > 0 ? lines[0].Select(h => h.Trim().TrimStart('﻿')).ToArray() : [];
+        string? Find(string column) => header.FirstOrDefault(h => h.Equals(column, StringComparison.OrdinalIgnoreCase));
+
+        var wanted = new List<(string Name, string Column)>();
+        if (marked is null)
+        {
+            foreach (string name in DefaultStrata)
+                if ((Find($"characteristics[{name}]") ?? Find($"factor value[{name}]")) is { } column) wanted.Add((name, column));
+        }
+        else
+            foreach (string m in marked)
+            {
+                if (m.Equals(PlexStratum, StringComparison.OrdinalIgnoreCase))
+                {
+                    if (tag is null) throw new StageRefusal("strata_refused", "the question makes the plex a stratum, but this search is label-free: it has no plex");
+                    wanted.Add((PlexStratum, PlexStratum));
+                }
+                else if (Find(m) is { } column) wanted.Add((BareName(column), column));
+                else throw new StageRefusal("strata_refused", lines.Count == 0
+                    ? $"the question makes {m} a stratum, but the search wrote no SDRF to read it from"
+                    : $"the question makes {m} a stratum, but {Path.GetFileName(sdrf)} has no such column");
+            }
+
+        // Every known value each sample's rows give each column read: the strata's and the condition's.
+        var read = wanted.Where(w => w.Column != PlexStratum).Select(w => w.Column).Concat(conditionColumns).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        var ids = keys.Select(k => k.SampleId).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
+        var cells = ids.ToDictionary(id => id, _ => read.ToDictionary(c => c, _ => new SortedSet<string>(StringComparer.Ordinal), StringComparer.OrdinalIgnoreCase), StringComparer.Ordinal);
+        if (lines.Count > 0 && read.Count > 0)
+        {
+            int Col(string name) => Array.FindIndex(header, h => h.Equals(name, StringComparison.OrdinalIgnoreCase));
+            int searched = Col("comment[searched data file]"), file = searched >= 0 ? searched : Col("comment[data file]"), label = Col("comment[label]");
+            if (file < 0 || (tag is not null && label < 0))
+                throw new InvalidDataException($"{sdrf} names no data file{(tag is not null ? " or label" : "")} to join its samples by");
+            var at = read.Select(c => (Column: c, Index: Col(c))).ToList();
+            var rowsByKey = new Dictionary<string, List<string[]>>(StringComparer.OrdinalIgnoreCase);
+            foreach (var row in lines.Skip(1))
+            {
+                string Cell(int i) => i < row.Length ? row[i].Trim() : "";
+                string key = Normalize(Cell(file)) + (tag is not null ? "\t" + Channel(tag, Cell(label)) : "");
+                if (!rowsByKey.TryGetValue(key, out var list)) rowsByKey[key] = list = [];
+                list.Add(row);
+            }
+            foreach (var k in keys)
+                foreach (var row in rowsByKey.GetValueOrDefault(Normalize(k.File) + (tag is not null ? "\t" + k.Channel : "")) ?? [])
+                    foreach (var (column, index) in at)
+                        if (index >= 0 && index < row.Length && !IsReserved(row[index])) cells[k.SampleId][column].Add(row[index].Trim());
+        }
+
+        var strata = new List<(string Name, string Column, int Levels)>();
+        var constant = new List<string>();
+        var values = new Dictionary<string, Dictionary<string, string?>>(StringComparer.Ordinal);
+        foreach (var (name, column) in wanted)
+        {
+            var bySample = new Dictionary<string, string?>(StringComparer.Ordinal);
+            foreach (string id in ids)
+            {
+                var found = column == PlexStratum
+                    ? keys.Where(k => k.SampleId == id).Select(k => k.Plex).OfType<string>().Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList()
+                    : cells[id][column].ToList();
+                if (found.Count > 1)
+                    throw new StageRefusal("stratum_conflict", $"sample {id} is {name} {string.Join(" and ", found)} in different runs; every run of one sample must give one");
+                bySample[id] = found.Count == 1 ? found[0] : null;
+            }
+            int levels = bySample.Values.OfType<string>().Distinct(StringComparer.Ordinal).Count();
+            if (levels < 2) { constant.Add(name); continue; }
+            strata.Add((name, column, levels));
+            values[name] = bySample;
+        }
+
+        var unknown = new SortedDictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal);
+        foreach (string id in ids)
+            if (strata.Where(s => values[s.Name][id] is null).Select(s => s.Name).ToList() is { Count: > 0 } names) unknown[id] = names;
+        var kept = ids.Where(id => !unknown.ContainsKey(id)).ToList();
+        var bySampleStrata = kept.ToDictionary(id => id,
+            id => (IReadOnlyDictionary<string, string>)strata.ToDictionary(s => s.Name, s => values[s.Name][id]!, StringComparer.Ordinal), StringComparer.Ordinal);
+
+        var removed = conditionColumns.Where(c => strata.Any(s => s.Name.Equals(BareName(c), StringComparison.OrdinalIgnoreCase))).ToList();
+        var conditions = new Dictionary<string, string>(StringComparer.Ordinal);
+        if (removed.Count > 0)
+        {
+            var left = conditionColumns.Except(removed, StringComparer.Ordinal).ToList();
+            if (left.Count == 0)
+                throw new StageRefusal("one_condition", $"every condition column ({string.Join(", ", conditionColumns)}) is a stratum, so nothing is left to compare within one");
+            foreach (string id in kept)
+            {
+                string Value(string column) => cells[id][column] is { Count: 1 } one ? one.Min!
+                    : throw new StageRefusal("strata_condition_mismatch", $"sample {id} has {cells[id][column].Count} known values of {column} in the SDRF, so its condition cannot be rebuilt without {string.Join(", ", removed)}");
+                string whole = string.Join("_", conditionColumns.Select(Value));
+                if (!string.Equals(whole, conditionOf.GetValueOrDefault(id), StringComparison.Ordinal))
+                    throw new StageRefusal("strata_condition_mismatch", $"sample {id}'s condition is {conditionOf.GetValueOrDefault(id)}, but its SDRF rows give {whole}: its condition cannot be rebuilt without {string.Join(", ", removed)}");
+                conditions[id] = string.Join("_", left.Select(Value));
+            }
+        }
+        return new StrataPlan(marked is null ? "default_list" : CuratedMarking, strata, constant, bySampleStrata, unknown, removed, conditions);
+    }
+
+    /// <summary>The kit's channel an SDRF label names, as mzLib reads it (TMT10's <c>TMT131</c> is <c>131N</c>).</summary>
+    private static string Channel(IsobaricMassTag tag, string label) =>
+        SdrfIsobaricLabels.TryGetChannel(tag.TagType, label, out string? channel) && channel is not null ? channel : label;
 
     /// <summary>A table's file cell without its folder, whichever separator it was written with (CI runs on Linux).</summary>
     internal static string FileName(string cell) => cell.Replace('\\', '/').Split('/')[^1];
@@ -451,8 +603,13 @@ public static class DifferentialStage
     }
 
     /// <summary>One run of the stage over one search folder.</summary>
-    private sealed class StageRun(string searchDir, string task, JsonObject searchProv, string outDir, int maxThreads)
+    private sealed class StageRun(string searchDir, string task, JsonObject searchProv, string outDir, int maxThreads, IReadOnlyList<string>? markedStrata)
     {
+        /// <summary>The columns the search built each sample's condition from (the corrected SDRF's, when it gives its own).</summary>
+        private IReadOnlyList<string> _conditionColumns = searchProv["experimental_design"]?["condition_columns"] is JsonArray a
+            ? a.Select(x => x!.GetValue<string>()).ToList() : [];
+        private StrataPlan? _strata;
+        public JsonObject StrataRecord { get; private set; } = new() { ["source"] = null };
         public JsonArray Analyses { get; } = new();
         public JsonArray Findings { get; } = new();
         public JsonArray LeftOut { get; } = new();
@@ -520,7 +677,7 @@ public static class DifferentialStage
                 {
                     throw new InvalidDataException($"{peptidesFile} does not fit {Path.GetFileName(designFile)}: {e.Message}", e);
                 }
-                Analyse(basis.ToMachineName(), new DifferentialRequest { Table = table, Samples = samples, Spec = Spec, Inputs = inputs });
+                Analyse(basis.ToMachineName(), new DifferentialRequest { Table = table, Samples = samples, Spec = Spec, Inputs = inputs, StratumSource = StratumSource });
             }
         }
 
@@ -547,6 +704,7 @@ public static class DifferentialStage
                     : searchProv["experimental_design"]?["condition_columns"]?.AsArray().Select(x => x!.GetValue<string>()).ToList();
                 int searchPlexes = Plexes(rows);
                 (rows, var changed, var conditionColumns, string conditionSource, unknownFactors) = CorrectedDesign(correctedSdrf, rows, kit, columns, written);
+                _conditionColumns = conditionColumns;
                 // The corrected SDRF is the design analysed, so it names the individuals too (210: Keele's 20 mice, each in
                 // every tissue's plex).
                 _individualsSdrf = Path.GetFullPath(correctedSdrf);
@@ -587,6 +745,20 @@ public static class DifferentialStage
                 if (columns.Count > 0) entry["unknown_factors"] = new JsonArray(columns.Select(x => (JsonNode?)x).ToArray());
                 LeftOut.Add(entry);
             }
+            // GR-5: the strata of the study channels still in; a channel whose stratum is unknown holds no sample either.
+            var study = all.Where(c => !string.IsNullOrWhiteSpace(c.Condition) && !c.IsReferenceChannel && !leaveOut.Contains((c.FullFilePathWithExtension, c.ChannelLabel))).ToList();
+            var plan = Plan(study.Select(c => new SampleKey(AnalysisSample.IdFor(c), c.FullFilePathWithExtension, c.ChannelLabel, Convert.ToString(c.PlexId, CultureInfo.InvariantCulture))).ToList(),
+                tag, study.GroupBy(AnalysisSample.IdFor, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.First().Condition, StringComparer.Ordinal));
+            foreach (var g in study.Where(c => plan.Unknown.ContainsKey(AnalysisSample.IdFor(c))).GroupBy(AnalysisSample.IdFor, StringComparer.Ordinal).OrderBy(g => g.Key, StringComparer.Ordinal))
+            {
+                foreach (var c in g) leaveOut.Add((c.FullFilePathWithExtension, c.ChannelLabel));
+                LeftOut.Add(new JsonObject
+                {
+                    ["sample"] = g.Key, ["condition"] = g.First().Condition,
+                    ["channels"] = new JsonArray(g.Select(c => (JsonNode?)$"{Normalize(c.FullFilePathWithExtension)} {c.ChannelLabel}").ToArray()),
+                    ["unknown_strata"] = new JsonArray(plan.Unknown[g.Key].Select(x => (JsonNode?)x).ToArray()),
+                });
+            }
             var design = leaveOut.Count > 0 ? IsobaricDesign(designFile, rows, tag, leaveOut) : full;
             var entries = design.FileNameSampleInfoDictionary.Values.SelectMany(s => s).ToList();
             var samples = Samples(design, entries, designFile, tag, leftOutAlready: true);
@@ -612,6 +784,7 @@ public static class DifferentialStage
             string dir = Analyse(IsobaricFolder, new DifferentialRequest
             {
                 IsobaricTable = table, Samples = samples, Spec = Spec, Inputs = inputs, ReporterAcquisition = ms3 ? "ms3_sps" : "ms2",
+                StratumSource = StratumSource,
             });
             WritePsms(Path.Combine(dir, IsobaricPsmsFileName), psms, tag);
         }
@@ -643,7 +816,35 @@ public static class DifferentialStage
                         ["files"] = new JsonArray(entries.Where(e => AnalysisSample.IdFor(e) == s.SampleId).Select(e => (JsonNode?)Path.GetFileName(e.FullFilePathWithExtension)).ToArray()),
                     });
                 samples = samples.Where(s => !IsReserved(s.Factors[AnalysisSample.ConditionFactor])).ToList();
+
+                // GR-5 (the isobaric strata are planned on its channels, before its design is rebuilt).
+                var ids = samples.Select(s => s.SampleId).ToHashSet(StringComparer.Ordinal);
+                var plan = Plan(entries.Where(e => ids.Contains(AnalysisSample.IdFor(e))).Select(e => new SampleKey(AnalysisSample.IdFor(e), e.FullFilePathWithExtension)).ToList(),
+                    tag, samples.ToDictionary(s => s.SampleId, s => s.Factors[AnalysisSample.ConditionFactor], StringComparer.Ordinal));
+                foreach (var s in samples.Where(s => plan.Unknown.ContainsKey(s.SampleId)))
+                    LeftOut.Add(new JsonObject
+                    {
+                        ["sample"] = s.SampleId, ["condition"] = s.Factors[AnalysisSample.ConditionFactor],
+                        ["files"] = new JsonArray(entries.Where(e => AnalysisSample.IdFor(e) == s.SampleId).Select(e => (JsonNode?)Path.GetFileName(e.FullFilePathWithExtension)).ToArray()),
+                        ["unknown_strata"] = new JsonArray(plan.Unknown[s.SampleId].Select(x => (JsonNode?)x).ToArray()),
+                    });
+                samples = samples.Where(s => !plan.Unknown.ContainsKey(s.SampleId)).ToList();
             }
+
+            // GR-5: each sample's strata, and its condition without the condition columns that are strata (planned above, or
+            // on the isobaric channels).
+            var strata = _strata!;
+            samples = samples.Select(s => s with
+            {
+                Strata = strata.BySample[s.SampleId],
+                Factors = strata.Conditions.TryGetValue(s.SampleId, out string? condition)
+                    ? new Dictionary<string, string>(s.Factors) { [AnalysisSample.ConditionFactor] = condition } : s.Factors,
+            }).ToList();
+            StrataRecord["samples"] = new JsonObject(samples.GroupBy(s => AnalysisDesign.StratumKey(s.Strata), StringComparer.Ordinal).OrderBy(g => g.Key, StringComparer.Ordinal)
+                .Select(g => KeyValuePair.Create(g.Key, (JsonNode?)g.Count())));
+            if (strata.Conditions.Count > 0)
+                StrataRecord["conditions"] = new JsonArray(samples.Select(s => s.Factors[AnalysisSample.ConditionFactor]).Distinct(StringComparer.Ordinal)
+                    .Order(StringComparer.Ordinal).Select(c => (JsonNode?)c).ToArray());
 
             var kept = samples.Select(s => s.SampleId).ToHashSet(StringComparer.Ordinal);
             var individuals = Individuals(entries.Where(e => kept.Contains(AnalysisSample.IdFor(e))).ToList(), tag);
@@ -659,6 +860,32 @@ public static class DifferentialStage
             if (byCondition.Count(g => g.Count() >= 2) < 2)
                 throw new StageRefusal("no_replicates", $"no two conditions have 2 samples each ({string.Join(", ", byCondition.Select(g => $"{g.Key}: {g.Count()}"))}): no comparison has a variance");
             return samples;
+        }
+
+        /// <summary>The <c>StratumSource</c> mzLib writes on each stratum.</summary>
+        private string StratumSource => _strata!.Source;
+
+        /// <summary>
+        /// GR-5's strata of these samples (<see cref="PlanStrata"/>), from the SDRF their individuals are read from, and their
+        /// record: the strata in effect with their levels, those of the list that change nothing, the condition columns taken
+        /// out, and (once applied) the samples in each stratum.
+        /// </summary>
+        private StrataPlan Plan(IReadOnlyList<SampleKey> keys, IsobaricMassTag? tag, IReadOnlyDictionary<string, string> conditionOf)
+        {
+            string sdrf = _individualsSdrf ?? Path.Combine(task, "experiment.sdrf.tsv");
+            var plan = PlanStrata(sdrf, keys, tag, markedStrata, _conditionColumns, conditionOf);
+            _strata = plan;
+            StrataRecord = new JsonObject
+            {
+                ["source"] = plan.Source,
+                ["sdrf"] = File.Exists(sdrf) ? sdrf : null,
+                ["marked"] = markedStrata is null ? null : new JsonArray(markedStrata.Select(x => (JsonNode?)x).ToArray()),
+                ["strata"] = new JsonArray(plan.Strata.Select(s => (JsonNode?)new JsonObject { ["name"] = s.Name, ["column"] = s.Column, ["levels"] = s.Levels }).ToArray()),
+                ["constant"] = new JsonArray(plan.Constant.Select(x => (JsonNode?)x).ToArray()),
+                ["condition_columns_removed"] = new JsonArray(plan.ConditionColumnsRemoved.Select(x => (JsonNode?)x).ToArray()),
+                ["samples_left_out"] = plan.Unknown.Count,
+            };
+            return plan;
         }
 
         /// <summary>
@@ -707,10 +934,6 @@ public static class DifferentialStage
             IndividualsRecord["individuals"] = bySample.Values.Select(s => s.Single()).Distinct(StringComparer.Ordinal).Count();
             return bySample.ToDictionary(kv => kv.Key, kv => kv.Value.Single(), StringComparer.Ordinal);
         }
-
-        /// <summary>The kit's channel an SDRF label names, as mzLib reads it (TMT10's <c>TMT131</c> is <c>131N</c>).</summary>
-        private static string Channel(IsobaricMassTag tag, string label) =>
-            SdrfIsobaricLabels.TryGetChannel(tag.TagType, label, out string? channel) && channel is not null ? channel : label;
 
         /// <summary>Runs one analysis into its folder and records it; a request the runner refuses is a finding.</summary>
         private string Analyse(string name, DifferentialRequest request)

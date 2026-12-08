@@ -148,6 +148,9 @@ public sealed record DesignSettings(string Dir, IReadOnlyList<string> ConditionC
 /// <see cref="MinMs2"/> (2026-11-20; aging 316, PXR-A217): the deposit's own MS2 floor for QC's <c>too_few_ms2</c>, in place of
 /// the profile's <c>[qc] min_ms2</c>, for files that are thin but real (PXD016039's high-pH fractions: 2,790 to 4,978 MS2
 /// under a floor of 5,000).
+/// <see cref="Strata"/> (2026-12-08; QuantProject 221 and 227, PXR-T40 and PXR-T43): the deposit's own strata for the
+/// differential stage, in place of GR-5's default list: SDRF columns (<c>characteristics[...]</c>, <c>factor value[...]</c>) or
+/// <c>plex</c>; an empty list analyses every sample together.
 /// </summary>
 public sealed record DepositException(
     string Accession,
@@ -164,7 +167,8 @@ public sealed record DepositException(
     SplitGroup? Split = null,
     double? MinIdentificationRate = null,
     int? MinMs2 = null,
-    bool? Differential = null)
+    bool? Differential = null,
+    IReadOnlyList<string>? Strata = null)
 {
     public const string NoAlkylation = "none";
 
@@ -201,6 +205,7 @@ public sealed record DepositException(
         if (MinIdentificationRate is { } floor) parts.Add($"min_identification_rate {floor.ToString(System.Globalization.CultureInfo.InvariantCulture)}");
         if (MinMs2 is { } minMs2) parts.Add($"min_ms2 {minMs2}");
         if (Differential == false) parts.Add("differential off");
+        if (Strata is { } strata) parts.Add(strata.Count == 0 ? "strata none" : $"strata {string.Join(", ", strata)}");
         return $"{string.Join(", ", parts)} ({Reason})";
     }
 }

@@ -49,6 +49,25 @@ deposit ingested or re-ingested on this release gets a new bundle id (schema 0.0
   and of the bundle, and is never compared. `samples_left_out` names each one with its `unknown_factors`, and
   `corrected_sdrf.unknown_factor_channels` counts them. A pooled reference's `not applicable` is a reference's, and is
   not counted. A search still refuses such an SDRF.
+- **The differential stage analyses each stratum on its own** (GR-5; PXR-T40 and PXR-T43, QuantProject 221 and 227).
+  Until now every sample of a deposit went into one analysis, so a deposit of two tissues or two subcellular fractions
+  compared, say, old liver with young kidney in one model.
+  - **The default strata:** an SDRF column named `organism part`, `cell type`, `preparation`, `fraction type`,
+    `subcellular fraction` or `cellular component` (`characteristics[...]`, else `factor value[...]`). It is a stratum
+    only where its known values differ among the samples analysed; a column with one value changes nothing.
+  - **A stratum is never part of the condition.** A condition column that is a stratum (PXD025618's `factor
+    value[subcellular fraction]`) is taken out, and each sample's condition is rebuilt from the others. The stage first
+    checks that all of them give the condition the search wrote, and refuses the deposit (`strata_condition_mismatch`)
+    if not.
+  - **A sample whose stratum is `not available`** where others have a value is left out, and `samples_left_out` names it
+    with its `unknown_strata`. It never becomes a stratum of its own.
+  - **A question can name the strata** (`[exceptions.<acc>] strata = [...]`, or in one group of a split): SDRF columns, or
+    `plex` for an isobaric deposit whose plexes hold the same animals (PXD059562). `[]` analyses every sample together.
+    The question's list replaces the default one, and mzLib records it as `curated_marking`. `differential --strata`
+    does the same by hand (`--strata none` for no strata). A question with this key loads only on this release.
+  - **What changes for a delivered deposit:** its analysis, at G163's combined rerun, wherever its SDRF has two organism
+    parts, cell types or fractions. No search is repeated. `provenance.json` records the strata in effect with their
+    levels, those of the list that change nothing, the condition columns taken out, and the samples in each stratum.
 - **A deposit can be split by cohort** (`[splits.<acc>] by = "cohort"`; aging PXR-A241, 2026-12-03). It is for a deposit
   that holds separate experiments on different animals or donors. Searched whole, its groups would be compared across the
   experiments.

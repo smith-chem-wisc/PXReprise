@@ -2002,7 +2002,7 @@ public sealed class BatchRunner
         string d = Run(acc), outDir = Path.Combine(d, "06_differential");
         try
         {
-            var record = PXReprise.Differential.DifferentialStage.Run(Path.Combine(d, "04_search"), outDir, null, _m.MaxThreads);
+            var record = PXReprise.Differential.DifferentialStage.Run(Path.Combine(d, "04_search"), outDir, null, _m.MaxThreads, _q.ExceptionFor(acc)?.Strata);
             var summary = PXReprise.Differential.DifferentialStage.Summary(record, outDir);
             var analyses = record["analyses"]!.AsArray();
             string findings = string.Join("; ", record["findings"]!.AsArray().Select(f => $"{f!["kind"]}: {f["detail"]}"));
