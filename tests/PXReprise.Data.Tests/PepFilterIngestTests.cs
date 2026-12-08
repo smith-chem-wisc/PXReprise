@@ -11,7 +11,7 @@ namespace PXReprise.Data.Tests;
 /// </summary>
 /// <remarks>The fixture's 1.1.11 label-free search is relabelled 1.1.15 and its results.txt reworded as 1.1.15 writes
 /// it under the PEP filter.</remarks>
-public class PepFilterIngestTests
+public partial class PepFilterIngestTests
 {
     private const string Accession = "PXD999999";
     private static readonly string[] OnePercentCounts = ["psms_1pct", "peptides", "protein_groups"];

@@ -77,7 +77,8 @@ Every number on a page is read from the catalog named in its footer, and nothing
   first. They come before the counts on purpose, because a reader who sees a count without its
   caveats will use it.
 - **What was found** are the `dataset_overview` columns, plus the producer's identification rate
-  and contaminant share from `metrics`, each shown with its definition id.
+  and contaminant share from `metrics`, each shown with its definition id, and its version when that is
+  not v1.
 - **Most frequent modifications** counts `ptm_sites` on target proteins by the search engine's own
   name.
 - **Reconciliation** says whether the bundle's counts agreed with the producer's. When they did

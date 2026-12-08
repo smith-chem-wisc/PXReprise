@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using PXReprise.Bundle;
 using PXReprise.Catalog;
 using PXReprise.Ingest.Sources;
@@ -707,27 +708,44 @@ public sealed partial class CatalogServer : IDisposable
     /// <summary>The published text behind a stored number, if <paramref name="target"/> names one. Definition ids are
     /// namespaced <c>&lt;owner&gt;:&lt;ID&gt;</c> (U7), and a number with no published definition carries
     /// <c>PROVISIONAL:&lt;NAME&gt;</c>.</summary>
+    /// <remarks><c>text</c> is the newest version's. Where another version says something else, each version's text follows
+    /// with how many datasets' numbers it describes: an agent given only the newest would read it onto all of them.</remarks>
     private Dictionary<string, object?>? DescribeDefinition(string target)
     {
         if (!Box.HasTable("definitions")) return null;
         var rows = Box.Dicts(
-            "SELECT DISTINCT definition_id, version, owner_project, text, url FROM definitions "
-            + "WHERE upper(definition_id) = upper(?) ORDER BY version DESC", [target]);
+                "SELECT definition_id, version, owner_project, text, url, count(DISTINCT dataset_id) AS n_datasets FROM definitions "
+                + "WHERE upper(definition_id) = upper(?) GROUP BY ALL", [target])
+            // Newest first, by number: as text, v10 sorts below v9.
+            .OrderByDescending(r => Regex.Replace(PyValues.Str(r["version"]), "[0-9]+", m => m.Value.PadLeft(9, '0')), StringComparer.Ordinal)
+            .ThenBy(r => PyValues.Str(r["text"]), StringComparer.Ordinal)
+            .ToList();
         if (rows.Count == 0) return null;
         var usedBy = Box.HasTable("metrics")
             ? Box.Dicts("SELECT DISTINCT name FROM metrics WHERE upper(definition_id) = upper(?) ORDER BY 1", [target])
             : [];
-        return new Dictionary<string, object?>(StringComparer.Ordinal)
+        var output = new Dictionary<string, object?>(StringComparer.Ordinal)
         {
             ["definition_id"] = rows[0]["definition_id"],
             ["owner_project"] = rows[0]["owner_project"],
             ["versions"] = rows.Select(r => r["version"]).ToList(),
             ["text"] = rows[0]["text"],
             ["url"] = rows[0]["url"],
-            ["metrics_using_it"] = usedBy.Select(r => r["name"]).ToList(),
-            ["provisional"] = PyValues.Upper(PyValues.Str(rows[0]["definition_id"])).StartsWith("PROVISIONAL:", StringComparison.Ordinal),
-            ["provenance"] = Provenance(),
         };
+        if (rows.Select(r => PyValues.Str(r["text"])).Distinct(StringComparer.Ordinal).Count() > 1)
+        {
+            output["text_is"] = $"{PyValues.Str(rows[0]["version"])}'s. Its versions differ, so read the one a number follows"
+                + (Box.HasTable("metrics") && ColumnTypes("metrics").ContainsKey(CatalogBuilder.DefinitionVersionColumn)
+                    ? $": `metrics.{CatalogBuilder.DefinitionVersionColumn}`." : ".");
+            output["texts"] = rows.Select(r => new Dictionary<string, object?>(StringComparer.Ordinal)
+            {
+                ["version"] = r["version"], ["n_datasets"] = r["n_datasets"], ["text"] = r["text"],
+            }).ToList();
+        }
+        output["metrics_using_it"] = usedBy.Select(r => r["name"]).ToList();
+        output["provisional"] = PyValues.Upper(PyValues.Str(rows[0]["definition_id"])).StartsWith("PROVISIONAL:", StringComparison.Ordinal);
+        output["provenance"] = Provenance();
+        return output;
     }
 
     private Dictionary<string, object?> DescribeStudyLayer(string layer)

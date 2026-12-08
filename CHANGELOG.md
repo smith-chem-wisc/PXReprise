@@ -133,6 +133,11 @@ deposit ingested or re-ingested on this release gets a new bundle id (schema 0.0
 - **Fixed: a search on MetaMorpheus's PEP filter was flagged `unexplained`** in `catalog_reconciliation`, and named in
   `catalog_bundles.reconciliation_failed`, though its counts agree with its producer. The build recounted its PSMs on the
   q-value rule. All 18 such deposits on aging's catalog read so. They agree from the next rebuild.
+- **Fixed: a search by MetaMorpheus 1.1.15 or later had no PSM, peptide or protein-group count and no ID rate in `metrics`**
+  (PXR-R84). Such a search counts by its own identification filter, which v1 of those definitions does not describe. The build now
+  files the four numbers under v2, from the copies that each bundle keeps, so nothing is re-ingested. `metrics` gains
+  `definition_version`, and an AI reader that asks for a definition whose versions differ is given each one. A dataset's page on the
+  site shows its ID rate again.
 - **Fixed: a contaminant intensity share nobody computed was stored as 0** (`metrics`,
   `contamination_intensity_share_median` and `_max`). An ingest on `cs-1.7.0` stores none where no run has a share. A bundle
   written before keeps its 0 until it is re-ingested: 88 of aging's 229, all 76 isobaric ones among them.
