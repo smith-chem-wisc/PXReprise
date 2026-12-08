@@ -221,7 +221,8 @@ public static class SchemaContract
     /// <remarks>Layer 0.7.0 (aging DEF-AGE-EFFECT-META v1.4) keys <c>age_effect_meta</c> by
     /// <c>method_scope</c> in place of <c>quant_method</c>, with two counts per method and the method terms used. A table
     /// at an earlier layer version has the columns it had then (<see cref="RemovedStudyColumns"/>). Layer 0.8.0 (aging
-    /// DEF-AGE-EFFECT v4) adds stage contrasts, the species' lifespan and life stages, and refusals as status rows.</remarks>
+    /// DEF-AGE-EFFECT v4) adds stage contrasts, the species' lifespan and life stages, refusals as status rows, and the studies
+    /// behind a pooled effect.</remarks>
     public static readonly IReadOnlyList<(string Layer, string Version, string Table, string Column)> AddedStudyColumns =
     [
         ("aging", "0.7.0", "age_effect_meta", "method_scope"),
@@ -234,6 +235,8 @@ public static class SchemaContract
         ("aging", "0.8.0", "age_effect_refusals", "status_detail"),
         ("aging", "0.8.0", "age_effect_meta", "effect_kind"),
         ("aging", "0.8.0", "age_effect_meta", "stage_pair"),
+        ("aging", "0.8.0", "age_effect_meta", "n_studies"),
+        ("aging", "0.8.0", "age_effect_meta", "study_ids"),
     ];
 
     /// <summary>Every study column removed from a table, with the layer version that removed it, the column it followed and

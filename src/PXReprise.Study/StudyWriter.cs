@@ -705,8 +705,8 @@ public static class StudyWriter
         ["age_effect_meta"] = [],
     };
 
-    /// <summary>What an age effect's kind requires of its row (aging layer 0.8.0, DATAREPO-92), which no column type can say.
-    /// Each rule refuses the whole delivery. A layer before 0.8.0 has no kinds, so nothing is checked.</summary>
+    /// <summary>What an age effect's kind requires of its row (aging layer 0.8.0, DATAREPO-92), and what one study, one vote requires of a
+    /// pooled one (DATAREPO-104), which no column type can say. Each rule refuses the whole delivery. A layer before 0.8.0 has no kinds, so nothing is checked.</summary>
     /// <exception cref="IngestException">A rule is broken. The message names it, with up to three examples.</exception>
     private static void CheckAgeEffects(string layer, IReadOnlyDictionary<string, List<Row>> tables)
     {
@@ -737,6 +737,11 @@ public static class StudyWriter
                 RefuseRows(layer, table, $"a `slope` has `{column}`", slopes.Where(r => Empty(r, column)).Select(Where));
                 RefuseRows(layer, table, $"a `stage_contrast` has no `{column}`", contrasts.Where(r => !Empty(r, column)).Select(Where));
             }
+            if (table != "age_effect_meta") continue;
+            static long Count(Row row, string column) => Convert.ToInt64(row[column], CultureInfo.InvariantCulture);
+            RefuseRows(layer, table, "`n_studies` counts the `study_ids`, each named once",
+                rows.Where(r => r["study_ids"] is List<object?> ids && (ids.Count != Count(r, "n_studies") || ids.Distinct().Count() != ids.Count)).Select(Where));
+            RefuseRows(layer, table, "`n_studies` is no more than `n_datasets`", rows.Where(r => Count(r, "n_studies") > Count(r, "n_datasets")).Select(Where));
         }
     }
 

@@ -1,5 +1,5 @@
-# aging study layer, v0.8.0 (2026-12-07: stage contrasts, the lifespan and life stages, and refusals as status rows,
-# aging 144/146 DATAREPO-92, `aging:DEF-AGE-EFFECT v4`, `-META v1.6`, `DEF-LIFE-COURSE v1`; v0.7.0 2026-11-12: `age_effect_meta` keyed by `method_scope` and `age_effect_method_terms`,
+# aging study layer, v0.8.0 (2026-12-07: stage contrasts, the lifespan and life stages, refusals as status rows, and one study
+# one vote, aging 144/146 DATAREPO-92 and 153 DATAREPO-104, `aging:DEF-AGE-EFFECT v4`, `-META v1.7`, `DEF-LIFE-COURSE v1`; v0.7.0 2026-11-12: `age_effect_meta` keyed by `method_scope` and `age_effect_method_terms`,
 # aging 126/135 DATAREPO-88 c, `aging:DEF-AGE-EFFECT-META v1.4`; v0.6.0 2026-10-19: `CuratedRunDesign` and `CuratedDesignFactor`, aging 102
 # DATAREPO-79 as amended by DATAREPO-82 (aging 108), with ptmQtl's A1-A4; v0.5.0 2026-09-29:
 # `CuratedSampleCharacteristic`, aging 078 REQ-DATAREPO-6; v0.4.0 2026-09-26: `SampleAge.age_source`,
@@ -355,7 +355,7 @@ classes:
   AgeEffectMeta:
     description: >-
       The pooled age effect for one feature ACROSS datasets. Content is
-      `aging:DEF-AGE-EFFECT-META v1.6`; a separate table from AgeEffect because combining datasets is a
+      `aging:DEF-AGE-EFFECT-META v1.7`; a separate table from AgeEffect because combining datasets is a
       different operation with different failure modes.
       The pooling is RANDOM-EFFECTS (DerSimonian-Laird), not fixed: these are different cohorts,
       tissues and instruments, and a fixed-effect model would assert one true effect. The
@@ -370,9 +370,10 @@ classes:
       enters this table the accession stops being the guard.
       NOR ACROSS KINDS OF EFFECT (layer 0.8.0, v1.6 section 6.6): slopes pool only with slopes, and a stage contrast only
       with contrasts of the same `stage_pair`.
-      `n_datasets = 1` is a legitimate row carrying a null `i_squared`. It is not a meta-analysis; it
-      is an honest statement that one dataset exists, which is the state of this repository for every
-      tissue it holds.
+      ONE STUDY, ONE VOTE (layer 0.8.0, v1.7 section 6.7): each study gives a pool one number, its several comparisons averaged
+      first, so no animal counts twice. "Seen in at least three datasets" means `n_studies >= 3`, never `n_datasets`.
+      `n_studies = 1` is a legitimate row carrying a null `i_squared`. It is not a meta-analysis; it
+      is an honest statement that one study exists.
       LABEL-FREE AND ISOBARIC (layer 0.7.0, `aging:DEF-AGE-EFFECT-META v1.4` section 6.5): never pool
       values across `quant_scale`; effects may be combined under `aging:DEF-AGE-EFFECT-META` v1.4, TMT
       read at MS3 only, with one method term per dataset (`age_effect_method_terms`). `method_scope`
@@ -397,17 +398,19 @@ classes:
       ci_low: {range: float, description: "Lower bound of the confidence interval on `beta_meta`."}
       ci_high: {range: float, description: "Upper bound of the confidence interval on `beta_meta`."}
       q_meta: {range: float, minimum_value: 0, maximum_value: 1, description: "Benjamini-Hochberg across features within the same stratum."}
-      n_datasets: {range: integer, required: true, description: "How many datasets contributed."}
-      dataset_ids: {range: Dataset, multivalued: true, required: true, description: "WHICH datasets contributed. C3 and D1 ask for an effect seen in at least three datasets and need the list, not the count."}
+      n_studies: {range: integer, required: true, minimum_value: 1, description: "How many studies contributed, each with one vote (`aging:DEF-AGE-EFFECT-META v1.7` section 6.7). Datasets split from one deposit, from one paper, or sharing any individual are ONE study. An effect seen in at least three datasets (C3, D1) is one with three of these. Added in layer 0.8.0."}
+      study_ids: {multivalued: true, required: true, description: "WHICH studies contributed, as aging names them: one for each of `n_studies`. Added in layer 0.8.0."}
+      n_datasets: {range: integer, required: true, description: "How many datasets are behind the votes. Several datasets of one study give one vote, so this can exceed `n_studies`: count independent evidence by `n_studies`, never by this."}
+      dataset_ids: {range: Dataset, multivalued: true, required: true, description: "WHICH datasets are behind the votes. C3 and D1 ask for an effect seen in at least three datasets, which is counted in studies (`n_studies`)."}
       n_datasets_label_free: {range: integer, required: true, minimum_value: 0, description: "How many of `n_datasets` are label-free (layer 0.7.0). 0 on an `all` row says it equals the `isobaric` row."}
       n_datasets_isobaric: {range: integer, required: true, minimum_value: 0, description: "How many of `n_datasets` are isobaric (layer 0.7.0). 0 on an `all` row says it equals the `label_free` row."}
       method_term_ids: {multivalued: true, description: "The `age_effect_method_terms` rows this pooled estimate used, one per isobaric dataset it rescaled (layer 0.7.0); empty when it rescaled none."}
-      i_squared: {range: float, minimum_value: 0, maximum_value: 1, description: "I-squared heterogeneity across datasets. Null when n_datasets = 1, which is not a defect."}
-      tau2: {range: float, description: "Between-dataset variance. H1's forest plot is made of this and i_squared."}
-      n_direction_agree: {range: integer, description: "Contributing datasets whose effect has the same sign as the pooled one. H6 and I3 want direction agreement rather than a pooled p-value."}
-      n_direction_disagree: {range: integer, description: "Contributing datasets whose effect has the opposite sign."}
-      leave_one_out_max_delta: {range: float, description: "The largest change in `beta_meta` from dropping any single dataset. C2 asks whether the age effect is driven by one dataset, and this answers it as a number rather than a judgement. Null when n_datasets = 1."}
-      definition_id: {range: Definition, required: true, description: "`aging:DEF-AGE-EFFECT-META v1.6` (v1.2 added `organism` to the key and the never-pool-across-organism rule; v1.3 the method term; v1.4 one term per isobaric dataset, and MS3 only in `all`; v1.5 the lifespan view; v1.6 stage contrasts pooled by stage pair)."}
+      i_squared: {range: float, minimum_value: 0, maximum_value: 1, description: "I-squared heterogeneity across the studies' votes. Null when `n_studies` = 1, which is not a defect."}
+      tau2: {range: float, description: "Between-study variance. H1's forest plot is made of this and i_squared."}
+      n_direction_agree: {range: integer, description: "Studies whose vote has the same sign as the pooled effect. H6 and I3 want direction agreement rather than a pooled p-value."}
+      n_direction_disagree: {range: integer, description: "Studies whose vote has the opposite sign."}
+      leave_one_out_max_delta: {range: float, description: "The largest change in `beta_meta` from dropping any single study. C2 asks whether the age effect is driven by one dataset, and this answers it as a number rather than a judgement. Null when `n_studies` = 1."}
+      definition_id: {range: Definition, required: true, description: "`aging:DEF-AGE-EFFECT-META v1.7` (v1.2 added `organism` to the key and the never-pool-across-organism rule; v1.3 the method term; v1.4 one term per isobaric dataset, and MS3 only in `all`; v1.5 the lifespan view; v1.6 stage contrasts pooled by stage pair; v1.7 one study, one vote)."}
 
   AgeEffectMethodTerm:
     description: >-

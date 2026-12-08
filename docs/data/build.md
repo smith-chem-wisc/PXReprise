@@ -158,7 +158,7 @@ separately from `Tables.Core` (`src/PXReprise.Bundle/Generated/Tables.g.cs`).
 |---|---|---|
 | `age_effects` | (dataset, feature, response, estimator, quant_basis, model_form, stratum, effect_kind), and for a stage contrast its stage pair and two levels | `aging:DEF-AGE-EFFECT v4` |
 | `age_effect_refusals` | one row per fit **not** performed, with its status | `aging:DEF-AGE-EFFECT v4` §5 |
-| `age_effect_meta` | (organism, feature, response, estimator, quant_basis, stratum, tissue, acquisition, method_scope, effect_kind, stage_pair) | `aging:DEF-AGE-EFFECT-META v1.6` |
+| `age_effect_meta` | (organism, feature, response, estimator, quant_basis, stratum, tissue, acquisition, method_scope, effect_kind, stage_pair) | `aging:DEF-AGE-EFFECT-META v1.7` |
 | `age_effects_by_lifespan` | a view: each slope of `age_effects`, with its change per tenth of the species' lifespan (catalog format 19) | `aging:DEF-AGE-EFFECT-META v1.5` §6.4 |
 | `sample_ages` | one row per sample | not yet definition-backed |
 | `curated_sample_characteristics` | (sample, characteristic) | aging's curation, versioned by `curation_version` (aging 078) |

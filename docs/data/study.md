@@ -238,7 +238,7 @@ only, with one method term per dataset.**
 
 ## Stage contrasts, lifespans and refusals (layer 0.8.0)
 
-`aging:DEF-AGE-EFFECT v4`, `-META v1.6` and `DEF-LIFE-COURSE v1` (aging DATAREPO-92).
+`aging:DEF-AGE-EFFECT v4`, `-META v1.7` and `DEF-LIFE-COURSE v1` (aging DATAREPO-92 and DATAREPO-104).
 
 - **Two kinds of age effect, in one table.** `effect_kind` says what `beta` is. A `slope` is the change per decade of age.
   A `stage_contrast` is an older group minus a younger one. A deposit with two age groups gives contrasts alone, and one with
@@ -253,6 +253,10 @@ only, with one method term per dataset.**
   QuantProject's `DEF-DIFF-STATUS` words and aging's own, as written, so a new reason never refuses a delivery. A status
   that starts with `fitted` is refused: that row is an age effect.
 - **`age_effect_meta`** is keyed by `effect_kind` and `stage_pair` as well.
+- **One study, one vote.** `age_effect_meta` requires `n_studies` and `study_ids` (a list: in a text file, split on `;`). Datasets
+  from one deposit, one paper or the same individuals are one study, and aging decides which. `n_datasets` and `dataset_ids` still
+  give every dataset behind the votes, so `n_datasets` can be the larger. `datarepo study` refuses a row whose `n_studies` is
+  not the number of its `study_ids`, or is above `n_datasets`.
 - **`age_effects_by_lifespan`**, a catalog view, scales each slope to a tenth of its species' lifespan
   (`beta * reference_lifespan_years / 100`, and `se`, `ci_low` and `ci_high` alike). It holds no contrast, which has no rate.
 - Nothing converts: the three tables held no rows when the layer moved. A 0.7.0 study bundle is refused by a build of this
