@@ -144,8 +144,9 @@ public static class QuestionLoader
                 var e = ParseException(file, dir, t, $"exceptions.{acc}", acc, t.RequiredString("reason"), null);
                 t.RefuseUnknownKeys();
                 if (!e.SelectsFiles && e.MaxFiles is null && e.MaxFileMb is null && e.MaxEstimatedMs2 is null && e.DeferIfMedianFileMb is null
-                    && e.Alkylation is null && e.Species is null && e.ReplaceFiles is null && e.MinIdentificationRate is null && e.MinMs2 is null)
-                    throw new ConfigException(file, $"exceptions.{acc} changes nothing: give a cap, include_files / exclude_files, alkylation, species, replace_files, min_identification_rate or min_ms2");
+                    && e.Alkylation is null && e.Species is null && e.ReplaceFiles is null && e.MinIdentificationRate is null && e.MinMs2 is null
+                    && e.Differential is null)
+                    throw new ConfigException(file, $"exceptions.{acc} changes nothing: give a cap, include_files / exclude_files, alkylation, species, replace_files, min_identification_rate, min_ms2 or differential = false");
                 exceptions[acc] = e;
             }
             ex.RefuseUnknownKeys();
@@ -308,9 +309,14 @@ public static class QuestionLoader
         int? minMs2 = Int("min_ms2");
         if (minMs2 is < 1)
             throw new ConfigException(file, $"{where}.min_ms2 is a number of MS2 spectra, at least 1 (got {minMs2})");
+        // 2026-12-08 (G176; QuantProject 221 item 5, aging REQ-QP-19): keeps the batch's differential stage off this deposit or
+        // split group, whatever the machine's `differential` says. Only false means anything: the stage otherwise follows the machine.
+        bool? differential = t.OptionalBool("differential");
+        if (differential is true)
+            throw new ConfigException(file, $"{where}.differential = true changes nothing (the stage follows the machine's `differential`): give false to keep the stage off");
         return new DepositException(key, reason, Rx("include_files"), Rx("exclude_files"),
             Int("max_files"), Int("max_file_mb"), t.OptionalInteger("max_est_ms2"), Int("defer_if_median_file_mb"), alkylation, species, replace, split,
-            minIdRate, minMs2);
+            minIdRate, minMs2, differential);
     }
 
     /// <summary>

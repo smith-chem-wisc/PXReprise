@@ -36,6 +36,12 @@ study bundle of another layer. No stored bundle id moves and nothing is re-inges
 bundles as written. The first publish derives every deposit's catalog rows once, since the catalog format moves to 19; a
 deposit ingested or re-ingested on this release gets a new bundle id (schema 0.0.19, `cs-1.7.0`).
 
+- **A question can keep the differential stage off one deposit** (`[exceptions.<acc>] differential = false`, or in one
+  group of a split; G176, QuantProject 221 and aging REQ-QP-19). Until now only the machine file could turn the stage off,
+  for every deposit. Such a deposit is searched and delivered as before, with no `06_differential`; its state entry
+  records `differential_off` with the entry's reason, and its manifest note says `differential off`. A stage already on
+  disk from before is never registered, at delivery or by the publish's catch-up. `differential = true` is refused, since
+  it changes nothing. A question with this key loads only on this release.
 - **A deposit can be split by cohort** (`[splits.<acc>] by = "cohort"`; aging PXR-A241, 2026-12-03). It is for a deposit
   that holds separate experiments on different animals or donors. Searched whole, its groups would be compared across the
   experiments.
