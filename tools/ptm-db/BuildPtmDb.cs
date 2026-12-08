@@ -8,8 +8,8 @@
 // Selection (aging, 2026-09-27):
 //   - catalog ptm_sites: target, best_q_value <= 0.01, best_ambiguity_level = '1';
 //   - biological classes only (Bio below); deamidation, citrullination, Gla, sulfo-Y, ADP-ribosyl excluded, and since
-//     agingPTM-v5 hydroxy-P and hydroxy-K, since agingPTM-v7 malonyl-K, since agingPTM-v11 dimethyl-K, trimethyl-K and
-//     dimethyl-R (UniProt's own sites of these classes are not touched);
+//     agingPTM-v5 hydroxy-P and hydroxy-K, since agingPTM-v7 malonyl-K, since agingPTM-v11 dimethyl-K and dimethyl-R,
+//     and trimethyl-K except on histones (OnlyOnHistones; UniProt's own sites of these classes are not touched);
 //   - n_psms >= --min-psms (5), summed over the organism's datasets;
 //   - dropped when the accession is not in the proteome (isoforms), the residue or position disagrees, or UniProt
 //     already has a 'modified residue' of the same chemistry there. mzLib loads only 'modified residue' and 'lipid
@@ -115,6 +115,11 @@ var prov = new JsonObject
     {
         ["q_max"] = 0.01, ["ambiguity_level"] = "1", ["target_only"] = true, ["min_psms_summed"] = minPsms,
         ["modifications"] = new JsonArray(Bio.Keys.Order(StringComparer.Ordinal).Select(k => (JsonNode)k).ToArray()),
+        ["only_on_histones"] = new JsonObject
+        {
+            ["modifications"] = new JsonArray(OnlyOnHistones.Order(StringComparer.Ordinal).Select(k => (JsonNode)k).ToArray()),
+            ["histone"] = "a UniProt entry whose similarity comment starts with one of: " + string.Join("; ", HistoneFamilies),
+        },
         ["excluded_if_uniprot_modified_residue_same_class"] = true,
         ["uniprot_overlap_ignored_for"] = new JsonArray(NotLoadedByMzLib.Order(StringComparer.Ordinal).Select(k => (JsonNode)k).ToArray()),
         ["enriched_for_excluded"] = exclProv,
@@ -133,7 +138,7 @@ var prov = new JsonObject
 foreach (var (org, src) in xmls.OrderBy(kv => kv.Key, StringComparer.Ordinal))
 {
     var t0 = Stopwatch.StartNew();
-    var (ann, seq, uni) = LoadUniprot(src);
+    var (ann, seq, uni, histones) = LoadUniprot(src);
     Dictionary<(string, int), (int Pos, bool Keep)>? uniKeep = null;
     JsonObject? uniProv = null;
     if (uniprotSites == "regular")
@@ -175,7 +180,9 @@ foreach (var (org, src) in xmls.OrderBy(kv => kv.Key, StringComparer.Ordinal))
     foreach (var found in rows.Where(r => r.Organism == org))
     {
         var s = found;
-        var (cls, res) = Bio[s.Modification];
+        // --from-sites may read an earlier build's list, made before a class left Bio.
+        if (!Bio.TryGetValue(s.Modification, out var bio)) { drop["class_not_selected"] = drop.GetValueOrDefault("class_not_selected") + 1; continue; }
+        var (cls, res) = bio;
         string? why = null;
         if (old is not null && !seq.ContainsKey(s.Accession))
         {
@@ -185,6 +192,7 @@ foreach (var (org, src) in xmls.OrderBy(kv => kv.Key, StringComparer.Ordinal))
         if (!seq.TryGetValue(s.Accession, out string? sq)) why ??= "not_in_canonical_xml";
         else if (s.Position < 1 || s.Position > sq.Length) why = "position_out_of_range";
         else if (res is null ? s.Position > 2 : sq[s.Position - 1] != res) why = res is null ? "nterm_acetyl_not_at_1_or_2" : "residue_mismatch";
+        else if (OnlyOnHistones.Contains(s.Modification) && !histones.Contains(s.Accession)) why = "not_on_a_histone";
         else if (!NotLoadedByMzLib.Contains(cls) && ann.TryGetValue((s.Accession, s.Position), out var have) && have.Contains(cls)) why = "already_in_uniprot";
         if (why is not null) { drop[why] = drop.GetValueOrDefault(why) + 1; continue; }
         var k = s with { Residue = sq![s.Position - 1] };
@@ -228,7 +236,7 @@ foreach (var (org, src) in xmls.OrderBy(kv => kv.Key, StringComparer.Ordinal))
     prov["organisms"]![org] = new JsonObject
     {
         ["source_xml"] = src, ["source_sha256"] = Sha(src), ["output_xml"] = dst, ["output_sha256"] = Sha(dst),
-        ["sites_written"] = written, ["proteins_touched"] = kept.Select(s => s.Accession).Distinct().Count(),
+        ["sites_written"] = written, ["proteins_touched"] = kept.Select(s => s.Accession).Distinct().Count(), ["histones"] = histones.Count,
         ["sites_by_modification"] = new JsonObject(perMod.Select(g => KeyValuePair.Create(g.Key, (JsonNode?)g.Count()))),
         ["dropped"] = new JsonObject(drop.Select(kv => KeyValuePair.Create(kv.Key, (JsonNode?)kv.Value))),
         ["sites_tsv"] = tsv, ["uniprot_sites"] = uniProv, ["wall_s"] = Math.Round(t0.Elapsed.TotalSeconds, 1),
@@ -361,7 +369,8 @@ static int RunIsoforms(string? catalog, string? fromSites, string outDir, string
         ["script"] = "PXReprise tools/ptm-db/BuildPtmDb.cs --mode isoforms (C# port of aging results/ptm_db_2026-09-27/isoform_sites.py)",
         ["tag"] = tag, ["catalog"] = meta, ["from_sites"] = fromSites, ["enriched_for_excluded"] = exclProv?.DeepClone(),
         ["rule"] = "site on an isoform accession, reported in a 1%-FDR target protein group that lists the isoform and not its canonical " +
-                   $"(MetaMorpheus parsimony); >= {minPsms} PSMs summed over those datasets",
+                   $"(MetaMorpheus parsimony); >= {minPsms} PSMs summed over those datasets; " +
+                   $"{string.Join(", ", OnlyOnHistones.Order(StringComparer.Ordinal))} only where the canonical's --proteome entry is a histone",
         ["dotnet"] = Environment.Version.ToString(),
         ["ensembl_only_canonicals"] = ensemblProv,
         ["only_accessions"] = only is null ? null : new JsonArray(only.Order(StringComparer.Ordinal).Select(a => (JsonNode?)a).ToArray()),
@@ -369,9 +378,11 @@ static int RunIsoforms(string? catalog, string? fromSites, string outDir, string
     };
     foreach (var (org, src) in xmls.OrderBy(kv => kv.Key, StringComparer.Ordinal))
     {
-        var (_, seq, _) = LoadUniprot(src);
+        var (_, seq, _, _) = LoadUniprot(src);
         var keep = new Dictionary<string, List<Site>>(StringComparer.Ordinal);
         var elsewhere = new SortedSet<string>(StringComparer.Ordinal);
+        var leftOut = new SortedDictionary<string, int>(StringComparer.Ordinal);
+        HashSet<string>? histones = null;   // the canonical proteome's, read only if a site needs them
         foreach (var (k, v) in selected.Where(kv => kv.Key.Org == org))
         {
             // The searches also carry other isoform databases (tier3_compartment since v1), so a site's accession may belong
@@ -379,6 +390,16 @@ static int RunIsoforms(string? catalog, string? fromSites, string outDir, string
             if (!seq.TryGetValue(k.Acc, out string? sq)) { elsewhere.Add(k.Acc); continue; }
             if (k.Pos < 1 || k.Pos > sq.Length || sq[k.Pos - 1].ToString() != k.Res)
                 throw new InvalidDataException($"{k.Acc} {k.Pos}: residue {k.Res} does not match the isoform sequence in {src}");
+            // --from-sites may read an earlier build's list, made before a class left Bio.
+            string? why = !Bio.ContainsKey(k.Mod) ? "class_not_selected" : null;
+            if (why is null && OnlyOnHistones.Contains(k.Mod))
+            {
+                // An isoform XML carries no family comments: the canonical's entry in the proteome decides.
+                histones ??= proteomes.TryGetValue(org, out string? prot) ? LoadUniprot(prot).Histones
+                    : throw new ArgumentException($"{k.Mod} is selected only on histones: give --proteome {org}=<UniProt proteome XML> to know them");
+                if (!histones.Contains(canon.GetValueOrDefault(k.Acc) ?? k.Acc.Split('-')[0])) why = "not_on_a_histone";
+            }
+            if (why is not null) { leftOut[why] = leftOut.GetValueOrDefault(why) + 1; continue; }
             (keep.TryGetValue(k.Acc, out var l) ? l : keep[k.Acc] = new()).Add(new Site(org, k.Acc, k.Pos, k.Mod, "", v.Datasets.Count, v.Psms, string.Join(",", v.Datasets)));
         }
         string dst = Path.Combine(outDir, Path.GetFileName(src).Replace(".xml", $"_{tag}.xml"));
@@ -388,6 +409,7 @@ static int RunIsoforms(string? catalog, string? fromSites, string outDir, string
             ["source_xml"] = src, ["source_sha256"] = Sha(src), ["output_xml"] = dst, ["output_sha256"] = Sha(dst), ["sites_written"] = written,
             ["sites_by_accession"] = new JsonObject(keep.OrderBy(kv => kv.Key, StringComparer.Ordinal).Select(kv => KeyValuePair.Create(kv.Key, (JsonNode?)kv.Value.Count))),
             ["selected_accessions_not_in_this_xml"] = new JsonArray(elsewhere.Select(a => (JsonNode?)a).ToArray()),
+            ["left_out"] = new JsonObject(leftOut.Select(kv => KeyValuePair.Create(kv.Key, (JsonNode?)kv.Value))),
         };
         Console.WriteLine($"{org}: {written} isoform sites written to {dst}" + (elsewhere.Count > 0 ? $"; {elsewhere.Count} selected accession(s) not in this XML: {string.Join(", ", elsewhere)}" : ""));
     }
@@ -583,12 +605,14 @@ static List<Site> FromSites(string dir, IEnumerable<string> orgs) =>
         .Select(p => new Site(o, p[0], int.Parse(p[1]), p[3], p[4], int.Parse(p[5]), long.Parse(p[6]), p[7]))).ToList();
 
 /// <summary>(accession, position) -> chemistry classes of UniProt 'modified residue' features; accession -> sequence;
-/// and every such feature in document order (its index among the entry's modified residues; position 0 when it has none).</summary>
-static (Dictionary<(string, int), HashSet<string>> Ann, Dictionary<string, string> Seq, List<UniSite> Sites) LoadUniprot(string xml)
+/// and every such feature in document order (its index among the entry's modified residues; position 0 when it has none);
+/// and the accessions of the histones (HistoneFamilies).</summary>
+static (Dictionary<(string, int), HashSet<string>> Ann, Dictionary<string, string> Seq, List<UniSite> Sites, HashSet<string> Histones) LoadUniprot(string xml)
 {
     var ann = new Dictionary<(string, int), HashSet<string>>();
     var seq = new Dictionary<string, string>(StringComparer.Ordinal);
     var sites = new List<UniSite>();
+    var histones = new HashSet<string>(StringComparer.Ordinal);
     using var reader = XmlReader.Create(xml, new XmlReaderSettings { DtdProcessing = DtdProcessing.Ignore, IgnoreWhitespace = true });
     reader.MoveToContent();
     // The document's own namespace: UniProt's REST files declare http://uniprot.org/uniprot, its FTP reference proteomes
@@ -602,6 +626,9 @@ static (Dictionary<(string, int), HashSet<string>> Ann, Dictionary<string, strin
         var e = (XElement)XNode.ReadFrom(reader);
         string acc = e.Element(ns + "accession")!.Value;
         string sq = seq[acc] = string.Concat(e.Element(ns + "sequence")!.Value.Where(c => !char.IsWhiteSpace(c)));
+        if (e.Elements(ns + "comment").Where(c => (string?)c.Attribute("type") == "similarity").Select(c => c.Element(ns + "text")?.Value ?? "")
+            .Any(t => HistoneFamilies.Any(h => t.StartsWith(h, StringComparison.Ordinal))))
+            histones.Add(acc);
         int index = 0;
         foreach (var f in e.Elements(ns + "feature").Where(f => (string?)f.Attribute("type") == "modified residue"))
         {
@@ -618,7 +645,7 @@ static (Dictionary<(string, int), HashSet<string>> Ann, Dictionary<string, strin
             sites.Add(new UniSite(acc, index++, pos, pos >= 1 && pos <= sq.Length ? sq[pos - 1] : '?', desc, cls));
         }
     }
-    return (ann, seq, sites);
+    return (ann, seq, sites, histones);
 }
 
 /// <summary>--uniprot-sites regular: each UniProt modified residue with the deposits that vouch for it (comma-joined;
@@ -871,9 +898,11 @@ static partial class Program
     {
         ["Phosphorylation on S"] = ("phospho", 'S'), ["Phosphorylation on T"] = ("phospho", 'T'), ["Phosphorylation on Y"] = ("phospho", 'Y'),
         ["Acetylation on K"] = ("acetylK", 'K'), ["Acetylation on X"] = ("acetylNterm", null),
-        ["Methylation on K"] = ("me1K", 'K'), ["Methylation on R"] = ("me1R", 'R'),
+        ["Methylation on K"] = ("me1K", 'K'), ["Trimethylation on K"] = ("me3K", 'K'), ["Methylation on R"] = ("me1R", 'R'),
         // agingPTM-v11 (the maintainer, 2026-12-08: "i agree with your recommendations for what to remove from the xml"):
-        // Dimethylation on K, Trimethylation on K and Dimethylation on R are not selected. Each keeps the residue's charge,
+        // Dimethylation on K and Dimethylation on R are not selected, and Trimethylation on K only on histones
+        // (OnlyOnHistones; the maintainer, same day: "lets keep the ones on histones. if we every want to extend
+        // identification to more cases, we'll need more data on real trimethylations"). Each keeps the residue's charge,
         // so a real one hardly moves its peptide's elution against the unmodified form (UniProt's sites: 1-2% of the
         // gradient), yet GPTMD's sites of these three move 9-12%, and more matches per site do not make them agree.
         // UniProt's own sites of the three are kept or left out as before (--uniprot-sites). The comparison rests on few
@@ -887,6 +916,18 @@ static partial class Program
         ["Crotonylation on K"] = ("crotonyl", 'K'), ["Butyrylation on K"] = ("butyryl", 'K'), ["Hydroxybutyrylation on K"] = ("hydroxybutyryl", 'K'),
         ["HexNAc on S"] = ("oglcnac", 'S'), ["HexNAc on T"] = ("oglcnac", 'T'),
         ["GG (Ubiquitination Site) on K"] = ("GG", 'K'),
+    };
+
+    /// <summary>Bio modifications selected only on a histone (agingPTM-v11): H1, H2A, H2B, H3 and H4, variants included,
+    /// as UniProt's similarity comment places the entry (HistoneFamilies). An isoform's canonical decides.</summary>
+    static readonly HashSet<string> OnlyOnHistones = new(StringComparer.Ordinal) { "Trimethylation on K" };
+
+    /// <summary>The starts of UniProt's similarity comments that make an entry a histone (not "histone deacetylase",
+    /// not "histone-like Alba").</summary>
+    static readonly string[] HistoneFamilies =
+    {
+        "Belongs to the histone H1/H5 family", "Belongs to the histone H2A family", "Belongs to the histone H2B family",
+        "Belongs to the histone H3 family", "Belongs to the histone H4 family",
     };
 
     /// <summary>UniProt 'modified residue' description prefix -> the Unimod id the catalog's ptm_sites gives the same
