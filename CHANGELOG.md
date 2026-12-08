@@ -153,6 +153,9 @@ deposit ingested or re-ingested on this release gets a new bundle id (schema 0.0
   files the four numbers under v2, from the copies that each bundle keeps, so nothing is re-ingested. `metrics` gains
   `definition_version`, and an AI reader that asks for a definition whose versions differ is given each one. A dataset's page on the
   site shows its ID rate again.
+- **Fixed: a TMT dataset was flagged for its empty channels** (`isobaric_channels_not_in_sdrf`, a warning). It said that nothing is
+  known about the sample in each one, when no sample was put in them. An ingest on `cs-1.7.0` counts only the channels that hold a sample,
+  and the build leaves out a stored warning that counts only empty ones: 18 of the 21 on aging's catalog.
 - **Fixed: a contaminant intensity share nobody computed was stored as 0** (`metrics`,
   `contamination_intensity_share_median` and `_max`). An ingest on `cs-1.7.0` stores none where no run has a share, and
   the build leaves out the 0 that a bundle written before holds: 88 of aging's 229, all 76 isobaric ones among them.

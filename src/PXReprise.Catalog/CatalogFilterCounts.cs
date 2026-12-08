@@ -29,7 +29,8 @@ public static partial class CatalogBuilder
     private sealed record FilterCount(string Name, double Value, Def Definition, string Source);
 
     /// <summary>Files every bundle's filter counts and their definitions' texts, leaves out the contaminant shares nobody
-    /// computed, and gives each <c>metrics</c> row the version its bundle's <c>definitions</c> names.</summary>
+    /// computed and the warnings about empty channels, and gives each <c>metrics</c> row the version its bundle's
+    /// <c>definitions</c> names.</summary>
     /// <returns>How many rows were added (below 0: left out), by bundle and table, for the check that a copied table holds its
     /// bundle's rows.</returns>
     private static Dictionary<(string BundleId, string Table), long> AddFilterCounts(DuckDBConnection con, IReadOnlyList<BundleRef> bundles)
@@ -55,12 +56,18 @@ public static partial class CatalogBuilder
         const string uncomputed = "scope = 'dataset' AND value = 0 AND name IN ('contamination_intensity_share_median', "
             + "'contamination_intensity_share_min', 'contamination_intensity_share_max') AND bundle_id NOT IN "
             + "(SELECT bundle_id FROM metrics WHERE scope = 'run' AND name = 'contamination_intensity_share')";
-        foreach (var row in Query(con, $"SELECT bundle_id, count(*) FROM metrics WHERE {uncomputed} GROUP BY 1"))
-            added[((string)row[0]!, "metrics")] = added.GetValueOrDefault(((string)row[0]!, "metrics")) - PyInt(row[1]!);
-        Exec(con, $"DELETE FROM metrics WHERE {uncomputed}");
+        LeaveOut("metrics", uncomputed);
+        LeaveOut("findings", OnlyEmptyChannelsSql("findings"));
         Exec(con, $"ALTER TABLE metrics ADD COLUMN {DefinitionVersionColumn} VARCHAR");
         Exec(con, $"UPDATE metrics SET {DefinitionVersionColumn} = d.version FROM definitions d WHERE d.bundle_id = metrics.bundle_id AND d.definition_id = metrics.definition_id");
         return added;
+
+        void LeaveOut(string table, string condition)
+        {
+            foreach (var row in Query(con, $"SELECT bundle_id, count(*) FROM {table} WHERE {condition} GROUP BY 1"))
+                added[((string)row[0]!, table)] = added.GetValueOrDefault(((string)row[0]!, table)) - PyInt(row[1]!);
+            Exec(con, $"DELETE FROM {table} WHERE {condition}");
+        }
     }
 
     /// <summary>What one bundle's stored sources give: nothing when the search counted by the q-value and the notch together

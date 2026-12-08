@@ -429,7 +429,7 @@ catalogs/
 
 - **The bundle and engine tables are views** over the store's Parquet (`quant_values`, `peptidoforms`, `proteins`, ...), with
   `dataset_id` and `bundle_id` written into each view per file, so a filter on one dataset reads that dataset's files
-  only. `samples`, `metrics` and `definitions` are still copied, because the build adds to them. The derived
+  only. `samples`, `metrics`, `definitions` and `findings` are still copied, because the build changes them. The derived
   tables, the study tables, the manifest's tables and the catalog's own tables are copied too: they are small. A
   catalog folder is megabytes, not tens of gigabytes, and a build copies only its smallest tables.
 - **Each deposit's derived rows are computed once** (D48 step 2b) and kept in the folder, under

@@ -201,7 +201,7 @@ public static class Isobaric
     /// design's <c>Plex</c> and <c>Sample Type</c> verbatim (schema 0.0.17).</summary>
     /// <param name="sdrfAssays">The assays the SDRF gave, after the data-file gate; their channels are the SDRF's labels.</param>
     /// <returns>The assays; the samples they name (SDRF samples kept, design samples added); the SDRF characteristics of
-    /// the kept samples; and the channels that found no SDRF sample.</returns>
+    /// the kept samples; and the channels holding a sample that no SDRF row names.</returns>
     public static (List<Row> Assays, List<Row> Samples, List<Row> Characteristics, List<DesignChannel> NotInSdrf) PlaceAssays(
         Design design, string datasetId, List<Row> sdrfAssays, List<Row> samples, List<Row> characteristics, string? organism)
     {
@@ -224,9 +224,9 @@ public static class Isobaric
         foreach (var c in design.Channels)
         {
             var sampleId = SdrfSampleOf(c);
-            if (sampleId is null) notInSdrf.Add(c);
             if (sampleId is null && !c.IsEmpty)
             {
+                notInSdrf.Add(c);
                 var name = c.SampleName.Length > 0 ? c.SampleName : $"{c.File} {c.Tag}";
                 sampleId = $"{datasetId}:{name}";
                 if (sdrfIds.Contains(sampleId)) sampleId += "#design";  // a design sample named as an SDRF sample it is not
