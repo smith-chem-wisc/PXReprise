@@ -34,7 +34,8 @@ pin cannot read stops the driver.
 `datarepo study` again with this release before its first publish.** aging's layer moves to 0.8.0, and a build refuses a
 study bundle of another layer. No stored bundle id moves and nothing is re-ingested: the build serves 0.0.17 and 0.0.18
 bundles as written. The first publish derives every deposit's catalog rows once, since the catalog format moves to 19; a
-deposit ingested or re-ingested on this release gets a new bundle id (schema 0.0.19, `cs-1.7.0`).
+deposit ingested or re-ingested on this release gets a new bundle id (schema 0.0.19, `cs-1.7.0`). An instance that
+runs ptmQtl's engines runs `ptmqtl.site_pairs` and `ptmqtl.pool_pairs` again (`DEF-PTM-PAIR v4`, below).
 
 - **A deposit can be split by cohort** (`[splits.<acc>] by = "cohort"`; aging PXR-A241, 2026-12-03). It is for a deposit
   that holds separate experiments on different animals or donors. Searched whole, its groups would be compared across the
@@ -140,6 +141,17 @@ deposit ingested or re-ingested on this release gets a new bundle id (schema 0.0
   modification, so its occupancy is probably low. Four `ptm_stoichiometry` descriptions said it was a measured zero or
   let a reader take it for one. Schema 0.0.19 says it is censored from above: never averaged in as 0, never dropped as NA.
   No stored value changes. A new ingest (`cs-1.7.0`) copies v3.44's definition into its bundle.
+- **A modification must be seen in three spectra before ptmQtl tests it** (ptmQtl D96; `ptmQtl:DEF-PTM-PAIR v4`). A site that a
+  deposit's whole-proteome runs show modified in fewer than 3 spectra is left out of its co-varying pairs (type A).
+  - **Why:** a modification seen once is often a wrong identification. By decoys, over 186 deposits, 25 % of modified
+    peptidoforms with one match are wrong, and 4 % of those with three or more (under the notch q-value).
+  - The spectra are `ptm_stoichiometry.n_modified_psms`, summed over those runs. The sites left out are counted in the run
+    record's `left_out`.
+  - Same-molecule pairs (type P) and site-trait fits (`DEF-SITE-TRAIT v2`) are unchanged.
+  - **To adopt it, run `ptmqtl.site_pairs` again on every deposit it has run on, then `ptmqtl.pool_pairs`.** The batch's catch-up
+    does not: it runs only deposits with no result recorded. Until then, `pool_pairs` refuses a pool that holds a v3 deposit,
+    and a publish still goes on.
+  - **Tests.** ptmQtl's reference case v5 (`Fixtures/ptmqtl-reference-v5`, in place of v3) is reproduced row for row.
 - **aging's study layer 0.8.0** (aging DATAREPO-92, -104, -106; `DEF-AGE-EFFECT v4`, `-META v1.7`, `DEF-LIFE-COURSE v1`). See
   [study.md](docs/data/study.md).
   - A deposit's old-against-young difference is an age effect of its own kind (`effect_kind = stage_contrast`), beside the

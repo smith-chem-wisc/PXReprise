@@ -7,14 +7,14 @@ using Quantification.PtmQtl;
 namespace PXReprise.Data.Tests;
 
 /// <summary>The ptmqtl.* engines (ptmQtl 025-030; our 026, 031): ptmQtl's reference case, reproduced.</summary>
-/// <remarks>Fixtures/ptmqtl-reference-v3 is ptmQtl's own `results/reference_case_v3` (DEF-PTM-PAIR v3: bounds, depth,
+/// <remarks>Fixtures/ptmqtl-reference-v5 is ptmQtl's own `results/reference_case_v5` (DEF-PTM-PAIR v4: bounds, depth, D96,
 /// D78's null; DEF-SITE-TRAIT v2: log2 odds; see its PROVENANCE.md). The inputs are parsed as `tools/ptmqtl-reference`
 /// reads them; the engine core then has to give `expected/`: numbers to 1e-12 relative, text exactly.</remarks>
 public class PtmQtlEngineTests
 {
     private static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
 
-    private static string Dir => Path.Combine(TestContext.CurrentContext.TestDirectory, "Fixtures", "ptmqtl-reference-v3");
+    private static string Dir => Path.Combine(TestContext.CurrentContext.TestDirectory, "Fixtures", "ptmqtl-reference-v5");
 
     private sealed record Pool(string Id, IReadOnlySet<string> Members);
 
@@ -73,7 +73,7 @@ public class PtmQtlEngineTests
                 o["previous_residue"].Length > 0 ? o["previous_residue"][0] : null)).ToList(),
             occupancy.Where(c => c["dataset"] == ds).Select(c => new StoredOccupancyCell(c["run"], c["protein"], int.Parse(c["position"], Inv),
                 c["residue"][0], c["site_type"], c["modification"], c["state"], D(c["fraction"]), D(c["intensity_modified"]),
-                D(c["intensity_total"]), bool.Parse(c["unmodified_quantified"]))).ToList(),
+                D(c["intensity_total"]), bool.Parse(c["unmodified_quantified"])) { ModifiedPsms = long.Parse(c["n_modified_psms"], Inv) }).ToList(),
             runs.Where(r => r["dataset"] == ds).ToDictionary(r => r["run"], r => r["combine_to"], StringComparer.Ordinal),
             unimod,
             enriched.Contains(ds))
@@ -197,6 +197,34 @@ public class PtmQtlEngineTests
         Assert.That(() => PtmQtlCore.SitePairs(d1 with { SearchEngineVersion = null }), Throws.TypeOf<RunnerException>().With.Message.Contains("S1"));
         var mixed = d1 with { Occupancy = [.. d1.Occupancy, d1.Occupancy[0] with { Run = "S2", State = "covered_zero" }] };
         Assert.That(() => PtmQtlCore.SitePairs(mixed), Throws.TypeOf<RunnerException>().With.Message.Contains("never mixed"));
+    }
+
+    /// <summary>ptmQtl D96: a site that a deposit's whole-proteome runs show modified in fewer than three spectra is in none of
+    /// its type A pairs, and is counted. The reference case has P5 S23 in 2 spectra of D1 and 3 of D2, and P6 S33 in 3 of
+    /// D1. A site whose spectra are not known is kept.</summary>
+    [Test]
+    public void ASiteSeenModifiedInFewerThanThreeSpectraIsInNoTypeAPair()
+    {
+        var all = Datasets().ToDictionary(d => d.DatasetId);
+        (string Proteins, long Sites) TypeA(PtmQtlDataset d)
+        {
+            var result = PtmQtlCore.SitePairs(d);
+            var proteins = result.Pairs.Where(p => p.Pair.ResultType == PairResultType.A).SelectMany(p => new[] { p.A.Protein, p.B.Protein });
+            return (string.Join(",", proteins.Where(p => p is "P5" or "P6").Distinct().Order(StringComparer.Ordinal)),
+                result.LeftOut["ptmQtl D96 sites left out: seen modified in fewer than 3 spectra"]);
+        }
+        var d1 = all["D1"];
+        var unknown = d1 with { Occupancy = d1.Occupancy.Select(c => c.Protein == "P5" ? c with { ModifiedPsms = null } : c).ToList() };
+        // Without run S2, which is then not a whole proteome (S3b), P6 is seen in 2 spectra of those that count.
+        var fewerRuns = d1 with { OccupancyRuns = d1.RunToSample.Keys.Where(r => r != "S2").ToHashSet(StringComparer.Ordinal) };
+        Assert.Multiple(() =>
+        {
+            Assert.That(PtmQtlCore.MinModifiedPsms, Is.EqualTo(3));
+            Assert.That(TypeA(d1), Is.EqualTo(("P6", 1L)));
+            Assert.That(TypeA(all["D2"]), Is.EqualTo(("P5", 0L)));
+            Assert.That(TypeA(unknown), Is.EqualTo(("P5,P6", 0L)));
+            Assert.That(TypeA(fewerRuns), Is.EqualTo(("", 2L)));
+        });
     }
 
     /// <summary>v3's bounds at their edges, each counted, none guessed: an <c>intensity_unassigned</c> cell counts as
