@@ -8,8 +8,10 @@
 // Selection (aging, 2026-09-27):
 //   - catalog ptm_sites: target, best_q_value <= 0.01, best_ambiguity_level = '1';
 //   - biological classes only (Bio below); deamidation, citrullination, Gla, sulfo-Y, ADP-ribosyl excluded, and since
-//     agingPTM-v5 hydroxy-P and hydroxy-K, since agingPTM-v7 malonyl-K, since agingPTM-v11 dimethyl-K and dimethyl-R,
-//     and trimethyl-K except on histones (OnlyOnHistones; UniProt's own sites of these classes are not touched);
+//     agingPTM-v5 hydroxy-K, since agingPTM-v7 malonyl-K, since agingPTM-v11 dimethyl-K, dimethyl-R, succinyl-K,
+//     glutaryl-K, crotonyl-K, butyryl-K and hydroxybutyryl-K; trimethyl-K only on histones (OnlyOnHistones) and,
+//     since agingPTM-v11 again, hydroxy-P only before a collagen repeat's glycine (OnlyBeforeCollagenGlycine).
+//     UniProt's own sites of these classes are not touched;
 //   - n_psms >= --min-psms (5), summed over the organism's datasets;
 //   - dropped when the accession is not in the proteome (isoforms), the residue or position disagrees, or UniProt
 //     already has a 'modified residue' of the same chemistry there. mzLib loads only 'modified residue' and 'lipid
@@ -120,6 +122,11 @@ var prov = new JsonObject
             ["modifications"] = new JsonArray(OnlyOnHistones.Order(StringComparer.Ordinal).Select(k => (JsonNode)k).ToArray()),
             ["histone"] = "a UniProt entry whose similarity comment starts with one of: " + string.Join("; ", HistoneFamilies),
         },
+        ["only_before_a_collagen_glycine"] = new JsonObject
+        {
+            ["modifications"] = new JsonArray(OnlyBeforeCollagenGlycine.Order(StringComparer.Ordinal).Select(k => (JsonNode)k).ToArray()),
+            ["rule"] = "the next residue is a glycine that is one of three in G-x-x-G-x-x-G, in the entry's sequence",
+        },
         ["excluded_if_uniprot_modified_residue_same_class"] = true,
         ["uniprot_overlap_ignored_for"] = new JsonArray(NotLoadedByMzLib.Order(StringComparer.Ordinal).Select(k => (JsonNode)k).ToArray()),
         ["enriched_for_excluded"] = exclProv,
@@ -193,6 +200,7 @@ foreach (var (org, src) in xmls.OrderBy(kv => kv.Key, StringComparer.Ordinal))
         else if (s.Position < 1 || s.Position > sq.Length) why = "position_out_of_range";
         else if (res is null ? s.Position > 2 : sq[s.Position - 1] != res) why = res is null ? "nterm_acetyl_not_at_1_or_2" : "residue_mismatch";
         else if (OnlyOnHistones.Contains(s.Modification) && !histones.Contains(s.Accession)) why = "not_on_a_histone";
+        else if (OnlyBeforeCollagenGlycine.Contains(s.Modification) && !BeforeCollagenGlycine(sq, s.Position)) why = "not_before_a_collagen_glycine";
         else if (!NotLoadedByMzLib.Contains(cls) && ann.TryGetValue((s.Accession, s.Position), out var have) && have.Contains(cls)) why = "already_in_uniprot";
         if (why is not null) { drop[why] = drop.GetValueOrDefault(why) + 1; continue; }
         var k = s with { Residue = sq![s.Position - 1] };
@@ -370,7 +378,8 @@ static int RunIsoforms(string? catalog, string? fromSites, string outDir, string
         ["tag"] = tag, ["catalog"] = meta, ["from_sites"] = fromSites, ["enriched_for_excluded"] = exclProv?.DeepClone(),
         ["rule"] = "site on an isoform accession, reported in a 1%-FDR target protein group that lists the isoform and not its canonical " +
                    $"(MetaMorpheus parsimony); >= {minPsms} PSMs summed over those datasets; " +
-                   $"{string.Join(", ", OnlyOnHistones.Order(StringComparer.Ordinal))} only where the canonical's --proteome entry is a histone",
+                   $"{string.Join(", ", OnlyOnHistones.Order(StringComparer.Ordinal))} only where the canonical's --proteome entry is a histone; " +
+                   $"{string.Join(", ", OnlyBeforeCollagenGlycine.Order(StringComparer.Ordinal))} only directly before a glycine that is one of three in G-x-x-G-x-x-G",
         ["dotnet"] = Environment.Version.ToString(),
         ["ensembl_only_canonicals"] = ensemblProv,
         ["only_accessions"] = only is null ? null : new JsonArray(only.Order(StringComparer.Ordinal).Select(a => (JsonNode?)a).ToArray()),
@@ -391,7 +400,8 @@ static int RunIsoforms(string? catalog, string? fromSites, string outDir, string
             if (k.Pos < 1 || k.Pos > sq.Length || sq[k.Pos - 1].ToString() != k.Res)
                 throw new InvalidDataException($"{k.Acc} {k.Pos}: residue {k.Res} does not match the isoform sequence in {src}");
             // --from-sites may read an earlier build's list, made before a class left Bio.
-            string? why = !Bio.ContainsKey(k.Mod) ? "class_not_selected" : null;
+            string? why = !Bio.ContainsKey(k.Mod) ? "class_not_selected"
+                : OnlyBeforeCollagenGlycine.Contains(k.Mod) && !BeforeCollagenGlycine(sq, k.Pos) ? "not_before_a_collagen_glycine" : null;
             if (why is null && OnlyOnHistones.Contains(k.Mod))
             {
                 // An isoform XML carries no family comments: the canonical's entry in the proteome decides.
@@ -910,10 +920,16 @@ static partial class Program
         // agingPTM-v5 (the maintainer, 2026-10-26/27: "clean the databases and keep them clean until other PRs produce clean
         // databases"): Hydroxylation on P and K are not selected. GPTMD's sites of both carry the misplaced Met/Trp
         // oxidation fingerprint. Put them back once GPTMD's own filters make them clean.
+        // agingPTM-v11 (the maintainer, 2026-12-08: "yes"): Hydroxylation on P is selected again, but only directly
+        // before a collagen repeat's glycine (OnlyBeforeCollagenGlycine). 94% of those elute where UniProt's
+        // hydroxyprolines do, against at most 50% of the rest. Hydroxylation on K stays out.
+        ["Hydroxylation on P"] = ("hydroxyP", 'P'),
         // agingPTM-v7: Malonylation on K is not selected either. Its GPTMD sites run 10.1% on entrapment partners under
         // label-free-dda@12, and @13 takes it out of GPTMD's list.
-        ["Succinylation on K"] = ("succinyl", 'K'), ["Glutarylation on K"] = ("glutaryl", 'K'),
-        ["Crotonylation on K"] = ("crotonyl", 'K'), ["Butyrylation on K"] = ("butyryl", 'K'), ["Hydroxybutyrylation on K"] = ("hydroxybutyryl", 'K'),
+        // agingPTM-v11 (the maintainer, same "yes"): Succinylation, Glutarylation, Crotonylation, Butyrylation and
+        // Hydroxybutyrylation on K are not selected either. Real ones elute 17-33% of the gradient after the unmodified
+        // peptide (about 50 synthetic peptides each, ProteomeTools' PTM TrainKit), while GPTMD's hardly move: at most 3-29%
+        // elute where real ones do. UniProt's own sites of the five are kept or left out as before.
         ["HexNAc on S"] = ("oglcnac", 'S'), ["HexNAc on T"] = ("oglcnac", 'T'),
         ["GG (Ubiquitination Site) on K"] = ("GG", 'K'),
     };
@@ -929,6 +945,22 @@ static partial class Program
         "Belongs to the histone H1/H5 family", "Belongs to the histone H2A family", "Belongs to the histone H2B family",
         "Belongs to the histone H3 family", "Belongs to the histone H4 family",
     };
+
+    /// <summary>Bio modifications selected only directly before a collagen repeat's glycine (agingPTM-v11; see
+    /// BeforeCollagenGlycine).</summary>
+    static readonly HashSet<string> OnlyBeforeCollagenGlycine = new(StringComparer.Ordinal) { "Hydroxylation on P" };
+
+    /// <summary>Whether the residue at 1-based <paramref name="pos"/> sits directly before a glycine that is one of three
+    /// in G-x-x-G-x-x-G in <paramref name="sq"/>. It is judged by the sequence, not the protein's name, so collagen-like
+    /// proteins count.</summary>
+    static bool BeforeCollagenGlycine(string sq, int pos)
+    {
+        int g = pos;   // 0-based index of the next residue
+        if (g < 1 || g >= sq.Length || sq[g] != 'G') return false;
+        for (int first = g - 6; first <= g; first += 3)
+            if (first >= 0 && first + 6 < sq.Length && sq[first] == 'G' && sq[first + 3] == 'G' && sq[first + 6] == 'G') return true;
+        return false;
+    }
 
     /// <summary>UniProt 'modified residue' description prefix -> the Unimod id the catalog's ptm_sites gives the same
     /// chemistry (from results/enrichment-split_2026-11-04 uniprot_sites.cs); the first match wins.</summary>
