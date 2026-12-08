@@ -131,7 +131,7 @@ deposit ingested or re-ingested on this release gets a new bundle id (schema 0.0
   modification, so its occupancy is probably low. Four `ptm_stoichiometry` descriptions said it was a measured zero or
   let a reader take it for one. Schema 0.0.19 says it is censored from above: never averaged in as 0, never dropped as NA.
   No stored value changes. A new ingest (`cs-1.7.0`) copies v3.44's definition into its bundle.
-- **aging's study layer 0.8.0** (aging DATAREPO-92; `DEF-AGE-EFFECT v4`, `-META v1.6`, `DEF-LIFE-COURSE v1`). See
+- **aging's study layer 0.8.0** (aging DATAREPO-92, -104, -106; `DEF-AGE-EFFECT v4`, `-META v1.7`, `DEF-LIFE-COURSE v1`). See
   [study.md](docs/data/study.md).
   - A deposit's old-against-young difference is an age effect of its own kind (`effect_kind = stage_contrast`), beside the
     slopes and never pooled with them.
@@ -139,6 +139,8 @@ deposit ingested or re-ingested on this release gets a new bundle id (schema 0.0
     the species' lifespan.
   - A refusal is a status row in QuantProject's vocabulary, so a new reason never refuses a delivery.
   - Two rows for one effect are refused even where the key has empty cells, which a slope's always has.
+  - A pooled effect counts its studies (`n_studies`, `study_ids`) apart from its datasets: several datasets of one study are one
+    vote. `n_studies_shared` counts the studies whose number the protein shares with others in its group.
 
 ## 1.1.0 (2026-12-02)
 

@@ -419,7 +419,7 @@ public class McpParityTests
         }.Select(text => (new Regex(Regex.Escape(text), RegexOptions.CultureInvariant), "<age_effect_meta.definition_id: rewritten in aging layer 0.7.0>")),
     ];
 
-    /// <summary>Aging layer 0.8.0 (DATAREPO-92, DEF-AGE-EFFECT v4): the two age-effect tables' descriptions and eight columns'
+    /// <summary>Aging layer 0.8.0 (DATAREPO-92, -104, DEF-AGE-EFFECT v4): the two age-effect tables' descriptions and several columns'
     /// are rewritten, each old and new text masking to one placeholder. <c>age_effect_refusals.fit_refused</c> left the layer, so
     /// the C# server, describing a Python catalog that still has it, has no prose and no values for it: only Python's are removed.</summary>
     private static readonly (Regex Pattern, string Mask)[] AgingLayer080 =
@@ -435,7 +435,9 @@ public class McpParityTests
             ("age_effects", "AgeEffect", "age_centre_years"), ("age_effects", "AgeEffect", "model_form"), ("age_effects", "AgeEffect", "stratum"),
             ("age_effects", "AgeEffect", "beta"), ("age_effects", "AgeEffect", "q_value"), ("age_effects", "AgeEffect", "definition_id"),
             ("age_effect_refusals", "AgeEffectRefusal", "model_form"), ("age_effect_refusals", "AgeEffectRefusal", "definition_id"),
-            ("age_effect_meta", "AgeEffectMeta", "beta_meta"),
+            ("age_effect_meta", "AgeEffectMeta", "beta_meta"), ("age_effect_meta", "AgeEffectMeta", "n_datasets"), ("age_effect_meta", "AgeEffectMeta", "dataset_ids"),
+            ("age_effect_meta", "AgeEffectMeta", "i_squared"), ("age_effect_meta", "AgeEffectMeta", "tau2"), ("age_effect_meta", "AgeEffectMeta", "n_direction_agree"),
+            ("age_effect_meta", "AgeEffectMeta", "n_direction_disagree"), ("age_effect_meta", "AgeEffectMeta", "leave_one_out_max_delta"),
         }.SelectMany(d => new[] { StudyColumn("aging", d.Item1, d.Item3), FrozenColumn("0.0.14", "study/aging.yaml", d.Item2, d.Item3) }
             .Select(text => (new Regex(Regex.Escape(text), RegexOptions.CultureInvariant), $"<{d.Item1}.{d.Item3}: rewritten in aging layer 0.8.0>"))),
         (new Regex(Regex.Escape(" -- Why. Closed list from the definition's section 5. One of: ") + "[a-z_, ]+\\.", RegexOptions.CultureInvariant), ""),
