@@ -238,7 +238,7 @@ only, with one method term per dataset.**
 
 ## Stage contrasts, lifespans and refusals (layer 0.8.0)
 
-`aging:DEF-AGE-EFFECT v4`, `-META v1.7` and `DEF-LIFE-COURSE v1` (aging DATAREPO-92 and DATAREPO-104).
+`aging:DEF-AGE-EFFECT v4`, `-META v1.7` and `DEF-LIFE-COURSE v1` (aging DATAREPO-92, DATAREPO-104 and DATAREPO-106).
 
 - **Two kinds of age effect, in one table.** `effect_kind` says what `beta` is. A `slope` is the change per decade of age.
   A `stage_contrast` is an older group minus a younger one. A deposit with two age groups gives contrasts alone, and one with
@@ -257,6 +257,9 @@ only, with one method term per dataset.**
   from one deposit, one paper or the same individuals are one study, and aging decides which. `n_datasets` and `dataset_ids` still
   give every dataset behind the votes, so `n_datasets` can be the larger. `datarepo study` refuses a row whose `n_studies` is
   not the number of its `study_ids`, or is above `n_datasets`.
+- **A shared measurement is said.** The proteins of one group have one measured effect between them. `n_studies_shared`, required
+  and from 0 to `n_studies`, counts the studies whose number came from a group of several proteins. When it equals `n_studies`,
+  the row may repeat another protein's.
 - **`age_effects_by_lifespan`**, a catalog view, scales each slope to a tenth of its species' lifespan
   (`beta * reference_lifespan_years / 100`, and `se`, `ci_low` and `ci_high` alike). It holds no contrast, which has no rate.
 - Nothing converts: the three tables held no rows when the layer moved. A 0.7.0 study bundle is refused by a build of this

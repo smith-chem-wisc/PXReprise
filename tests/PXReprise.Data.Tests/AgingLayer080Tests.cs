@@ -6,7 +6,7 @@ using PXReprise.Study;
 
 namespace PXReprise.Data.Tests;
 
-/// <summary>Aging layer 0.8.0 (aging DATAREPO-92 and -104; <c>aging:DEF-AGE-EFFECT v4</c>, <c>-META v1.7</c>, <c>DEF-LIFE-COURSE v1</c>): a
+/// <summary>Aging layer 0.8.0 (aging DATAREPO-92, -104 and -106; <c>aging:DEF-AGE-EFFECT v4</c>, <c>-META v1.7</c>, <c>DEF-LIFE-COURSE v1</c>): a
 /// stage contrast is an age effect of its own kind, a row names its species' lifespan and its life stages, a refusal is a
 /// status row, and a pooled effect counts its studies. A Python 0.32.0 parity scope keeps the layer it had.</summary>
 public class AgingLayer080Tests
@@ -30,7 +30,7 @@ public class AgingLayer080Tests
             Assert.That(Names("age_effects"), Is.SupersetOf(Added));
             Assert.That(Names("age_effect_refusals"), Is.SupersetOf(Added).And.Contain("status").And.Contain("status_detail").And.Not.Contain("fit_refused"));
             Assert.That(Names("age_effect_meta"), Does.Contain("effect_kind").And.Contain("stage_pair").And.Not.Contain("numerator"));
-            Assert.That(Required("age_effect_meta"), Does.Contain("n_studies").And.Contain("study_ids").And.Contain("n_datasets").And.Contain("dataset_ids"));
+            Assert.That(Required("age_effect_meta"), Does.Contain("n_studies").And.Contain("study_ids").And.Contain("n_studies_shared").And.Contain("n_datasets").And.Contain("dataset_ids"));
             Assert.That(Required("age_effects"), Does.Contain("effect_kind").And.Contain("reference_lifespan_years").And.Contain("life_course_version")
                 .And.Contain("stage_min").And.Contain("stage_max").And.Not.Contain("model_form").And.Not.Contain("age_centre_years").And.Not.Contain("stage_pair"));
             Assert.That(Required("age_effect_refusals"), Does.Contain("status").And.Not.Contain("effect_kind").And.Not.Contain("model_form"));
@@ -43,7 +43,7 @@ public class AgingLayer080Tests
             Assert.Multiple(() =>
             {
                 Assert.That(Names("age_effects").Intersect(Added), Is.Empty);
-                Assert.That(Names("age_effect_meta").Intersect(["n_studies", "study_ids"]), Is.Empty);
+                Assert.That(Names("age_effect_meta").Intersect(["n_studies", "study_ids", "n_studies_shared"]), Is.Empty);
                 Assert.That(Names("age_effect_refusals").Intersect([.. Added, "status", "status_detail"]), Is.Empty);
                 var refusals = Names("age_effect_refusals");
                 Assert.That(refusals[refusals.IndexOf("stratum") + 1], Is.EqualTo("fit_refused"), "where 0.7.0 had it");
@@ -103,7 +103,7 @@ public class AgingLayer080Tests
         ["organism"] = "NCBITaxon:10116", ["effect_kind"] = kind, ["stage_pair"] = pair, ["feature_type"] = "protein_group", ["feature_id"] = "P12345",
         ["response"] = "abundance", ["estimator"] = "n/a", ["quant_basis"] = "msms_only", ["stratum"] = "all", ["tissue"] = "UBERON:0000948",
         ["acquisition"] = "DDA", ["method_scope"] = "label_free", ["beta_meta"] = "-2", ["se_meta"] = "0.5", ["n_datasets"] = "1",
-        ["dataset_ids"] = "PXD999999", ["n_studies"] = "1", ["study_ids"] = "study 1", ["n_datasets_label_free"] = "1", ["n_datasets_isobaric"] = "0",
+        ["dataset_ids"] = "PXD999999", ["n_studies"] = "1", ["study_ids"] = "study 1", ["n_studies_shared"] = "0", ["n_datasets_label_free"] = "1", ["n_datasets_isobaric"] = "0",
         ["definition_id"] = "aging:DEF-AGE-EFFECT-META v1.7",
     };
 
@@ -180,6 +180,9 @@ public class AgingLayer080Tests
             yield return new TestCaseData("age_effect_meta", With(Meta(), ("n_datasets", "2"), ("n_studies", n), ("study_ids", ids)), "`n_studies` counts the `study_ids`, each named once")
                 .SetName($"age_effect_meta: n_studies {n} with {ids}");
         yield return Case("age_effect_meta", With(Meta(), ("n_studies", "2"), ("study_ids", "study 1;study 2")), "`n_studies` is no more than `n_datasets`");
+        foreach (var shared in new[] { "-1", "2" })
+            yield return new TestCaseData("age_effect_meta", With(Meta(), ("n_studies_shared", shared)), "`n_studies_shared` is from 0 to `n_studies`")
+                .SetName($"age_effect_meta: n_studies_shared {shared} of 1");
         yield return Case("age_effect_refusals", Refusal("fitted"), "`status` is not `fitted`");
         yield return Case("age_effect_refusals", Refusal("fitted_single_peptide"), "`status` is not `fitted`");
     }
@@ -193,9 +196,9 @@ public class AgingLayer080Tests
     public void APoolCountsItsStudiesApartFromItsDatasets()
     {
         var bundle = Deliver("age_effect_meta", With(Meta(), ("n_datasets", "3"), ("dataset_ids", "PXD1-liver;PXD1-heart;PXD2"), ("n_studies", "2"),
-            ("study_ids", "PXD1;PXD2"), ("n_datasets_label_free", "3")));
+            ("study_ids", "PXD1;PXD2"), ("n_studies_shared", "2"), ("n_datasets_label_free", "3")));
         var (_, rows) = ArrowTables.ReadParquet(bundle.TablePath("age_effect_meta")!);
-        Assert.That((rows.Single()["n_studies"], rows.Single()["n_datasets"]), Is.EqualTo(((object?)2L, (object?)3L)));
+        Assert.That((rows.Single()["n_studies"], rows.Single()["n_studies_shared"], rows.Single()["n_datasets"]), Is.EqualTo(((object?)2L, (object?)2L, (object?)3L)));
         Assert.That(rows.Single()["study_ids"], Is.EqualTo(new List<object?> { "PXD1", "PXD2" }));
     }
 

@@ -669,6 +669,7 @@ public static partial class Tables
                 new ColumnSpec("q_meta", ColumnType.Float64, IsList: false, Nullable: true),
                 new ColumnSpec("n_studies", ColumnType.Int64, IsList: false, Nullable: false),
                 new ColumnSpec("study_ids", ColumnType.String, IsList: true, Nullable: false),
+                new ColumnSpec("n_studies_shared", ColumnType.Int64, IsList: false, Nullable: false),
                 new ColumnSpec("n_datasets", ColumnType.Int64, IsList: false, Nullable: false),
                 new ColumnSpec("dataset_ids", ColumnType.String, IsList: true, Nullable: false),
                 new ColumnSpec("n_datasets_label_free", ColumnType.Int64, IsList: false, Nullable: false),

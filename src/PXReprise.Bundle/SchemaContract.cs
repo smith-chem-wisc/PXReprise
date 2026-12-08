@@ -237,6 +237,7 @@ public static class SchemaContract
         ("aging", "0.8.0", "age_effect_meta", "stage_pair"),
         ("aging", "0.8.0", "age_effect_meta", "n_studies"),
         ("aging", "0.8.0", "age_effect_meta", "study_ids"),
+        ("aging", "0.8.0", "age_effect_meta", "n_studies_shared"),
     ];
 
     /// <summary>Every study column removed from a table, with the layer version that removed it, the column it followed and
