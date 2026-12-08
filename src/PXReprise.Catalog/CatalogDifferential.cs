@@ -183,7 +183,7 @@ public static partial class CatalogBuilder
                     ["definition_version"] = "The definition version the metadata names, e.g. `DEF-DIFF v1`.",
                     ["method_version"] = "mzLib's method version the metadata names, e.g. `diff-1.0`.",
                     ["samples"] = "Samples analysed.",
-                    ["rows"] = "Rows in `differential_results` for this analysis: one per (feature, contrast), fitted or not.",
+                    ["rows"] = "Rows in `differential_results` for this analysis: one per (feature, contrast) of each stratum, fitted or not.",
                     ["contrasts"] = "Contrasts compared.",
                     ["decisions"] = "Rows in `differential_decisions` for this analysis.",
                     ["design_warnings"] = "mzLib's warnings about the design, verbatim (e.g. no reference level, so every pair is "
@@ -194,8 +194,9 @@ public static partial class CatalogBuilder
                         + "so it is recorded and not bound; the peptide file it was built from is bound (`bound_roles`).",
                 })),
             DifferentialResultsTable => new(
-                "`DifferentialResults.tsv`, row for row: one row per (feature, contrast) of each analysis, with mzLib's own "
-                + "columns and names (machine header, `diff-1.0`). A row whose `status` is not `fitted` or `fitted_single_peptide` "
+                "`DifferentialResults.tsv`, row for row: one row per (feature, contrast) of each analysis and `stratum`, with mzLib's own "
+                + "columns and names (machine header, `diff-1.0`). Never rank or pool rows of two `method_version`s together: they were "
+                + "computed differently. A row whose `status` is not `fitted` or `fitted_single_peptide` "
                 + "has no effect and no p-value: `status` and `status_detail` say why (e.g. `absent_in_denominator`), never a "
                 + "number. `p_adjusted` adjusts within the family `family_size` counts (`adjustment_method`). A blank cell is NULL. "
                 + "A `protein_group` row joins its search's group on `protein_groups.bundle_id = bundle_id AND "
@@ -207,7 +208,8 @@ public static partial class CatalogBuilder
                     ["analysis_id"] = "The analysis (`differential_analyses`).",
                     ["quant_style"] = "`lfq` or `tmt`.",
                     ["reporter_acquisition"] = "For an isobaric style, `ms2` or `ms3_sps`; NULL otherwise.",
-                    ["stratum"] = "The stratum the row was fitted in (`all` when the samples are not split).",
+                    ["stratum"] = "The samples the row was fitted on: `all`, or one part of them, such as one tissue. Each part is analysed on its own, so "
+                        + "where a dataset has several, the same protein and contrast have a row in each: say which one you mean, and never count them together.",
                     ["grain"] = "What a feature is, e.g. `protein_group`.",
                     ["feature_id"] = "The feature: for `protein_group`, its accessions `|`-joined, as mzLib wrote them.",
                     ["feature_accessions"] = "The feature's accessions, `;`-joined, as mzLib wrote them: `protein_groups.protein_group_id` "
@@ -256,13 +258,14 @@ public static partial class CatalogBuilder
                         + "`covariate_unit` the effect is per. " + CovariateNull,
                     ["covariate_max"] = "For a slope, the largest of those values, in the covariate's own unit, as `covariate_min`. " + CovariateNull,
                     ["n_peptides"] = "Peptides that carried the feature's values.",
-                    ["n_observations"] = "Values the fit used.",
+                    ["n_observations"] = "Values the fit used: one per sample where `model_used` starts with `protein_summary`, and one per "
+                        + "peptide and sample where it starts with `peptide_mixed_model`.",
                     ["n_mbr_values"] = "Of those, values transferred between runs.",
                     ["status"] = "What became of the row: `fitted`, `fitted_single_peptide`, or why there is no number, e.g. "
                         + "`absent_in_denominator`, `below_support:min_2_per_side`, `not_estimable:confounded`.",
                     ["status_detail"] = "The reason in words, for a row with no number.",
                     ["method"] = "The method, e.g. `moderated`.",
-                    ["model_used"] = "The model fitted, e.g. `peptide_mixed_model`, `moderated_t`.",
+                    ["model_used"] = "The model fitted, e.g. `protein_summary`, `moderated_t` or, before `diff-1.2`, `peptide_mixed_model`.",
                     ["robust"] = "Whether robust weighting was on for the fit.",
                     ["robust_fell_back"] = "Whether the robust fit fell back to the plain one.",
                     ["normalization"] = "The normalization, e.g. `shared_peptide_median`.",
@@ -334,8 +337,10 @@ public static partial class CatalogBuilder
     private static void SelectDifferential(string store, IReadOnlyList<BundleRef> bundles, List<ArtefactRef> chosen, List<CatalogCheck> checks)
     {
         var byBundle = bundles.ToDictionary(b => b.BundleId, StringComparer.Ordinal);
-        var (current, skipped) = Runner.ServedArtefacts(Runner.DiscoverArtefacts(store, Runner.DifferentialEngine)
-            .Where(a => byBundle.ContainsKey(a.Inputs.GetValueOrDefault("bundle") ?? "")));
+        var registered = Runner.DiscoverArtefacts(store, Runner.DifferentialEngine)
+            .Where(a => byBundle.ContainsKey(a.Inputs.GetValueOrDefault("bundle") ?? "")).ToList();
+        var standing = Runner.NotReplaced(registered);
+        var (current, skipped) = Runner.ServedArtefacts(standing);
         var stale = skipped.Select(a => $"{a.ArtefactId} (schema {a.SchemaVersion})").ToList();
         var served = new List<ArtefactRef>();
         foreach (var group in current.GroupBy(a => a.Inputs["bundle"])
@@ -352,6 +357,8 @@ public static partial class CatalogBuilder
         var uncovered = bundles.Where(b => served.All(a => a.Inputs["bundle"] != b.BundleId)).Select(b => b.DatasetId).Order(SourcesPy.CodePointOrder).ToList();
         string? detail = uncovered.Count > 0 ? "no stage registered for " + string.Join(", ", uncovered) : null;
         if (stale.Count > 0) detail = (detail is not null ? detail + "; " : "") + "skipped, other schema: " + string.Join(", ", stale);
+        var replaced = registered.Count - standing.Count;
+        if (replaced > 0) detail = (detail is not null ? detail + "; " : "") + $"replaced by a later stage, and not served: {replaced}";
         checks.Add(new CatalogCheck($"{Runner.DifferentialEngine} coverage (bundles with a registered stage)", "engine-coverage", true,
             bundles.Count - uncovered.Count, bundles.Count, detail));
     }

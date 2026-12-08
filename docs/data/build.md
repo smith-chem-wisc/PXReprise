@@ -346,7 +346,8 @@ Every row carries `dataset_id`, `bundle_id` and `artefact_id`. A results row joi
 `protein_groups.bundle_id = bundle_id AND protein_groups.protein_group_id = dataset_id || ':' || feature_accessions`.
 The tables are in every catalog of format 18, empty when no stage is registered; `catalog_tables.kind` is
 `engine:differential.register`, and the `engine-coverage` check names the datasets with no stage. Two stages for one
-bundle are refused, never one picked. The layer needs no core schema change, so no bundle id moves.
+bundle are refused, never one picked, unless one was registered to replace the other (`--replace`). The layer needs no
+core schema change, so no bundle id moves.
 
 ### The catalog's account of itself
 

@@ -151,7 +151,7 @@ options:
 Run a released engine on stored data (the instance operator's step).
 
 ```text
-usage: datarepo run [-h] --store STORE [--input ROLE=PATH] [--bundle PXD=ID] [--latest] engine [accession ...]
+usage: datarepo run [-h] --store STORE [--input ROLE=PATH] [--bundle PXD=ID] [--latest] [--replace] engine [accession ...]
 
 run a released engine on stored data (the instance operator's step)
 
@@ -165,6 +165,7 @@ options:
   --input ROLE=PATH      an input file by role; repeatable
   --bundle PXD=ID        pin a dataset to one bundle id (repeatable)
   --latest               take each dataset's newest bundle
+  --replace              differential.register: serve this stage in place of any the bundle already has, which stays in the store
 ```
 
 A development build (version `0.0.0-dev`, or no recorded commit) is refused: see [operating.md](operating.md#1-install-one-released-version).
