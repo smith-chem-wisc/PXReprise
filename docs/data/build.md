@@ -330,7 +330,7 @@ beside the bundle, never in it, so re-running the stage costs a registration and
 |---|---|---|
 | `differential_stages` | 1/registered stage | the stage's `provenance.json`: method, quant style, the design it read, the search's filter, `analysed`, the kinds of its findings |
 | `differential_analyses` | 1/analysis | each analysis folder (`mbr_kept`, `msms_only`) and its `DifferentialResults.metadata.json`: counts, design warnings, `settings_json` verbatim, the inputs bound to the bundle |
-| `differential_results` | 1/feature/contrast | `DifferentialResults.tsv`, row for row, mzLib's 57 columns typed; a row with no number says why in `status` |
+| `differential_results` | 1/feature/contrast | `DifferentialResults.tsv`, row for row, mzLib's 60 columns typed (an older file's 57, and NULL in the other three); a row with no number says why in `status` |
 | `differential_decisions` | 1/ruling | `DifferentialDecisions.tsv`, row for row |
 | `differential_exclusions` | 1/sample or file left out | the record's `samples_left_out` and `lost_transfer_files` |
 | `differential_findings` | 1/stage finding | the record's `findings`, e.g. `one_condition` for a stage that analysed nothing |

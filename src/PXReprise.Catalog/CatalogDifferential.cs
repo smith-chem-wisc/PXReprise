@@ -47,10 +47,11 @@ public static partial class CatalogBuilder
     private static ColumnSpec Real(string name) => new(name, ColumnType.Float64, IsList: false, Nullable: true);
     private static ColumnSpec Flag(string name, bool nullable = true) => new(name, ColumnType.Boolean, IsList: false, Nullable: nullable);
 
-    /// <summary><c>DifferentialResults.tsv</c>'s columns as mzLib's <c>diff-1.0</c> writes them (machine header), in its order,
-    /// with the type each is stored as. A file with any other header is refused: a new column is a decision, not a guess.</summary>
-    /// <remarks>Types are mzLib's <c>Quantification.Differential.DifferentialResult</c> properties (mzLib 1.0.601). Every
-    /// column is nullable: a blank cell is NULL, never 0 or the empty string.</remarks>
+    /// <summary><c>DifferentialResults.tsv</c>'s columns as mzLib writes them (machine header), in its order, with the type each is
+    /// stored as. A file with any other header is refused, but for one without <see cref="DifferentialCovariateColumns"/>: a new column
+    /// is a decision, not a guess.</summary>
+    /// <remarks>Types are mzLib's <c>Quantification.Differential.DifferentialResult</c> properties (mzLib 1.0.601, and mzLib #1632 for
+    /// the covariate's three). Every column is nullable: a blank cell is NULL, never 0 or the empty string.</remarks>
     public static readonly IReadOnlyList<ColumnSpec> DifferentialResultColumns =
     [
         Text("definition_id"), Text("analysis_id"), Text("quant_style"), Text("reporter_acquisition"), Text("stratum"), Text("grain"),
@@ -61,10 +62,16 @@ public static partial class CatalogBuilder
         Real("statistic"), Real("df"), Text("df_method"), Real("p_value"), Real("p_adjusted"), Text("adjustment_method"),
         Long("family_size"), Real("pep"), Real("bayesian_fdr"), Real("bayes_factor"), Real("null_width"),
         Long("n_samples_numerator"), Long("n_samples_denominator"), Long("n_samples_with_value"), Long("n_samples_total"),
+        Long("n_covariate_values"), Real("covariate_min"), Real("covariate_max"),
         Long("n_peptides"), Long("n_observations"), Long("n_mbr_values"), Text("status"), Text("status_detail"), Text("method"),
         Text("model_used"), Flag("robust"), Flag("robust_fell_back"), Text("normalization"), Text("covariates_fitted"),
         Text("design_sha256"), Text("method_version"),
     ];
+
+    /// <summary>The columns that describe a slope's covariate (mzLib #1632; QuantProject's <c>DEF-DIFF-COLUMNS</c>, v3.39). mzLib 1.0.601 and
+    /// before write none of them, and its files are read with NULL in all three.</summary>
+    public static readonly IReadOnlySet<string> DifferentialCovariateColumns =
+        new HashSet<string>(StringComparer.Ordinal) { "n_covariate_values", "covariate_min", "covariate_max" };
 
     /// <summary><c>DifferentialDecisions.tsv</c>'s columns, all text, in mzLib's order.</summary>
     public static readonly IReadOnlyList<ColumnSpec> DifferentialDecisionColumns =
@@ -124,6 +131,8 @@ public static partial class CatalogBuilder
             foreach (var (k, v) in common) own.TryAdd(k, v);
             return own;
         }
+        const string CovariateNull = "NULL for a two-level contrast. NULL on a slope too when mzLib 1.0.601 or earlier computed it, which did not "
+            + "write it (`differential_stages.mzlib`).";
         const string Layer = " The differential tables are in every catalog: EMPTY means no stage is registered for a served bundle "
             + "(the `catalog_checks` row of kind `engine-coverage` names the datasets without one), never that nothing differs.";
         return table switch
@@ -239,6 +248,11 @@ public static partial class CatalogBuilder
                     ["n_samples_denominator"] = "Denominator samples with a value.",
                     ["n_samples_with_value"] = "Samples with a value, both sides.",
                     ["n_samples_total"] = "Samples in the analysis.",
+                    ["n_covariate_values"] = "For a slope, how many distinct values its covariate takes over the samples "
+                        + "`n_samples_with_value` counts; 0 when none has a value. " + CovariateNull,
+                    ["covariate_min"] = "For a slope, the smallest of those values, in the covariate's own unit (years for an age), not the "
+                        + "`covariate_unit` the effect is per. " + CovariateNull,
+                    ["covariate_max"] = "For a slope, the largest of those values, in the covariate's own unit, as `covariate_min`. " + CovariateNull,
                     ["n_peptides"] = "Peptides that carried the feature's values.",
                     ["n_observations"] = "Values the fit used.",
                     ["n_mbr_values"] = "Of those, values transferred between runs.",
@@ -351,19 +365,15 @@ public static partial class CatalogBuilder
         var registered = artefacts.Where(a => a.Engine == Runner.DifferentialEngine).ToList();
         foreach (var table in DifferentialTables)
         {
+            // The columns, typed and in order, whichever of them the artefacts' files have: one registered before a column was added
+            // reads NULL there.
+            var columns = DatasetProvenance.Concat(DifferentialColumns[table].Select(c => (c.Name, SqlType(c)))).Append(("artefact_id", "VARCHAR"));
+            var empty = $"SELECT {string.Join(", ", columns.Select(c => $"CAST(NULL AS {c.Item2}) AS \"{c.Item1}\""))} WHERE false";
             var parts = registered.Select(a => (Artefact: a, Path: a.TablePath(table))).Where(p => p.Path is not null)
                 .Select(p => $"SELECT {Quote(byBundle[p.Artefact.Inputs["bundle"]].DatasetId)} AS dataset_id, {Quote(p.Artefact.Inputs["bundle"])} AS bundle_id, "
                     + $"*, {Quote(p.Artefact.ArtefactId)} AS artefact_id FROM read_parquet({Quote(AsPosix(p.Path!))})")
                 .ToList();
-            if (parts.Count == 0)
-            {
-                var columns = DatasetProvenance.Concat(DifferentialColumns[table].Select(c => (c.Name, SqlType(c)))).Append(("artefact_id", "VARCHAR"));
-                var typed = string.Join(", ", columns.Select(c => $"CAST(NULL AS {c.Item2}) AS \"{c.Item1}\""));
-                Exec(con, $"CREATE {(views ? "VIEW" : "TABLE")} \"{table}\" AS SELECT {typed} WHERE false");
-                counts[table] = 0;
-                continue;
-            }
-            Exec(con, $"CREATE {(views ? "VIEW" : "TABLE")} \"{table}\" AS\n{string.Join("\nUNION ALL BY NAME\n", parts)}");
+            Exec(con, $"CREATE {(views ? "VIEW" : "TABLE")} \"{table}\" AS\n{string.Join("\nUNION ALL BY NAME\n", parts.Prepend(empty))}");
             counts[table] = Count(con, $"SELECT count(*) FROM \"{table}\"");
         }
         return counts;
