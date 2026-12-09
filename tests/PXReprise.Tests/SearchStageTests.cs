@@ -346,6 +346,48 @@ public class SearchStageTests
         Assert.That(Notes(JsonNode.Parse(File.ReadAllText(plain.ProvenanceFile))!), Has.None.Contains("custom protease"));
     }
 
+    // D110 (the user, 2026-12-09): a protease's own remnant reaches the GPTMD task only for a deposit that protease cut. The
+    // search records the profile's table in params.json, what it offered in provenance, and the reagent beside a GG offer.
+    [Test]
+    public async Task AProteasesRemnantGoesToGptmdOnlyForTheDepositItCut()
+    {
+        var rig = Setup(library: false, depositChemistry: true);
+        var table = new SortedDictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal) { ["trypsin"] = new[] { SearchStage.UbiquitinGg } };
+        var profile = rig.Profile with { GptmdExtraMods = Array.Empty<string>(), ProteaseMods = table };
+        var cam = new PXReprise.Discovery.DepositChemistry(
+            new("trypsin", PXReprise.Discovery.ChemistrySource.ProtocolText, "digested with trypsin"), null,
+            new("Carbamidomethyl", PXReprise.Discovery.ChemistrySource.ProtocolText, "alkylated with iodoacetamide"),
+            new[] { new PXReprise.Discovery.CysMod("Carbamidomethyl", "UNIMOD:4", true) },
+            new("label_free", PXReprise.Discovery.ChemistrySource.Default), null);
+        static IEnumerable<string> Notes(JsonNode p) => p["notes"]!.AsArray().Select(n => n!.GetValue<string>());
+        string Gptmd(string outName) => File.ReadAllText(Path.Combine(rig.Root, "run", outName, "tasks", "2_GptmdTask.toml"));
+
+        var o = await SearchStage.RunAsync(Req(rig, "04_search") with { Profile = profile, Chemistry = cam }, CancellationToken.None);
+        Assert.That(o.Success, Is.True);
+        Assert.That(Gptmd("04_search"), Does.Contain(@"Trypsin Digested\tGG (Ubiquitination Site) on K"));
+        var prov = JsonNode.Parse(File.ReadAllText(o.ProvenanceFile))!;
+        Assert.Multiple(() =>
+        {
+            Assert.That(prov["protease_mods"]!["proteases"]!.AsArray().Select(x => x!.GetValue<string>()), Is.EqualTo(new[] { "trypsin" }));
+            Assert.That(prov["protease_mods"]!["gptmd"]![0]!["mod"]!.GetValue<string>(), Is.EqualTo(SearchStage.UbiquitinGg));
+            Assert.That(prov["chemistry"]!["alkylation_reagent"]!.GetValue<string>(), Is.EqualTo("iodoacetamide"));
+            Assert.That(Notes(prov), Has.Some.EndsWith("left by the deposit's protease (trypsin; D110)"));
+            Assert.That(Notes(prov), Has.Some.StartsWith("GG on K is offered to GPTMD on a carbamidomethylated deposit (reagent: iodoacetamide)"));
+            var search = JsonNode.Parse(File.ReadAllText(Path.Combine(rig.Root, "run", "04_search", "params.json")))!["search"]!;
+            Assert.That(search["protease_mods"]!["trypsin"]![0]!.GetValue<string>(), Is.EqualTo(SearchStage.UbiquitinGg));
+        });
+
+        // A Lys-C deposit: no GG, and the provenance says so.
+        var lysc = cam with { Protease = new("Lys-C|P", PXReprise.Discovery.ChemistrySource.ProtocolText, "Lys-C") };
+        var o2 = await SearchStage.RunAsync(Req(rig, "04_search_2") with { Profile = profile, Chemistry = lysc }, CancellationToken.None);
+        Assert.That(o2.Success, Is.True);
+        Assert.That(Gptmd("04_search_2"), Does.Not.Contain("GG (Ubiquitination Site)"));
+        var prov2 = JsonNode.Parse(File.ReadAllText(o2.ProvenanceFile))!;
+        Assert.That(prov2["protease_mods"]!["gptmd"]!.AsArray(), Is.Empty);
+        Assert.That(Notes(prov2), Has.Some.StartsWith("no protease remnant offered to GPTMD").And.Some.Contains("Lys-C|P"));
+        Assert.That(Notes(prov2), Has.None.StartsWith("GG on K is offered"));
+    }
+
     [Test]
     public async Task ADepositsChemistryReachesEveryTaskAndEachRawFile()
     {

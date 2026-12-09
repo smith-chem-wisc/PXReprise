@@ -37,6 +37,17 @@ bundles as written. The first publish derives every deposit's catalog rows once,
 deposit ingested or re-ingested on this release gets a new bundle id (schema 0.0.19, `cs-1.7.0`). An instance that
 runs ptmQtl's engines runs `ptmqtl.site_pairs` and `ptmqtl.pool_pairs` again (`DEF-PTM-PAIR v4`, below).
 
+- **GPTMD looks for ubiquitin's GG only where the protease leaves it: `label-free-dda@18`**
+  ([decision 0110](docs/decisions/0110-protease-remnants-go-to-gptmd-by-protease.md)). Earlier versions offered GPTMD the
+  trypsin remnant of ubiquitin (GG on K) for every deposit, so a Lys-C, Glu-C, Asp-N or chymotrypsin deposit could get GG
+  sites that cannot be ubiquitin's. A profile's new `[protease_mods]` table maps a protease to the remnants it leaves, and
+  a search adds them to GPTMD only for a deposit that protease cut (the union, for one cut file by file). @18 gives GG to
+  trypsin, Arg-C, trypsin+Glu-C and trypsin+chymotrypsin, and the human SUMO-1 and SUMO-2/3 remnants to Asp-N; nothing
+  else in it differs from @17. Every search's chemistry record now names the alkylating reagent in words
+  (`alkylation_reagent`), and a GG offer on a deposit not known to use chloroacetamide carries a note: GG on K has the
+  formula of two carbamidomethyls on one lysine, an iodoacetamide side reaction. A question takes it by naming
+  `label-free-dda@18`; results already searched keep their version.
+
 - **A question can keep the differential stage off one deposit** (`[exceptions.<acc>] differential = false`, or in one
   group of a split; G176, QuantProject 221 and aging REQ-QP-19). Until now only the machine file could turn the stage off,
   for every deposit. Such a deposit is searched and delivered as before, with no `06_differential`; its state entry
