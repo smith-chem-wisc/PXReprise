@@ -223,6 +223,8 @@ public static class SearchStage
         if (p.GptmdExtraMods.Count > 0) search["gptmd_extra_mods"] = new JsonArray(p.GptmdExtraMods.Select(x => (JsonNode?)x).ToArray());
         if (p.GptmdFilters is { Count: > 0 } gf) search["gptmd_filters"] = new JsonArray(gf.Select(x => (JsonNode?)x).ToArray());
         if (p.GptmdDropMods is { Count: > 0 } gd) search["gptmd_drop_mods"] = new JsonArray(gd.Select(x => (JsonNode?)x).ToArray());
+        if (p.ProteaseMods is { Count: > 0 } pmods)
+            search["protease_mods"] = new JsonObject(pmods.Select(kv => KeyValuePair.Create(kv.Key, (JsonNode?)new JsonArray(kv.Value.Select(x => (JsonNode?)x).ToArray()))));
         if (r.ExcludeFiles.Count > 0) search["exclude_files"] = new JsonArray(r.ExcludeFiles.Select(x => (JsonNode?)x).ToArray());
         if (diaLibrary is not null) search["dia_library"] = diaLibrary;
         string paramsFile = Path.Combine(outDir, "params.json");
@@ -334,7 +336,9 @@ public static class SearchStage
         if (chem?.Park is { } park) throw new SearchSetupException($"the deposit's chemistry cannot be searched as read ({park})");
         int? window = PrecursorWindow(p, r.ProbePrecursorOffsets, prov);
         var artifacts = ArtifactMods(p, chem);
-        var gptmdMods = p.GptmdExtraMods.Concat(artifacts.Select(a => a.ModId)).Distinct(StringComparer.Ordinal).ToList();
+        var remnants = ProteaseMods(p, chem);
+        var gptmdMods = p.GptmdExtraMods.Concat(artifacts.Select(a => a.ModId)).Concat(remnants.Select(m => m.ModId))
+            .Distinct(StringComparer.Ordinal).ToList();
         string? inputSdrf = InputSdrfFor(p, design, prov);
         var settings = new TaskSettings(m.MaxThreads, p.MatchBetweenRuns, gptmdMods, SpectralLibraryMode: lib is null ? null : ionTrapLibrary ? "read" : lib.Mode,
             Protease: chem is { ProteasePerFile: null } ? chem.Protease.Value : null,
@@ -445,6 +449,19 @@ public static class SearchStage
             prov.Set("chemistry_artifacts", new JsonArray(artifacts.Select(a => (JsonNode?)new JsonObject
                 { ["kind"] = a.Artifact.Kind, ["evidence"] = a.Artifact.Evidence, ["gptmd"] = a.ModId }).ToArray()));
             prov.Note($"GPTMD may place {string.Join(" and ", artifacts.Select(a => a.ModId.Replace("\t", " / ")))}: side reaction(s) of the deposit's chemistry ({string.Join(", ", artifacts.Select(a => a.Artifact.Kind))}; ptmQtl PXR-P18/P19)");
+        }
+        if (p.ProteaseMods is not null && chem is not null)
+        {
+            prov.Set("protease_mods", new JsonObject
+            {
+                ["proteases"] = new JsonArray(DepositProteases(chem).Select(x => (JsonNode?)x).ToArray()),
+                ["gptmd"] = new JsonArray(remnants.Select(m => (JsonNode?)new JsonObject
+                    { ["mod"] = m.ModId, ["proteases"] = new JsonArray(m.Proteases.Select(x => (JsonNode?)x).ToArray()) }).ToArray()),
+            });
+            prov.Note(remnants.Count == 0
+                ? $"no protease remnant offered to GPTMD: the profile's [protease_mods] names none for {string.Join(", ", DepositProteases(chem))} (D110)"
+                : $"GPTMD may place {string.Join(" and ", remnants.Select(m => m.ModId.Replace("\t", " / ")))}: left by the deposit's protease ({string.Join(", ", remnants.SelectMany(m => m.Proteases).Distinct())}; D110)");
+            if (GgOnACarbamidomethylDeposit(remnants, chem) is { } caution) prov.Note(caution);
         }
 
         // 2. one invocation for the whole chain
@@ -1012,6 +1029,46 @@ public static class SearchStage
             ? Array.Empty<(Discovery.ChemistryArtifact, string)>()
             : chem.ArtifactsRead.Where(a => map.ContainsKey(a.Kind)).Select(a => (a, map[a.Kind])).ToList();
 
+    /// <summary>The proteases that cut the deposit: each file's where they differ, else the deposit's one (D110).</summary>
+    internal static IReadOnlyList<string> DepositProteases(Discovery.DepositChemistry chem) =>
+        (chem.ProteasePerFile?.Values ?? new[] { chem.Protease.Value }).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
+
+    /// <summary>
+    /// D110: the remnant modifications the profile's <c>[protease_mods]</c> gives the deposit's protease(s), each with the
+    /// proteases that leave it, in the order the profile lists them. A deposit cut by several proteases (per file) gets the
+    /// union: GPTMD's list is one for the whole search. A protease the profile does not name gets none.
+    /// </summary>
+    internal static IReadOnlyList<(string ModId, IReadOnlyList<string> Proteases)> ProteaseMods(Profile p, Discovery.DepositChemistry? chem)
+    {
+        if (p.ProteaseMods is not { } map || chem is null) return Array.Empty<(string, IReadOnlyList<string>)>();
+        var found = new List<(string ModId, List<string> Proteases)>();
+        foreach (string protease in DepositProteases(chem))
+            foreach (string modId in map.GetValueOrDefault(protease) ?? Array.Empty<string>())
+            {
+                int at = found.FindIndex(f => f.ModId == modId);
+                if (at < 0) found.Add((modId, new List<string> { protease }));
+                else found[at].Proteases.Add(protease);
+            }
+        return found.Select(f => (f.ModId, (IReadOnlyList<string>)f.Proteases)).ToList();
+    }
+
+    /// <summary>The ubiquitin remnant trypsin leaves on a lysine, as MetaMorpheus's Mods.txt names it.</summary>
+    internal const string UbiquitinGg = "Trypsin Digested\tGG (Ubiquitination Site) on K";
+
+    /// <summary>
+    /// D110 (the user, 2026-12-09: "offer it, record the reagent"): GG on K has the formula of two carbamidomethyl groups on
+    /// one lysine (C4H6N2O2, 114.0429), a side reaction of iodoacetamide that mimics ubiquitination (Nielsen et al., Nat
+    /// Methods 2008; far rarer with chloroacetamide). So a GG offer on a carbamidomethylated deposit not known to have used
+    /// chloroacetamide carries a note naming the reagent the record gives; null otherwise.
+    /// </summary>
+    internal static string? GgOnACarbamidomethylDeposit(IReadOnlyList<(string ModId, IReadOnlyList<string> Proteases)> remnants, Discovery.DepositChemistry chem)
+    {
+        if (!remnants.Any(m => m.ModId == UbiquitinGg) || chem.Alkylation.Value != "Carbamidomethyl") return null;
+        string reagent = Labels.DepositLabeller.Reagent(chem.Alkylation);
+        return reagent == "chloroacetamide" ? null
+            : $"GG on K is offered to GPTMD on a carbamidomethylated deposit (reagent: {reagent}): GG has the formula of two carbamidomethyl groups on one lysine (C4H6N2O2), an iodoacetamide side reaction that mimics ubiquitination, so a GG site here may be that adduct (D110)";
+    }
+
     /// <summary>
     /// v0.4.28: the custom proteases the deposit's chemistry names (whole deposit or per file), installed into MetaMorpheus's
     /// settings folder before it starts; it reads them only at its start.
@@ -1049,6 +1106,9 @@ public static class SearchStage
             ["protease"] = Fact(c.Protease),
             ["protease_per_file"] = c.ProteasePerFile is null ? null : new JsonObject(c.ProteasePerFile.Select(kv => KeyValuePair.Create(kv.Key, (JsonNode?)kv.Value))),
             ["alkylation"] = Fact(c.Alkylation),
+            // D110: the reagent in words, from the words the alkylation was read from (iodoacetamide and chloroacetamide both
+            // read Carbamidomethyl), so a GG site on K can be read against it.
+            ["alkylation_reagent"] = Labels.DepositLabeller.Reagent(c.Alkylation),
             ["cysteine_mods"] = new JsonArray(c.CysMods.Select(m => (JsonNode?)new JsonObject
                 { ["name"] = m.Name, ["unimod"] = m.CustomId is null ? m.Unimod : null, ["fixed"] = m.Fixed, ["metamorpheus"] = m.MetaMorpheusId }).ToArray()),
             ["label"] = Fact(c.Label),

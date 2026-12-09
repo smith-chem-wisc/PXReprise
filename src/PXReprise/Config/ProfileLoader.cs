@@ -153,6 +153,38 @@ public static class ProfileLoader
             }
             artifacts = map;
         }
+        // D110 (the user, 2026-12-09: "add the protease specific mods to the gptmd step so that we can see ubiquitination ...
+        // when it is appropriate (i.e. matches the protease)"): a protease -> the remnant modifications it leaves on a
+        // modified residue (ubiquitin's GG after trypsin, the SUMO remnants after Asp-N), added to the GPTMD task's list only
+        // for a deposit that protease cut, as [chemistry_artifacts] adds a side reaction. Never variable. A protease the
+        // chemistry never writes would never match, so it is refused, as is an entry another GPTMD list already decides.
+        IReadOnlyDictionary<string, IReadOnlyList<string>>? proteaseMods = null;
+        if (root.OptionalTable("protease_mods") is { } pm)
+        {
+            if (chemistry != "deposit")
+                throw new ConfigException(file, "[protease_mods] needs engine.chemistry = \"deposit\": the protease is read from each deposit");
+            if (!tasks.Contains("Gptmd"))
+                throw new ConfigException(file, "[protease_mods] adds modifications to GPTMD, and engine.tasks has no Gptmd task");
+            // LoadDirectory merges our own digestion agents first; a profile loaded alone names them from its own lists.
+            string customList = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(file))!, "lists", Search.CustomProteases.FileName);
+            if (File.Exists(customList)) Search.CustomProteases.Load(customList);
+            var map = new SortedDictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal);
+            foreach (string protease in pm.Keys)
+            {
+                if (!Discovery.ChemistryDetector.ProteaseNames.Contains(protease) && !Search.CustomProteases.IsCustom(protease))
+                    throw new ConfigException(file, $"[protease_mods] '{protease}' is not a protease the chemistry writes (one of {string.Join(", ", Discovery.ChemistryDetector.ProteaseNames.Concat(Search.CustomProteases.Names.Order(StringComparer.Ordinal)))})");
+                var mods = pm.StringList(protease, required: true);
+                foreach (string modId in mods)
+                {
+                    if (!modId.Contains('\t'))
+                        throw new ConfigException(file, $"[protease_mods] '{protease}' entry '{modId}' is not \"<category>\\t<IdWithMotif>\"");
+                    if (extraMods.Contains(modId) || dropMods.Contains(modId))
+                        throw new ConfigException(file, $"[protease_mods] '{protease}' and engine.{(extraMods.Contains(modId) ? "gptmd_extra_mods" : "gptmd_drop_mods")} both name '{modId.Replace("\t", " / ")}'");
+                }
+                map[protease] = mods;
+            }
+            proteaseMods = map;
+        }
         // D32/D34/D35 slice 3: a short search of the probe files against every species database, measuring species,
         // cysteine share and phospho/GG before the full download. Off unless a profile turns it on.
         bool probeSearch = eng.OptionalBool("probe_search") ?? false;
@@ -295,7 +327,7 @@ public static class ProfileLoader
             method, mbr, deposit, gates, Path.GetDirectoryName(Path.GetFullPath(file))!, design, chemistry, writeSdrf, shipped, fragmentation, lowResTolerance, probeSearch, probeMinutes, ionTrapHcd,
             customMods, thiolReagents, precursorWindow, ionTrapHcdLowCid, ionTrapHcdProbeLowCid, artifacts,
             gptmdFilters.Count > 0 ? gptmdFilters : null, mmSettings.Count > 0 ? mmSettings : null,
-            dropMods.Count > 0 ? dropMods : null, enrichedVariable, inputSdrf, ionTrapLibrary);
+            dropMods.Count > 0 ? dropMods : null, enrichedVariable, inputSdrf, ionTrapLibrary, proteaseMods);
     }
 
     /// <summary>
