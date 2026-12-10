@@ -47,6 +47,16 @@ runs ptmQtl's engines runs `ptmqtl.site_pairs` and `ptmqtl.pool_pairs` again (`D
   (`alkylation_reagent`), and a GG offer on a deposit not known to use chloroacetamide carries a note: GG on K has the
   formula of two carbamidomethyls on one lysine, an iodoacetamide side reaction. A question takes it by naming
   `label-free-dda@18`; results already searched keep their version.
+- **An enriched deposit whose MS2 is read in the ion trap is searched for what it was enriched for:
+  `label-free-dda-lowres@12`** ([decision 0112](docs/decisions/0112-enriched-ion-trap-deposits-search-their-enriched-class.md)).
+  The engine adds the enrichment modifications (phospho, GG, acetyl) as variable only in the probe search. An Orbitrap
+  deposit's full search reaches them through GPTMD; the ion-trap profiles run no GPTMD, so their search placed the
+  enriched modification only where the database annotates a site. Four enriched ion-trap deposits were searched so, their
+  enrichment detected: PXD007035 (ubiquitin GG), PXD033430 and PXD057544 (acetyl-K) and PXD057502 (phospho). @12 is @11
+  with `engine.enriched_variable`, the switch `tmt-dda@3` and later set: the classes a deposit enriches (phospho on S, T
+  and Y, acetyl-K, succinyl-K, GG-K) are variable in its search, with up to 3 modifications a peptide, and provenance
+  records them (`enriched_variable`). A deposit enriching nothing is searched exactly as under @11; nothing else in it
+  differs. A question takes it by naming `label-free-dda-lowres@12`; results already searched keep their version.
 
 - **A question can keep the differential stage off one deposit** (`[exceptions.<acc>] differential = false`, or in one
   group of a split; G176, QuantProject 221 and aging REQ-QP-19). Until now only the machine file could turn the stage off,
