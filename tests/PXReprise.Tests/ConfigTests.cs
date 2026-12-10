@@ -212,6 +212,41 @@ public class ConfigTests
     }
 
     /// <summary>
+    /// Decision 0112 (2026-12-10, approved by the maintainer): label-free-dda-lowres@12 is lowres@11 with
+    /// engine.enriched_variable, so an enriched deposit's PTM classes are variable in its search, as under tmt-dda@3 and
+    /// later. The engine adds the enrichment modifications as variable only in the probe search, and an Orbitrap search
+    /// reaches them through GPTMD, which an ion-trap profile does not run: PXD007035 (GG), PXD033430 and PXD057544
+    /// (acetyl-K) and PXD057502 (phospho) were searched without them. One line may be added: lines, not parsed fields.
+    /// </summary>
+    [Test]
+    public void Lowres12_IsLowres11_WithTheEnrichedClassesVariable()
+    {
+        static List<string> Settings(string name) => File.ReadAllLines(Path.Combine(TestSupport.ProfilesDir, name))
+            .Select(l => System.Text.RegularExpressions.Regex.Replace(l, @"\s+#.*$", "").TrimEnd())
+            .Where(l => l.Length > 0 && !l.StartsWith('#'))
+            .Where(l => !System.Text.RegularExpressions.Regex.IsMatch(l, @"^(id|version|description) = "))
+            .ToList();
+
+        const string added = "enriched_variable = true";
+        var twelve = Settings("label-free-dda-lowres-12.toml");
+        Assert.That(twelve.Count(l => l == added), Is.EqualTo(1), "the added line, once");
+        Assert.That(twelve.Where(l => l != added), Is.EqualTo(Settings("label-free-dda-lowres-11.toml")), "nothing else differs from lowres@11");
+
+        var all = ProfileLoader.LoadDirectory(TestSupport.ProfilesDir);
+        var (p11, p12) = (all["label-free-dda-lowres@11"], all["label-free-dda-lowres@12"]);
+        Assert.Multiple(() =>
+        {
+            Assert.That(p12.Status, Is.EqualTo(ProfileStatus.Available));
+            Assert.That((p12.EnrichedVariable, p11.EnrichedVariable), Is.EqualTo((true, false)), "a released profile never changes");
+            Assert.That(p12.Tasks, Is.EqualTo(new[] { "Search" }), "no GPTMD to offer the enriched classes");
+            Assert.That((p12.MetaMorpheus, p11.MetaMorpheus), Is.EqualTo(("1.1.16", "1.1.16")));
+            Assert.That(p12.Databases.Select(kv => (kv.Key, kv.Value.Proteome)), Is.EqualTo(p11.Databases.Select(kv => (kv.Key, kv.Value.Proteome))));
+            Assert.That(p12.Databases.Values.Select(d => d.Proteome), Has.All.EndsWith("_2026_03_agingPTM-v3.xml"), "D44: the ion-trap databases stay v3");
+            Assert.That(p12.Description, Does.StartWith(p11.Description + "; ").And.EndWith("enriched PTM classes (phospho, acetyl-K, succinyl-K, GG) variable in the search with up to 3 modifications a peptide"));
+        });
+    }
+
+    /// <summary>
     /// 2026-11-08 (the user: "lets do the custom modifications now"): label-free-dda-lowres@8 is lowres@7 with the custom
     /// modification file and the NBF-Cl mapping that label-free-dda@14 ships (G40), so an ion-trap deposit whose cysteines
     /// carry NBF (PXD048079, PXD045806) can be searched. An ion-trap profile runs no GPTMD, so @14's [chemistry_artifacts],
@@ -280,7 +315,7 @@ public class ConfigTests
         var profiles = ProfileLoader.LoadDirectory(TestSupport.ProfilesDir);
         Assert.That(profiles.Keys, Is.EquivalentTo(new[] { "label-free-dda@1", "label-free-dda@2", "label-free-dda@3", "label-free-dda@4",
             "label-free-dda@5", "label-free-dda@6", "label-free-dda@7", "label-free-dda@8", "label-free-dda@9", "label-free-dda@10", "label-free-dda@11", "label-free-dda@12", "label-free-dda@13", "label-free-dda@14", "label-free-dda@15", "label-free-dda@16", "label-free-dda@17", "label-free-dda@18", "label-free-dda-uniprot@1", "label-free-dda-lowres@1", "label-free-dda-lowres@2",
-            "label-free-dda-lowres@3", "label-free-dda-lowres@4", "label-free-dda-lowres@5", "label-free-dda-lowres@6", "label-free-dda-lowres@7", "label-free-dda-lowres@8", "label-free-dda-lowres@9", "label-free-dda-lowres@10", "label-free-dda-lowres@11", "tmt-dda@1", "tmt-dda@2", "tmt-dda@3", "tmt-dda@4", "tmt-dda@5", "tmt-dda@6", "tmt-dda@7", "tmt-dda@8", "dia@1" }));
+            "label-free-dda-lowres@3", "label-free-dda-lowres@4", "label-free-dda-lowres@5", "label-free-dda-lowres@6", "label-free-dda-lowres@7", "label-free-dda-lowres@8", "label-free-dda-lowres@9", "label-free-dda-lowres@10", "label-free-dda-lowres@11", "label-free-dda-lowres@12", "tmt-dda@1", "tmt-dda@2", "tmt-dda@3", "tmt-dda@4", "tmt-dda@5", "tmt-dda@6", "tmt-dda@7", "tmt-dda@8", "dia@1" }));
 
         // D44 (2026-10-17): @8 is @7 on agingPTM-v4; nothing else. No lowres version on v4: it cost an ion-trap run 4% of its PSMs.
         foreach (var (newer, older) in new[] { ("label-free-dda@8", "label-free-dda@7") })

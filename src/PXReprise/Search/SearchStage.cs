@@ -348,19 +348,7 @@ public static class SearchStage
             WriteSdrf: p.WriteSdrf, ProteomeXchangeAccession: p.WriteSdrf && r.Accession is { } px ? Config.SearchKey.Accession(px) : null,
             PrecursorMassTolerance: window is { } w ? $"±{w}.0000 PPM" : null, QuantifyPpmTol: window,
             GptmdFilters: p.GptmdFilters, MultiplexKit: kit, GptmdDropMods: p.GptmdDropMods, InputSdrfPath: inputSdrf);
-        // v0.4.40 (G66): the classes the deposit enriches, the ones its library spectra are routed by, variable in every task.
-        if (p.EnrichedVariable && r.LibraryRouteClasses is { Count: > 0 } enrichedClasses)
-        {
-            var enrichedMods = LibraryRouting.VariableModsFor(enrichedClasses);
-            settings = settings with { EnrichedVariableMods = enrichedMods, MaxModsForPeptide = Profile.EnrichedMaxModsForPeptide };
-            prov.Set("enriched_variable", new JsonObject
-            {
-                ["classes"] = new JsonArray(enrichedClasses.Select(c => (JsonNode)c).ToArray()),
-                ["variable_mods"] = new JsonArray(enrichedMods.Select(m => (JsonNode)m).ToArray()),
-                ["max_mods_for_peptide"] = Profile.EnrichedMaxModsForPeptide,
-            });
-            prov.Note($"enriched for {string.Join(", ", enrichedClasses)}: {string.Join("; ", enrichedMods.Select(x => x.Replace("\t", " / ")))} variable in every task, MaxModsForPeptide {Profile.EnrichedMaxModsForPeptide}");
-        }
+        settings = WithEnrichedVariable(p, r.LibraryRouteClasses, settings, prov);
         if (chem is not null)
         {
             prov.Set("chemistry", Chemistry(chem));
@@ -902,6 +890,25 @@ public static class SearchStage
         string full = Path.GetFullPath(sdrf);
         prov.Set("input_sdrf", full);
         return full;
+    }
+
+    /// <summary>
+    /// v0.4.40 (G66): under <c>engine.enriched_variable</c>, the classes the deposit enriches, the ones its library spectra
+    /// are routed by, variable in every task with MaxModsForPeptide raised, recorded in provenance. Otherwise the settings
+    /// as they are. Decision 0112: the only way an ion-trap profile, which runs no GPTMD, searches them.
+    /// </summary>
+    internal static TaskSettings WithEnrichedVariable(Profile p, IReadOnlyList<string>? enrichedClasses, TaskSettings settings, AgingProvenance prov)
+    {
+        if (!p.EnrichedVariable || enrichedClasses is not { Count: > 0 }) return settings;
+        var enrichedMods = LibraryRouting.VariableModsFor(enrichedClasses);
+        prov.Set("enriched_variable", new JsonObject
+        {
+            ["classes"] = new JsonArray(enrichedClasses.Select(c => (JsonNode)c).ToArray()),
+            ["variable_mods"] = new JsonArray(enrichedMods.Select(m => (JsonNode)m).ToArray()),
+            ["max_mods_for_peptide"] = Profile.EnrichedMaxModsForPeptide,
+        });
+        prov.Note($"enriched for {string.Join(", ", enrichedClasses)}: {string.Join("; ", enrichedMods.Select(x => x.Replace("\t", " / ")))} variable in every task, MaxModsForPeptide {Profile.EnrichedMaxModsForPeptide}");
+        return settings with { EnrichedVariableMods = enrichedMods, MaxModsForPeptide = Profile.EnrichedMaxModsForPeptide };
     }
 
     /// <summary>A released MetaMorpheus older than 1.1.13, which refuses a design with a numbering gap. A commit pin is not.</summary>

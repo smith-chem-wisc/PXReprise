@@ -1,4 +1,6 @@
+using System.Text.Json.Nodes;
 using PXReprise.Config;
+using PXReprise.Provenance;
 using PXReprise.Search;
 
 namespace PXReprise.Tests;
@@ -33,7 +35,8 @@ public class EnrichedVariableTests
         Profile p2 = all["tmt-dda@2"], p3 = all["tmt-dda@3"];
         Assert.That(p3.EnrichedVariable, Is.True);
         Assert.That(p3.Status, Is.EqualTo(ProfileStatus.Available));
-        Assert.That(all.Where(kv => kv.Value.EnrichedVariable).Select(kv => kv.Key), Is.EquivalentTo(new[] { "tmt-dda@3", "tmt-dda@4", "tmt-dda@5", "tmt-dda@6", "tmt-dda@7", "tmt-dda@8" }));
+        Assert.That(all.Where(kv => kv.Value.EnrichedVariable).Select(kv => kv.Key),
+            Is.EquivalentTo(new[] { "tmt-dda@3", "tmt-dda@4", "tmt-dda@5", "tmt-dda@6", "tmt-dda@7", "tmt-dda@8", "label-free-dda-lowres@12" }));
         Assert.That(p3.Databases.Select(kv => (kv.Key, kv.Value.Proteome)),
             Is.EquivalentTo(p2.Databases.Select(kv => (kv.Key, kv.Value.Proteome.Replace("_agingPTM-v6.xml", "_agingPTM-v7.xml")))));
         Assert.That(p3.Databases.Values.Select(d => d.Proteome), Is.EquivalentTo(all["label-free-dda@13"].Databases.Values.Select(d => d.Proteome)),
@@ -72,6 +75,52 @@ public class EnrichedVariableTests
             "Common Biological\\tPhosphorylation on T\\t\\tCommon Biological\\tPhosphorylation on Y\"\n" +
             "MaxModsForPeptide = 3\n" +
             "MaxThreadsToUsePerFile = 8\n"));
+    }
+
+    /// <summary>
+    /// Decision 0112 (2026-12-10): label-free-dda-lowres@12 sets engine.enriched_variable. An ion-trap profile runs no GPTMD,
+    /// and the engine adds the enrichment modifications as variable only in the probe search, so under lowres@11 an
+    /// enriched ion-trap deposit's search never had them: PXD007035 (ubiquitin GG), PXD033430 and PXD057544 (acetyl-K),
+    /// PXD057502 (phospho). The enrichments are named as the batch's state names them; the task is MetaMorpheus 1.1.15's
+    /// Search task (CMD -g), whose lines these edits touch are 1.1.16's too.
+    /// </summary>
+    [TestCase("acetyl", "acetylK", "Common Biological\tAcetylation on K")]
+    [TestCase("ubiquitin_GG", "GG", "Trypsin Digested\tGG (Ubiquitination Site) on K")]
+    public void ALowres12SearchOfAnEnrichedDepositHasItsClassVariable_AndAnUnenrichedOneNone(string enrichment, string classKey, string mod)
+    {
+        var all = ProfileLoader.LoadDirectory(TestSupport.ProfilesDir);
+        string defaults = File.ReadAllText(Path.Combine(TestContext.CurrentContext.TestDirectory, "Fixtures", "mm-1.1.15", "SearchTask.toml"));
+        var plain = new TaskSettings(8, true, Array.Empty<string>());
+        string unchanged = TaskFiles.Edit(defaults, TaskKind.Search, plain, Known).Text;
+        (string Text, JsonObject Record) Search(string key, IReadOnlyList<string>? classes)
+        {
+            string dir = TestSupport.TempDir();
+            var prov = new AgingProvenance("search_metamorpheus", dir, TestSupport.WriteFile(dir, "params.json", "{}"), new JsonObject(), null);
+            var settings = SearchStage.WithEnrichedVariable(all[key], classes, plain, prov);
+            return (TaskFiles.Edit(defaults, TaskKind.Search, settings, Known).Text, prov.Record);
+        }
+
+        var classes = LibraryRouting.ClassesEnrichedBy(new[] { enrichment });
+        Assert.That(classes, Is.EqualTo(new[] { classKey }), "the state's enrichment names its class");
+        var (text, record) = Search("label-free-dda-lowres@12", classes);
+        Assert.Multiple(() =>
+        {
+            // No line ending in the strings: the fixture is CRLF on a Windows checkout and LF on public CI's Linux one.
+            Assert.That(text, Does.Contain("ListOfModsVariable = \"Common Variable\\tOxidation on M\\t\\t" + mod.Replace("\t", "\\t") + "\""));
+            Assert.That(text, Does.Match(@"(?m)^MaxModsForPeptide = 3\r?$"));
+            Assert.That(record["enriched_variable"]!["variable_mods"]!.AsArray().Select(m => m!.GetValue<string>()), Is.EqualTo(new[] { mod }));
+            Assert.That(record["notes"]!.AsArray().Select(n => n!.GetValue<string>()), Has.Some.StartsWith($"enriched for {classKey}: "));
+            Assert.That(Search("label-free-dda-lowres@11", classes).Text, Is.EqualTo(unchanged), "lowres@11 never searched them");
+            // Unenriched: the batch gives no class (an empty list), a search by hand none at all (no --enriched).
+            foreach (var none in new[] { Array.Empty<string>(), null })
+            {
+                var (plainText, plainRecord) = Search("label-free-dda-lowres@12", none);
+                Assert.That(plainText, Is.EqualTo(unchanged), "an unenriched deposit is searched as under lowres@11");
+                Assert.That(plainRecord["enriched_variable"], Is.Null);
+            }
+        });
+        Assert.That(unchanged, Does.Match(@"(?m)^MaxModsForPeptide = 2\r?$").And.Contain("ListOfModsVariable = \"Common Variable\\tOxidation on M\""),
+            "premise: the default task holds MetaMorpheus's own list and limit");
     }
 
     [Test]
