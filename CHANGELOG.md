@@ -24,8 +24,9 @@ to 0.8.0.
 
 **MetaMorpheus:** unchanged (1.1.16).
 
-**Machine file:** one new optional key, `temp_dir` (below). Nothing to change: by default temporary files go to a `temp`
-folder under `work_root`.
+**Machine file:** new optional keys: `temp_dir`, and the search worker's `[worker] role` and `[workers] search_window`,
+`search_quiet_hours` and `search_assignment_hours` (below). Nothing to change: by default temporary files go to a `temp`
+folder under `work_root`, a worker probes, and no whole searches are assigned.
 
 **Safe mid-batch?** Yes: swap the pin and its datarepo together, as usual. A question that splits by `cohort` loads only
 on this release and ingests only with its datarepo: write such a block once both are live, since a question the running
@@ -238,6 +239,14 @@ runs ptmQtl's engines runs `ptmqtl.site_pairs` and `ptmqtl.pool_pairs` again (`D
   modification, so its occupancy is probably low. Four `ptm_stoichiometry` descriptions said it was a measured zero or
   let a reader take it for one. Schema 0.0.19 says it is censored from above: never averaged in as 0, never dropped as NA.
   No stored value changes. A new ingest (`cs-1.7.0`) copies v3.44's definition into its bundle.
+- **The shared folder's layout and machine keys for a search worker** ([decision 0115](docs/decisions/0115-a-search-worker-reads-a-frozen-library.md);
+  data only, no driver yet). `[worker] role = "search"` names a machine that will search whole the deposits it is
+  assigned; until its driver ships, `batch run` refuses such a machine rather than let it probe. `[workers]` gains
+  `search_window` (default 0: no whole searches assigned), `search_quiet_hours` (2) and `search_assignment_hours` (72).
+  The search worker has its own files on the share, beside the probe worker's: `search\assigned.tsv`,
+  `search\assignments\<accession>\facts.json` (what only the controller knows: profile, chemistry, probe offsets),
+  `search\out\<accession>\` (its packages, schema `pxreprise search package 1`, never with raw files) and
+  `status\search.json`. Control, software, database sets, library sets and the question stay shared.
 - **A modification must be seen in three spectra before ptmQtl tests it** (ptmQtl D96; `ptmQtl:DEF-PTM-PAIR v4`). A site that a
   deposit's whole-proteome runs show modified in fewer than 3 spectra is left out of its co-varying pairs (type A).
   - **Why:** a modification seen once is often a wrong identification. By decoys, over 186 deposits, 25 % of modified

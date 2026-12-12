@@ -16,13 +16,29 @@ namespace PXReprise.Batch;
 /// A package is a probed deposit's folder with <c>READY.json</c> written last, naming every file with its size and
 /// SHA-256, so the controller takes nothing half-copied or changed in transit.
 /// </summary>
-public sealed class WorkerShare(string root)
+public sealed class WorkerShare(string root, string role = WorkerConfig.ProbeRole)
 {
     public string Root { get; } = root;
+
+    /// <summary>
+    /// Decision 0115: whose files these are. A probe worker and a search worker share one folder: control, software,
+    /// databases, library sets and the question are shared; each role has its own assignments, outbox and heartbeat.
+    /// </summary>
+    public string Role { get; } = role is WorkerConfig.ProbeRole or WorkerConfig.SearchRole
+        ? role : throw new ArgumentException($"a worker's role is {WorkerConfig.ProbeRole} or {WorkerConfig.SearchRole}, not '{role}'", nameof(role));
+
+    private bool IsSearch => Role == WorkerConfig.SearchRole;
     public string Control => Path.Combine(Root, "control");
-    public string AssignmentsFile => Path.Combine(Root, "accessions", "assigned.tsv");
-    public string Deposits => Path.Combine(Root, "deposits");
-    public string HeartbeatFile => Path.Combine(Root, "status", "status.json");
+    /// <summary>The search worker's own folder (decision 0115). Hand jobs (<c>jobs\</c>, <c>out\NNN-…</c>) may sit beside.</summary>
+    public string SearchDir => Path.Combine(Root, "search");
+    public string AssignmentsFile => IsSearch ? Path.Combine(SearchDir, "assigned.tsv") : Path.Combine(Root, "accessions", "assigned.tsv");
+    /// <summary>Where packages are handed back: a probe worker's <c>deposits\</c>, a search worker's <c>search\out\</c>.</summary>
+    public string Deposits => IsSearch ? Path.Combine(SearchDir, "out") : Path.Combine(Root, "deposits");
+    public string HeartbeatFile => Path.Combine(Root, "status", IsSearch ? "search.json" : "status.json");
+    /// <summary>Decision 0115: per assigned deposit, what only the controller knows and the search needs (<c>facts.json</c>).</summary>
+    public string AssignmentFactsDir => Path.Combine(SearchDir, "assignments");
+    /// <summary>This role's package schema.</summary>
+    public string Schema => IsSearch ? SearchPackageSchema : PackageSchema;
     public string CurrentFile => Path.Combine(Control, "current.toml");
     public string LimitsFile => Path.Combine(Control, "deposit_limits.toml");
     public string ReleasesFile => Path.Combine(Control, "releases.tsv");
@@ -40,6 +56,8 @@ public sealed class WorkerShare(string root)
     public const string StateEntryName = "state_entry.json";
     public const string DecisionsName = "decisions.tsv";
     public const string PackageSchema = "pxreprise probe package 1";
+    /// <summary>Decision 0115: a search worker's package, a whole search handed back; it never carries raw files.</summary>
+    public const string SearchPackageSchema = "pxreprise search package 1";
 
     // A search key: an accession, or a split deposit's group search (v0.4.43, PXD027754-mouse).
     private static readonly Regex Accession = new(@"^PXD\d+(-[a-z0-9]+)?$", RegexOptions.CultureInvariant);
@@ -79,6 +97,26 @@ public sealed class WorkerShare(string root)
                 int.TryParse(Get("attempt"), NumberStyles.Integer, CultureInfo.InvariantCulture, out int n) ? n : 1, Get("assigned_utc"), Get("title")));
         }
         return rows;
+    }
+
+    /// <summary>
+    /// Decision 0115: writes what a search worker needs to know of an assigned deposit and cannot read for itself (the
+    /// profile, the chemistry, the probe's precursor offsets, the enriched classes) as <c>search\assignments\&lt;acc&gt;\facts.json</c>,
+    /// whole (written beside, then renamed).
+    /// </summary>
+    public string WriteAssignmentFacts(string accession, JsonObject facts)
+    {
+        if (!Accession.IsMatch(accession)) throw new ArgumentException($"not an accession: {accession}", nameof(accession));
+        string path = Path.Combine(AssignmentFactsDir, accession, "facts.json");
+        WriteReplacing(path, facts.ToJsonString(new JsonSerializerOptions { WriteIndented = true, Encoder = Envelope.Json.Encoder }) + "\n");
+        return path;
+    }
+
+    /// <summary>The facts written for <paramref name="accession"/>, or null when there are none.</summary>
+    public JsonObject? ReadAssignmentFacts(string accession)
+    {
+        string path = Path.Combine(AssignmentFactsDir, accession, "facts.json");
+        return File.Exists(path) ? JsonNode.Parse(File.ReadAllText(path))!.AsObject() : null;
     }
 
     // ------------------------------------------------------------------ heartbeat
@@ -323,6 +361,8 @@ public sealed class WorkerShare(string root)
     public string WritePackage(string runDir, string accession, JsonObject entry, IReadOnlyList<string> decisionLines, JsonObject meta, bool withRaw)
     {
         if (!Accession.IsMatch(accession)) throw new ArgumentException($"not an accession: {accession}", nameof(accession));
+        // Decision 0115: the controller fetched nothing for a whole search; it checks the raws by their PRIDE checksums.
+        if (withRaw && IsSearch) throw new ArgumentException("a search package never carries raw files", nameof(withRaw));
         string dest = Path.Combine(Deposits, accession);
         if (Directory.Exists(dest)) Directory.Delete(dest, recursive: true);
         Directory.CreateDirectory(dest);
@@ -341,7 +381,7 @@ public sealed class WorkerShare(string root)
         File.WriteAllText(Path.Combine(dest, StateEntryName), entry.ToJsonString(new JsonSerializerOptions { WriteIndented = true, Encoder = Envelope.Json.Encoder }) + "\n");
         File.WriteAllText(Path.Combine(dest, DecisionsName), string.Concat(decisionLines.Select(l => l + "\n")));
         foreach (string name in new[] { StateEntryName, DecisionsName }) files.Add(Listed(Path.Combine(dest, name), name));
-        meta["schema"] = PackageSchema;
+        meta["schema"] = Schema;
         meta["accession"] = accession;
         meta["written_utc"] = DateTime.UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture);
         meta["files"] = files;
@@ -360,7 +400,8 @@ public sealed class WorkerShare(string root)
     /// Checks a package against its READY.json: every listed file present with its size and SHA-256, nothing unlisted,
     /// the schema and accession right. The package, or the problems found.
     /// </summary>
-    public static (Package? Package, List<string> Problems) Verify(string dir)
+    /// <param name="schema">The package schema expected: a probe package unless a search package is asked for (decision 0115).</param>
+    public static (Package? Package, List<string> Problems) Verify(string dir, string schema = PackageSchema)
     {
         var problems = new List<string>();
         string acc = Path.GetFileName(Path.GetFullPath(dir).TrimEnd(Path.DirectorySeparatorChar));
@@ -370,7 +411,7 @@ public sealed class WorkerShare(string root)
         {
             return (null, new List<string> { $"{ReadyName} does not read: {ex.Message}" });
         }
-        if (ready["schema"]?.GetValue<string>() != PackageSchema) problems.Add($"schema is '{ready["schema"]}', not '{PackageSchema}'");
+        if (ready["schema"]?.GetValue<string>() != schema) problems.Add($"schema is '{ready["schema"]}', not '{schema}'");
         if (ready["accession"]?.GetValue<string>() != acc) problems.Add($"READY.json names {ready["accession"]}, but the folder is {acc}");
         if (ready["outcome"] is null) problems.Add("READY.json has no outcome");
         var listed = new HashSet<string>(StringComparer.Ordinal);

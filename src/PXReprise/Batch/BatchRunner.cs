@@ -96,7 +96,7 @@ public sealed class BatchRunner
         _q = q;
         _profiles = profiles;
         _m = m;
-        _share = m.Workers is { } w ? new WorkerShare(w.Share) : m.Worker is { } wk ? new WorkerShare(wk.Share) : null;
+        _share = m.Workers is { } w ? new WorkerShare(w.Share) : m.Worker is { } wk ? new WorkerShare(wk.Share, wk.Role) : null;
         // A probe worker gates deposits by the controller's limits (control\deposit_limits.toml), read at its start.
         _limits = m.Worker is null ? m.DepositLimits : null;
         _probeMinutes = m.Worker is null ? m.ProbeSearchMinutes : null;
@@ -490,6 +490,9 @@ public sealed class BatchRunner
 
     public async Task RunAsync(IReadOnlyList<QueueEntry> queue, CancellationToken ct)
     {
+        // Decision 0115: the search worker's driver comes in a later change; until then a search worker must not probe.
+        if (_m.Worker is { Role: WorkerConfig.SearchRole })
+            throw new UsageException($"{Path.GetFileName(_m.SourceFile)}: [worker] role = \"search\" needs the search worker's driver, which this release does not have yet (decision 0115)");
         if (_m.Worker is not null)
         {
             ClaimOrDie();

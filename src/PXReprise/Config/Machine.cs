@@ -134,14 +134,22 @@ public sealed record Machine(
             // The question it runs is the controller's copy on the share, whose [batch] paths are the controller's: the
             // worker's own run root and state directory are named here.
             string Here(string p) => Path.GetFullPath(Path.Combine(Path.GetDirectoryName(file)!, p));
-            worker = new WorkerConfig(wt.RequiredString("share"), Here(wt.RequiredString("run_root")), Here(wt.RequiredString("state_dir")));
+            // Decision 0115: role = "search" makes this worker search whole the deposits the controller assigns it.
+            string role = (wt.OptionalString("role") ?? WorkerConfig.ProbeRole).ToLowerInvariant();
+            if (role is not (WorkerConfig.ProbeRole or WorkerConfig.SearchRole))
+                throw new ConfigException(file, $"'worker.role' must be \"{WorkerConfig.ProbeRole}\" or \"{WorkerConfig.SearchRole}\", not \"{role}\"");
+            worker = new WorkerConfig(wt.RequiredString("share"), Here(wt.RequiredString("run_root")), Here(wt.RequiredString("state_dir")), role);
             wt.RefuseUnknownKeys();
         }
         WorkersConfig? workers = null;
         if (root.OptionalTable("workers") is { } ws)
         {
+            // Decision 0115: search_window deposits assigned to a search worker at once (0, the default: none), and its own
+            // quiet and assignment limits; a whole search takes far longer than a probe.
             workers = new WorkersConfig(ws.RequiredString("share"), checked((int)(ws.OptionalInteger("window") ?? 6)),
-                ws.OptionalNumber("quiet_hours") ?? 2, ws.OptionalNumber("assignment_hours") ?? 24, checked((int)(ws.OptionalInteger("gap") ?? 5)));
+                ws.OptionalNumber("quiet_hours") ?? 2, ws.OptionalNumber("assignment_hours") ?? 24, checked((int)(ws.OptionalInteger("gap") ?? 5)),
+                checked((int)(ws.OptionalInteger("search_window") ?? 0)), ws.OptionalNumber("search_quiet_hours") ?? 2,
+                ws.OptionalNumber("search_assignment_hours") ?? 72);
             ws.RefuseUnknownKeys();
         }
         // v0.4.35 (the maintainer, 2026-11-02): a raw file is deleted as soon as MetaMorpheus has calibrated it (CalibratedRaws).
@@ -191,6 +199,9 @@ public sealed record Machine(
         if (workers is { Window: < 1 }) throw new ConfigException(file, "'workers.window' must be 1 or more");
         if (workers is { Gap: < 0 }) throw new ConfigException(file, "'workers.gap' must not be negative (0 assigns the very next deposits)");
         if (workers is { QuietHours: <= 0 } or { AssignmentHours: <= 0 }) throw new ConfigException(file, "'workers.quiet_hours' and 'workers.assignment_hours' must be positive");
+        if (workers is { SearchWindow: < 0 }) throw new ConfigException(file, "'workers.search_window' must not be negative (0 assigns no whole searches)");
+        if (workers is { SearchQuietHours: <= 0 } or { SearchAssignmentHours: <= 0 })
+            throw new ConfigException(file, "'workers.search_quiet_hours' and 'workers.search_assignment_hours' must be positive");
         if (probeMinutes is <= 0) throw new ConfigException(file, "'probe_search_minutes' must be positive");
         if (asperaAttempts < 0) throw new ConfigException(file, "'aspera_attempts' must not be negative (0 sends every attempt to HTTPS)");
         if (prideHttps is not ("globus" or "ftp")) throw new ConfigException(file, $"'pride_https' must be \"globus\" or \"ftp\", not \"{prideHttps}\"");
@@ -223,13 +234,21 @@ public sealed record Machine(
 /// of the deposits it will probe next it keeps for itself, the worker's window being filled from the ones after them
 /// (<c>gap</c>).
 /// </summary>
-public sealed record WorkersConfig(string Share, int Window = 6, double QuietHours = 2, double AssignmentHours = 24, int Gap = 5);
+public sealed record WorkersConfig(string Share, int Window = 6, double QuietHours = 2, double AssignmentHours = 24, int Gap = 5,
+    int SearchWindow = 0, double SearchQuietHours = 2, double SearchAssignmentHours = 72);
 
 /// <summary>
 /// The machine's <c>[worker]</c> (v0.4.26): the controller's share as this machine sees it, and this machine's own run
 /// root and state directory (the question it runs is the controller's copy, whose <c>[batch]</c> is the controller's).
 /// </summary>
-public sealed record WorkerConfig(string Share, string RunRoot, string StateDir);
+public sealed record WorkerConfig(string Share, string RunRoot, string StateDir, string Role = "probe")
+{
+    /// <summary>Probes the deposits the controller assigns, and hands back a pass or a park (v0.4.26).</summary>
+    public const string ProbeRole = "probe";
+
+    /// <summary>Searches whole the deposits the controller assigns, and hands back the search (decision 0115).</summary>
+    public const string SearchRole = "search";
+}
 
 /// <summary>
 /// The machine's <c>[ptmqtl]</c> (D96, G134): the lists ptmQtl's engines are run under (their <c>--input enrichment</c>,
