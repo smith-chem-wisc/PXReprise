@@ -43,7 +43,8 @@ public sealed record Machine(
     bool OutputSdrfReadOnly = true,
     string? SpectralLibraryRemote = null,
     bool Differential = true,
-    PtmQtlConfig? PtmQtl = null)
+    PtmQtlConfig? PtmQtl = null,
+    string TempDir = "")
 {
     /// <summary>The environment variable that holds the shared bucket's name (2026-11-13).</summary>
     public const string BucketVariable = "PXR_S3_BUCKET";
@@ -79,6 +80,10 @@ public sealed record Machine(
         string libraries = root.OptionalString("spectral_library_root") ?? Path.Combine(workRoot, "spectral_libraries");
         // Stop rather than fill a disk other projects share.
         double minFree = root.OptionalNumber("min_free_gb") ?? 250;
+        // Where this engine and every program it starts write temporary files (TEMP, TMP and TMPDIR, set by Program.Main
+        // before any verb runs). Under the work root by default, so nothing lands on the system drive (G191: the user,
+        // 2026-12-11, "nothing is ever written to C:", on every machine).
+        string tempDir = root.OptionalString("temp_dir") ?? Path.Combine(workRoot, "temp");
         // The datarepo install used to ingest: the one of this engine's own release, never an editable development checkout
         // (aging D-rule). A batch's start refuses a datarepo from another release (D73, BatchRunner.SameRelease).
         string? datarepo = root.OptionalString("datarepo");
@@ -202,7 +207,7 @@ public sealed record Machine(
         if (passWait < 0) throw new ConfigException(file, "'pass_wait_minutes' must not be negative");
         if (searchTimeout <= 0) throw new ConfigException(file, "'search_timeout_h' must be positive");
         if (stall < 0) throw new ConfigException(file, "'search_stall_minutes' must not be negative (0 turns the stall check off)");
-        return new Machine(file, workRoot, dbDir, mm, settings, threads, dotnet, licence, libraries, minFree, datarepo, attempts, parallel, qcPython, passes, passWait, searchTimeout, stall, dotnetRoot, fetchStall, slots, catchUp, ascp, asperaKey, asperaAttempts, prideHttps, limits, probeMinutes, worker, workers, deleteCalibrated, deliverSplits, sdrfReadOnly, libraryRemote, differential, ptmqtl);
+        return new Machine(file, workRoot, dbDir, mm, settings, threads, dotnet, licence, libraries, minFree, datarepo, attempts, parallel, qcPython, passes, passWait, searchTimeout, stall, dotnetRoot, fetchStall, slots, catchUp, ascp, asperaKey, asperaAttempts, prideHttps, limits, probeMinutes, worker, workers, deleteCalibrated, deliverSplits, sdrfReadOnly, libraryRemote, differential, ptmqtl, tempDir);
     }
 
     public string CmdFor(string release) =>
