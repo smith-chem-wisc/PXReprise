@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using PXReprise.Batch;
+using PXReprise.Cli;
 using PXReprise.Config;
 using PXReprise.Search;
 
@@ -310,6 +311,70 @@ public class SearchStageTests
         string search = File.ReadAllText(Path.Combine(rig.Root, "run", "04_search_2", "tasks", "3_SearchTask.toml"));
         Assert.That(search, Does.Contain("UpdateSpectralLibrary = true\r\n").And.Contain("WriteSpectralLibrary = false\r\n")
             .And.Contain("MatchBetweenRuns = true\r\n").And.Contain("MaxThreadsToUsePerFile = 4\r\n"));
+    }
+
+    // Decision 0115: a search worker's search reads the chain's current version and writes none. MetaMorpheus gets neither
+    // switch, the shared remote is never opened, and nothing is built or registered after it; the controller builds the next
+    // version from the returned PSMs.
+    [Test]
+    public async Task AReadOnlySearchReadsTheChainAndWritesNone()
+    {
+        string remote = Path.Combine(TestSupport.TempDir(), "remote");
+        var rig = Setup(machineExtra: $"spectral_library_remote = '{remote}'\n");
+        var first = await SearchStage.RunAsync(Req(rig, "04_search"), CancellationToken.None);
+        Assert.That(first.Success, Is.True);
+        string registry = SpectralLibrary.RegistryPath(rig.Machine.SpectralLibraryRoot);
+        string registryBefore = File.ReadAllText(registry);
+        string[] RemoteFiles() => Directory.Exists(remote) ? Directory.EnumerateFiles(remote, "*", SearchOption.AllDirectories).Order(StringComparer.Ordinal).ToArray() : [];
+        var remoteBefore = RemoteFiles();
+        string[] libraryFiles = Directory.EnumerateFiles(rig.Machine.SpectralLibraryRoot, "*", SearchOption.AllDirectories).ToArray();
+
+        var read = await SearchStage.RunAsync(Req(rig, "04_search_2", "PXD000302") with { LibraryReadOnly = true }, CancellationToken.None);
+
+        var p = JsonNode.Parse(File.ReadAllText(read.ProvenanceFile))!;
+        var lib = p["spectral_library"]!;
+        string task = File.ReadAllText(Path.Combine(rig.Root, "run", "04_search_2", "tasks", "3_SearchTask.toml"));
+        Assert.Multiple(() =>
+        {
+            Assert.That(read.Success, Is.True);
+            Assert.That(task, Does.Contain("UpdateSpectralLibrary = false\r\n").And.Contain("WriteSpectralLibrary = false\r\n"), "neither switch");
+            Assert.That((lib["mode"]!.GetValue<string>(), lib["metamorpheus_mode"]!.GetValue<string>()), Is.EqualTo(("read", "read")));
+            Assert.That((int)lib["parent_version"]!, Is.EqualTo(1), "the version it read");
+            Assert.That(lib["written"], Is.Null, "nothing registered");
+            Assert.That(lib["remote"], Is.Null, "the remote is never opened");
+            Assert.That(File.ReadAllText(registry), Is.EqualTo(registryBefore), "the registry is unchanged");
+            Assert.That(Directory.EnumerateFiles(rig.Machine.SpectralLibraryRoot, "*", SearchOption.AllDirectories), Is.EquivalentTo(libraryFiles));
+            Assert.That(RemoteFiles(), Is.EqualTo(remoteBefore), "nothing claimed in the remote");
+            string libraryName = Path.GetFileName(lib["library_in"]!.GetValue<string>());
+            var input = p["inputs"]!.AsArray().Single(i => Path.GetFileName(i!["path"]!.GetValue<string>()) == libraryName);
+            Assert.That(input!["sha256"]!.GetValue<string>(), Has.Length.EqualTo(64), "the library read is an input with its sha256");
+            Assert.That(p["notes"]!.AsArray().Select(n => n!.GetValue<string>()), Has.Some.Contains("read only (decision 0115), v001"));
+        });
+    }
+
+    [Test]
+    public async Task AReadOnlySearchOfAChainWithNoVersionSearchesWithoutALibrary()
+    {
+        var rig = Setup();
+        var read = await SearchStage.RunAsync(Req(rig, "04_search") with { LibraryReadOnly = true }, CancellationToken.None);
+        var p = JsonNode.Parse(File.ReadAllText(read.ProvenanceFile))!;
+        string task = File.ReadAllText(Path.Combine(rig.Root, "run", "04_search", "tasks", "3_SearchTask.toml"));
+        Assert.Multiple(() =>
+        {
+            Assert.That(read.Success, Is.True);
+            Assert.That(p["spectral_library"], Is.Null);
+            Assert.That(task, Does.Contain("WriteSpectralLibrary = false\r\n"), "a read-only search never starts a chain");
+            Assert.That(File.Exists(SpectralLibrary.RegistryPath(rig.Machine.SpectralLibraryRoot)), Is.False);
+            Assert.That(p["notes"]!.AsArray().Select(n => n!.GetValue<string>()), Has.Some.Contains("the chain has no version yet"));
+        });
+    }
+
+    [Test]
+    public void TheLibraryOptionTakesReadOnly()
+    {
+        Assert.That(Program.LibraryReadOnly(null), Is.False);
+        Assert.That(Program.LibraryReadOnly("read"), Is.True);
+        Assert.That(() => Program.LibraryReadOnly("write"), Throws.InstanceOf<UsageException>().With.Message.Contains("the only value is read"));
     }
 
     // G19 (D23, D24, D27): the deposit's chemistry reaches MetaMorpheus: cysteine mods in every task, a protease per raw

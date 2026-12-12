@@ -345,7 +345,7 @@ public static class Program
             {
                 Positional(args, 0);
                 args.AllowOnly("spectra", "qc", "out", "organism", "profile", "profile-file", "profiles", "machine",
-                    "extra-db", "exclude", "run-date", "accession", "design", "condition-columns", "enriched", "probe-offsets", "dia-library");
+                    "extra-db", "exclude", "run-date", "accession", "design", "condition-columns", "enriched", "probe-offsets", "dia-library", "library");
                 var profile = ResolveProfile(args);
                 if (args.Option("design") is { } given && !File.Exists(given)) throw new UsageException($"--design {given} does not exist");
                 // D84: a probe's measured precursor offsets, as the batch passes them to a profile with
@@ -365,7 +365,9 @@ public static class Program
                     Chemistry: Search.SearchStage.ChemistryOutsideTheBatch(profile, args.Required("spectra"), args.Option("design")),
                     LibraryRouteClasses: enriched.Count > 0 ? enriched : null, ProbePrecursorOffsets: probeOffsets,
                     // Decision 0072: the prepared .msl a DIA profile (dia@1) searches.
-                    DiaLibrary: args.Option("dia-library"));
+                    DiaLibrary: args.Option("dia-library"),
+                    // Decision 0115: --library read searches as a search worker does, reading the chain and writing none.
+                    LibraryReadOnly: LibraryReadOnly(args.Option("library")));
                 return await Search.SearchStage.RunAsync(request, ct).ConfigureAwait(false);
             }
 
@@ -629,6 +631,14 @@ public static class Program
 
     private static IReadOnlyList<string> List(string? csv) =>
         csv is null ? Array.Empty<string>() : csv.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+
+    /// <summary><c>search --library read</c> (decision 0115): true for read, false when absent; any other value is refused.</summary>
+    internal static bool LibraryReadOnly(string? value) => value switch
+    {
+        null => false,
+        "read" => true,
+        _ => throw new UsageException($"--library {value}: the only value is read (a search worker's: read the chain, write none)"),
+    };
 
     /// <summary>
     /// <c>search --probe-offsets</c>: a JSON object of each probe run's precursor offset in ppm (<c>{"run": 9.4}</c>), the

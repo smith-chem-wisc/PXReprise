@@ -27,7 +27,8 @@ public sealed record SearchRequest(
     IReadOnlyDictionary<string, double>? ProbePrecursorOffsets = null,   // [engine] precursor_window = "probe": each probe run's offset, ppm
     IReadOnlyList<string>? LibraryRouteClasses = null,   // v0.4.38: PTM classes the deposit enriches; their spectra go to class chains (LibraryRouting)
     IReadOnlyCollection<string>? LibraryChainsOff = null,   // v0.4.45: library chains the batch switched off (G46); the others stay on
-    string? DiaLibrary = null);   // decision 0072: the prepared .msl a DIA profile searches (search --dia-library); refused for DDA
+    string? DiaLibrary = null,   // decision 0072: the prepared .msl a DIA profile searches (search --dia-library); refused for DDA
+    bool LibraryReadOnly = false);   // decision 0115: read the chain's current version and never write one (search --library read)
 
 public sealed record SearchOutcome(bool Success, int ExitCode, bool TimedOut, int? Psms1Pct, IReadOnlyList<string> Flags, string ProvenanceFile);
 
@@ -305,7 +306,8 @@ public static class SearchStage
         // Decision 0092 (engine.ion_trap_library): low-resolution MS2 reads its own chain (lowcid, ithcd) with neither switch
         // set, and LibraryFromPsms builds the next version from this search's PSMs after it, by MetaMorpheus's own rule.
         bool ionTrapLibrary = libraryWanted && libFragmentation.LowRes && p.IonTrapLibrary;
-        using var libraryCloud = libraryWanted ? LibraryCloud.Open(m.SpectralLibraryRemote) : null;
+        // Decision 0115: a read-only search (a search worker's) never opens the shared remote, which it could write to.
+        using var libraryCloud = libraryWanted && !r.LibraryReadOnly ? LibraryCloud.Open(m.SpectralLibraryRemote) : null;
         LibraryPlan? lib = libraryWanted ? SpectralLibrary.Plan(m.SpectralLibraryRoot, r.Organism, kit, libraryCloud, libFragmentation.Key) : null;
         if (p.SpectralLibrary && !r.UseLibrary)
             prov.Note("spectral library switched OFF for this search by the batch (a previous update-mode search failed)");
@@ -317,11 +319,19 @@ public static class SearchStage
             prov.Note($"spectral library {lib.Organism} switched OFF for this search by the batch (a previous update-mode search of that chain failed)");
             lib = null;
         }
+        // Decision 0115: a read-only search reads the chain's current version with neither switch set, and nothing is built or
+        // registered after it; the controller builds the next version from its PSMs. A chain with no version has nothing to read.
+        if (lib is not null && r.LibraryReadOnly && lib.LibraryIn is null)
+        {
+            prov.Note($"spectral library {lib.Organism} OFF for this search: it reads its library only (decision 0115), and the chain has no version yet");
+            lib = null;
+        }
+        bool readOnly = lib is not null && r.LibraryReadOnly;
         if (lib is not null)
             prov.Set("spectral_library", new JsonObject
             {
-                ["organism"] = lib.Organism, ["fragmentation"] = libFragmentation.Description, ["mode"] = lib.Mode,
-                ["metamorpheus_mode"] = ionTrapLibrary ? "read" : lib.Mode, ["library_in"] = lib.LibraryIn,
+                ["organism"] = lib.Organism, ["fragmentation"] = libFragmentation.Description, ["mode"] = readOnly ? "read" : lib.Mode,
+                ["metamorpheus_mode"] = ionTrapLibrary || readOnly ? "read" : lib.Mode, ["library_in"] = lib.LibraryIn,
                 ["parent_version"] = lib.ParentVersion, ["registry"] = SpectralLibrary.RegistryPath(lib.Root),
                 ["remote"] = libraryCloud?.Remote.Location,
                 ["route_classes"] = new JsonArray((r.LibraryRouteClasses ?? Array.Empty<string>()).Select(c => (JsonNode)c).ToArray()),
@@ -340,7 +350,7 @@ public static class SearchStage
         var gptmdMods = p.GptmdExtraMods.Concat(artifacts.Select(a => a.ModId)).Concat(remnants.Select(m => m.ModId))
             .Distinct(StringComparer.Ordinal).ToList();
         string? inputSdrf = InputSdrfFor(p, design, prov);
-        var settings = new TaskSettings(m.MaxThreads, p.MatchBetweenRuns, gptmdMods, SpectralLibraryMode: lib is null ? null : ionTrapLibrary ? "read" : lib.Mode,
+        var settings = new TaskSettings(m.MaxThreads, p.MatchBetweenRuns, gptmdMods, SpectralLibraryMode: lib is null ? null : ionTrapLibrary || readOnly ? "read" : lib.Mode,
             Protease: chem is { ProteasePerFile: null } ? chem.Protease.Value : null,
             FixedCysMods: chem?.CysMods.Where(c => c.Fixed).Select(c => c.MetaMorpheusId!).ToList(),
             VariableCysMods: chem?.CysMods.Where(c => !c.Fixed).Select(c => c.MetaMorpheusId!).ToList(),
@@ -699,7 +709,9 @@ public static class SearchStage
         if (lib is not null)
         {
             var libRec = (JsonObject)prov.Record["spectral_library"]!;
-            if (ok && sd is not null)
+            if (readOnly)
+                prov.Note($"spectral library {lib.Organism}: read only (decision 0115), v{lib.ParentVersion:000}; nothing was built or registered here, and the controller builds the next version from this search's PSMs");
+            else if (ok && sd is not null)
             {
                 try
                 {
