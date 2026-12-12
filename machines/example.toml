@@ -125,6 +125,12 @@ min_free_gb = 50
 # gap = 5
 # quiet_hours = 2
 # assignment_hours = 24
+# A machine that runs whole searches (decision 0115; its driver is not in this release yet): how many deposits it is
+# assigned at once (0, the default, assigns none), and its own quiet and assignment limits, since a whole search takes
+# far longer than a probe.
+# search_window = 0
+# search_quiet_hours = 2
+# search_assignment_hours = 72
 #
 # On the machine that probes, [worker] names the same folder, seen from there, and that machine's own run root and
 # state directory. It runs the delivering machine's copy of the question, which that machine's batch publishes at each
@@ -134,6 +140,7 @@ min_free_gb = 50
 # share = '\\delivering-machine\pxreprise-share'
 # run_root = "E:/pxreprise/runs"
 # state_dir = "E:/pxreprise/state"
+# role = "probe"    # or "search" (decision 0115): search whole the deposits assigned; refused until its driver ships
 
 # OPTIONAL (unreleased; decision 0096). ptmQtl's engines, run by the batch with no one asking: `ptmqtl.site_pairs` on each
 # label-free deposit as it is delivered, and before each publish `ptmqtl.pool_pairs` over every deposit paired so far

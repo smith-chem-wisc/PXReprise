@@ -49,7 +49,7 @@ public class WorkerTests
         return (runner, dir, new WorkerShare(share));
     }
 
-    private static (BatchRunner Runner, string Dir, WorkerShare Share) Worker(string? release = null, int generation = 1)
+    private static (BatchRunner Runner, string Dir, WorkerShare Share) Worker(string? release = null, int generation = 1, string role = WorkerConfig.ProbeRole)
     {
         string dir = TestSupport.TempDir(), share = Path.Combine(dir, "share");
         var ws = new WorkerShare(share);
@@ -59,7 +59,7 @@ public class WorkerTests
         ws.PublishQuestion(TestSupport.WriteFile(TestSupport.TempDir(), "question.toml", Question), Array.Empty<string>(), Array.Empty<string>());
         var question = QuestionLoader.Load(ws.QuestionFile);
         var machine = Machine.Load(TestSupport.WriteFile(dir, "machine.toml",
-            $"work_root = '{dir}'\nmin_free_gb = 0\n[metamorpheus]\n\"1.1.11\" = 'C:/nowhere/CMD.exe'\n[worker]\nshare = '{share}'\nrun_root = 'runs'\nstate_dir = 'state'\n"));
+            $"work_root = '{dir}'\nmin_free_gb = 0\n[metamorpheus]\n\"1.1.11\" = 'C:/nowhere/CMD.exe'\n[worker]\nshare = '{share}'\nrun_root = 'runs'\nstate_dir = 'state'\nrole = '{role}'\n"));
         var runner = new BatchRunner(question, Profiles, machine, new Files(), new FakeSearch(), "2026-10-19")
         {
             WorkerPoll = TimeSpan.FromMilliseconds(50), HeartbeatEvery = TimeSpan.FromMilliseconds(50),
@@ -227,6 +227,85 @@ public class WorkerTests
         share.WriteLimits(WorkerShare.LimitsText(new DepositLimits(160, null, 3_500_000, 2600), 240, "MOZZLE"));
         runner.RefreshLimits(now: true);
         Assert.That(runner.Limits, Is.EqualTo(new DepositLimits(160, null, 3_500_000, 2600)));
+    }
+
+    // Decision 0115: a worker's role, and the controller's limits for a search worker. Data only until the driver ships.
+    [Test]
+    public void AWorkersRoleAndTheControllersSearchLimitsAreReadAndChecked()
+    {
+        string dir = TestSupport.TempDir();
+        string M(string extra) => TestSupport.WriteFile(dir, $"m{Guid.NewGuid():N}.toml", $"work_root = '{dir}'\n[metamorpheus]\n\"1.1.11\" = 'C:/x/CMD.exe'\n{extra}");
+        const string Worker = "[worker]\nshare = 'S'\nrun_root = 'runs'\nstate_dir = 'state'\n";
+        Assert.Multiple(() =>
+        {
+            Assert.That(Machine.Load(M(Worker)).Worker!.Role, Is.EqualTo(WorkerConfig.ProbeRole), "a worker probes unless told");
+            Assert.That(Machine.Load(M(Worker + "role = 'Search'\n")).Worker!.Role, Is.EqualTo(WorkerConfig.SearchRole));
+            Assert.That(Assert.Throws<ConfigException>(() => Machine.Load(M(Worker + "role = 'both'\n")))!.Message, Does.Contain("'worker.role'"));
+            var defaults = Machine.Load(M("[workers]\nshare = 'T'\n")).Workers!;
+            Assert.That((defaults.SearchWindow, defaults.SearchQuietHours, defaults.SearchAssignmentHours), Is.EqualTo((0, 2.0, 72.0)), "no whole searches unless asked");
+            var set = Machine.Load(M("[workers]\nshare = 'T'\nsearch_window = 2\nsearch_quiet_hours = 4\nsearch_assignment_hours = 96\n")).Workers!;
+            Assert.That((set.SearchWindow, set.SearchQuietHours, set.SearchAssignmentHours), Is.EqualTo((2, 4.0, 96.0)));
+            Assert.That(Assert.Throws<ConfigException>(() => Machine.Load(M("[workers]\nshare = 'T'\nsearch_window = -1\n")))!.Message, Does.Contain("'workers.search_window'"));
+            Assert.That(Assert.Throws<ConfigException>(() => Machine.Load(M("[workers]\nshare = 'T'\nsearch_assignment_hours = 0\n")))!.Message, Does.Contain("search_assignment_hours"));
+        });
+    }
+
+    [Test]
+    public void TheTwoRolesShareControlButNotAssignmentsOutboxOrHeartbeat()
+    {
+        string root = TestSupport.TempDir();
+        var probe = new WorkerShare(root);
+        var search = new WorkerShare(root, WorkerConfig.SearchRole);
+        Assert.Multiple(() =>
+        {
+            Assert.That((search.Control, search.CurrentFile, search.Software, search.DatabaseSets, search.QuestionDir),
+                Is.EqualTo((probe.Control, probe.CurrentFile, probe.Software, probe.DatabaseSets, probe.QuestionDir)));
+            Assert.That(search.AssignmentsFile, Is.EqualTo(Path.Combine(root, "search", "assigned.tsv")));
+            Assert.That(search.Deposits, Is.EqualTo(Path.Combine(root, "search", "out")));
+            Assert.That(search.HeartbeatFile, Is.EqualTo(Path.Combine(root, "status", "search.json")));
+            Assert.That(new[] { search.AssignmentsFile, search.Deposits, search.HeartbeatFile }
+                .Intersect(new[] { probe.AssignmentsFile, probe.Deposits, probe.HeartbeatFile }), Is.Empty);
+            Assert.That((probe.Schema, search.Schema), Is.EqualTo((WorkerShare.PackageSchema, WorkerShare.SearchPackageSchema)));
+        });
+        Assert.That(() => new WorkerShare(root, "both"), Throws.ArgumentException);
+
+        search.WriteAssignments(new[] { new WorkerShare.Assignment("PXD000001", "human", 1, "2026-12-12T00:00:00Z", "t") });
+        Assert.That((search.ReadAssignments().Count, probe.ReadAssignments().Count), Is.EqualTo((1, 0)), "each role reads its own assignments");
+    }
+
+    [Test]
+    public void AnAssignmentsFactsAreWrittenWholeAndReadBack()
+    {
+        var search = new WorkerShare(TestSupport.TempDir(), WorkerConfig.SearchRole);
+        Assert.That(search.ReadAssignmentFacts("PXD000001"), Is.Null);
+        string path = search.WriteAssignmentFacts("PXD000001", new JsonObject { ["profile"] = "label-free-dda@18", ["probe_precursor_offsets_ppm"] = new JsonObject { ["r1"] = 4.2 } });
+        Assert.That(path, Is.EqualTo(Path.Combine(search.SearchDir, "assignments", "PXD000001", "facts.json")));
+        Assert.That(search.ReadAssignmentFacts("PXD000001")!["profile"]!.GetValue<string>(), Is.EqualTo("label-free-dda@18"));
+        Assert.That(() => search.WriteAssignmentFacts("../evil", new JsonObject()), Throws.ArgumentException);
+    }
+
+    [Test]
+    public void ASearchPackageHasItsOwnSchemaAndNeverCarriesRaws()
+    {
+        var search = new WorkerShare(TestSupport.TempDir(), WorkerConfig.SearchRole);
+        string dir = Package(search, "PXD000001", "searched");
+        Assert.Multiple(() =>
+        {
+            Assert.That(Path.GetDirectoryName(dir), Is.EqualTo(search.Deposits));
+            Assert.That(Directory.EnumerateFiles(dir, "*.raw", SearchOption.AllDirectories), Is.Empty);
+            Assert.That(WorkerShare.Verify(dir, WorkerShare.SearchPackageSchema).Problems, Is.Empty);
+            Assert.That(WorkerShare.Verify(dir).Problems, Has.Some.Contains("not 'pxreprise probe package 1'"), "a search package is no probe package");
+            Assert.That(search.ReadyPackages(), Is.EqualTo(new[] { dir }));
+        });
+        Assert.That(() => Package(search, "PXD000002", "passed"), Throws.ArgumentException.With.Message.Contains("never carries raw files"));
+    }
+
+    [Test]
+    public void ASearchWorkerDoesNotProbeBeforeItsDriverExists()
+    {
+        var (runner, _, _) = Worker(role: WorkerConfig.SearchRole);
+        var e = Assert.ThrowsAsync<PXReprise.Cli.UsageException>(() => runner.RunAsync(Array.Empty<QueueEntry>(), CancellationToken.None));
+        Assert.That(e!.Message, Does.Contain("role = \"search\""));
     }
 
     [Test]
