@@ -296,6 +296,42 @@ public static class SpectralLibrary
     }
 
     /// <summary>
+    /// Decision 0115: a frozen copy of every chain's current version under <paramref name="dest"/>, at the same relative
+    /// paths, with a registry that holds only those versions. A search worker whose <c>spectral_library_root</c> is such a
+    /// copy plans (<see cref="Plan"/>) exactly the versions the controller would read now, and reads them without writing.
+    /// Each copy is checked against its registered sha256. A chain with no current version is left out. Refuses an
+    /// existing <paramref name="dest"/>: a set is written once. Returns one record per chain copied.
+    /// </summary>
+    public static JsonArray Freeze(string root, string dest)
+    {
+        if (Directory.Exists(dest) || File.Exists(dest)) throw new UsageException($"{dest} exists: a frozen library set is written once");
+        var frozen = new JsonObject { ["schema"] = Schema, ["organisms"] = new JsonObject() };
+        var chains = new JsonArray();
+        foreach (var (chain, node) in ReadRegistry(root)["organisms"]!.AsObject().OrderBy(kv => kv.Key, StringComparer.Ordinal))
+        {
+            if (node!["current"]?.GetValue<string>() is not { } current) continue;
+            var rec = node["versions"]!.AsArray().Select(v => v!.AsObject()).FirstOrDefault(v => v["path"]!.GetValue<string>() == current)
+                ?? throw new SearchSetupException($"spectral_library: {chain}'s current library {current} has no version record in {RegistryPath(root)}");
+            string from = Path.Combine(root, current), to = Path.Combine(dest, current);
+            if (!File.Exists(from))
+                throw new SearchSetupException($"spectral_library: {chain}'s current library {from} does not exist. Restore it, or roll back to a version on disk (`pxreprise library list`).");
+            Directory.CreateDirectory(Path.GetDirectoryName(to)!);
+            File.Copy(from, to);
+            string sha = Sha(to);
+            if (rec["sha256"]?.GetValue<string>() is { } want && !string.Equals(want, sha, StringComparison.OrdinalIgnoreCase))
+                throw new SearchSetupException($"spectral_library: {chain} v{(int)rec["version"]!:000} has sha256 {sha} on disk, and {want} in the registry; it is not frozen as it stands");
+            frozen["organisms"]![chain] = new JsonObject { ["current"] = current, ["versions"] = new JsonArray(rec.DeepClone()) };
+            chains.Add(new JsonObject
+            {
+                ["chain"] = chain, ["version"] = rec["version"]!.DeepClone(), ["path"] = current, ["sha256"] = sha,
+                ["n_spectra"] = rec["n_spectra"]?.DeepClone(),
+            });
+        }
+        WriteRegistry(dest, frozen);
+        return chains;
+    }
+
+    /// <summary>
     /// Brings <paramref name="chain"/> in the local registry up to the cloud: adds every version record it lacks, fetches the
     /// newest version's library, and makes it current. A local version whose library differs from the cloud's version of the
     /// same number is refused: the two chains diverged (a machine that searched before it synced), and which one is kept is a
