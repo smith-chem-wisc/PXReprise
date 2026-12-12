@@ -625,11 +625,13 @@ public static class Program
                 // v0.4.26, a probe worker's share:
                 //   pxreprise worker sums <dir>             write <dir>\SHA256SUMS (a software folder or database set)
                 //   pxreprise worker check <dir> [--sums F] check <dir>'s files against SHA256SUMS (exit 1 on a mismatch)
-                //   pxreprise worker release <share> --reason "..." [--metamorpheus NAME] [--dotnet NAME] [--database-set NAME]
+                //   pxreprise worker release <share> --reason "..." [--metamorpheus NAME] [--dotnet NAME] [--database-set NAME] [--library-set NAME]
                 //     publish THIS build (the one running) to the share and raise current.toml's generation
+                //   pxreprise worker libraries <share> --machine m.toml --reason "..."
+                //     decision 0115: freeze the machine's spectral library chains into the share's libraries\<utc>\ for a search worker
                 var rest = args.Words.Skip(1).ToList();
-                if (!(rest is ["sums", _] || rest is ["check", _] || rest is ["release", _]))
-                    throw new UsageException("usage: pxreprise worker sums <dir>, worker check <dir> [--sums FILE], or worker release <share> --reason \"...\" [--metamorpheus NAME] [--dotnet NAME] [--database-set NAME]");
+                if (rest.Count != 2 || !WorkerVerbs.Contains(rest[0], StringComparer.Ordinal))
+                    throw new UsageException("usage: pxreprise worker sums <dir>, worker check <dir> [--sums FILE], worker release <share> --reason \"...\" [--metamorpheus NAME] [--dotnet NAME] [--database-set NAME] [--library-set NAME], or worker libraries <share> --machine m.toml --reason \"...\"");
                 switch (rest[0])
                 {
                     case "sums":
@@ -643,19 +645,36 @@ public static class Program
                             throw new InvalidDataException($"{problems.Count} of {n} file(s) do not match: {string.Join("; ", problems.Take(20))}{(problems.Count > 20 ? "; ..." : "")}");
                         return new { dir = Path.GetFullPath(rest[1]), files_checked = n, ok = true };
                     }
-                    default:
+                    case "libraries":
                     {
-                        args.AllowOnly("reason", "metamorpheus", "dotnet", "database-set");
-                        var c = new Batch.WorkerShare(rest[1]).Release(AppContext.BaseDirectory, RunRecord.Versions()["pxreprise"],
-                            args.Option("metamorpheus"), args.Option("dotnet"), args.Option("database-set"), args.Required("reason"));
-                        return new { generation = c.Generation, pxreprise = c.Pxreprise, software = c.Software, metamorpheus = c.MetaMorpheus, dotnet = c.Dotnet, database_set = c.DatabaseSet };
+                        args.AllowOnly("machine", "reason");
+                        var machine = Machine.Load(args.Required("machine"));
+                        var (name, chains) = new Batch.WorkerShare(rest[1]).PublishLibraries(machine.SpectralLibraryRoot, args.Required("reason"), DateTime.UtcNow);
+                        return new { library_set = name, chains };
                     }
+                    default:
+                        return WorkerRelease(args, rest[1], AppContext.BaseDirectory, RunRecord.Versions()["pxreprise"]);
                 }
             }
 
             default:
                 throw new UsageException($"unknown verb '{args.Words[0]}'; verbs: {string.Join(", ", Verbs)}");
         }
+    }
+
+    /// <summary>The <c>worker</c> verb's sub-commands.</summary>
+    private static readonly string[] WorkerVerbs = { "sums", "check", "release", "libraries" };
+
+    /// <summary>
+    /// <c>worker release</c>: publishes <paramref name="build"/> as <paramref name="version"/> to the share and raises
+    /// <c>current.toml</c>'s generation. The verb passes the running build; a test passes a small one.
+    /// </summary>
+    internal static object WorkerRelease(Arguments args, string share, string build, string version)
+    {
+        args.AllowOnly("reason", "metamorpheus", "dotnet", "database-set", "library-set");
+        var c = new Batch.WorkerShare(share).Release(build, version, args.Option("metamorpheus"), args.Option("dotnet"),
+            args.Option("database-set"), args.Required("reason"), args.Option("library-set"));
+        return new { generation = c.Generation, pxreprise = c.Pxreprise, software = c.Software, metamorpheus = c.MetaMorpheus, dotnet = c.Dotnet, database_set = c.DatabaseSet, library_set = c.LibrarySet };
     }
 
     private static string ProfilesDir(Arguments args) => args.Option("profiles") ?? DefaultProfilesDir;
