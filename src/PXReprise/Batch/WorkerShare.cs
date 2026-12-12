@@ -30,6 +30,8 @@ public sealed class WorkerShare(string root)
     public string StopFile => Path.Combine(Control, "STOP");
     public string Software => Path.Combine(Root, "software");
     public string DatabaseSets => Path.Combine(Root, "db");
+    /// <summary>Decision 0115: frozen copies of the controller's spectral library chains, which a search worker reads.</summary>
+    public string LibrarySets => Path.Combine(Root, "libraries");
     /// <summary>The question the controller's driver loaded, with the files it reads, for the worker to run.</summary>
     public string QuestionDir => Path.Combine(Control, "question");
     public string QuestionFile => Path.Combine(QuestionDir, "question.toml");
@@ -121,7 +123,8 @@ public sealed class WorkerShare(string root)
     /// <c>control\current.toml</c>: what the worker runs. <see cref="Generation"/> rises with every change; the worker stops
     /// between deposits when it does, so a change is acted on at once and never half-way through a probe.
     /// </summary>
-    public sealed record Current(int Generation, string Pxreprise, string? Software, string? MetaMorpheus, string? Dotnet, string? DatabaseSet);
+    public sealed record Current(int Generation, string Pxreprise, string? Software, string? MetaMorpheus, string? Dotnet, string? DatabaseSet,
+        string? LibrarySet = null);
 
     /// <summary>The current release, or null when there is none yet.</summary>
     public Current? ReadCurrent()
@@ -129,7 +132,7 @@ public sealed class WorkerShare(string root)
         if (!File.Exists(CurrentFile)) return null;
         var t = TomlSection.Load(CurrentFile);
         var c = new Current(checked((int)t.RequiredInteger("generation")), t.RequiredString("pxreprise"), t.OptionalString("software"),
-            t.OptionalString("metamorpheus"), t.OptionalString("dotnet"), t.OptionalString("database_set"));
+            t.OptionalString("metamorpheus"), t.OptionalString("dotnet"), t.OptionalString("database_set"), t.OptionalString("library_set"));
         t.RefuseUnknownKeys();
         return c;
     }
@@ -138,12 +141,44 @@ public sealed class WorkerShare(string root)
     public string? DatabaseSetIdentity(Current c) =>
         c.DatabaseSet is { } set ? Sha256Sums.Identity(Path.Combine(DatabaseSets, set, Sha256Sums.FileName)) : null;
 
+    /// <summary>The identity of the library set <paramref name="c"/> names (decision 0115), or null when it names none.</summary>
+    public string? LibrarySetIdentity(Current c) =>
+        c.LibrarySet is { } set ? Sha256Sums.Identity(Path.Combine(LibrarySets, set, Sha256Sums.FileName)) : null;
+
+    /// <summary>
+    /// Decision 0115: freezes the spectral library chains under <paramref name="libraryRoot"/> (the controller's
+    /// <c>spectral_library_root</c>) into <c>libraries\&lt;utc&gt;\</c>: each chain's current version, a registry of only those,
+    /// <c>set.json</c> (why, when, where from, the chains) and SHA256SUMS. Built beside, then put in place whole, so a worker
+    /// never sees half a set. A release names it (<see cref="Release"/>'s <c>librarySet</c>). Returns the set's name and its
+    /// chains.
+    /// </summary>
+    public (string Name, JsonArray Chains) PublishLibraries(string libraryRoot, string reason, DateTime utc)
+    {
+        string name = utc.ToString("yyyy-MM-dd'T'HHmmss'Z'", CultureInfo.InvariantCulture);
+        string dest = Path.Combine(LibrarySets, name);
+        if (Directory.Exists(dest)) throw new UsageException($"library set {name} exists already");
+        string staging = dest + ".copying";
+        if (Directory.Exists(staging)) Directory.Delete(staging, recursive: true);
+        var chains = Search.SpectralLibrary.Freeze(libraryRoot, staging);
+        var record = new JsonObject
+        {
+            ["schema"] = "pxreprise library set 1", ["reason"] = Clean(reason), ["utc"] = utc.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture),
+            ["machine"] = Environment.MachineName, ["source"] = Path.GetFullPath(libraryRoot), ["chains"] = chains.DeepClone(),
+        };
+        File.WriteAllText(Path.Combine(staging, "set.json"), record.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) + "\n");
+        Sha256Sums.Write(staging);
+        Directory.Move(staging, dest);
+        return (name, chains);
+    }
+
     /// <summary>
     /// Publishes a build to the worker: copies <paramref name="build"/> into <c>software\pxreprise-&lt;commit&gt;</c> with
     /// its SHA256SUMS (unless that folder exists), then writes <c>current.toml</c> with the next generation and appends the
     /// change to <c>releases.tsv</c>. A value not given keeps the current release's.
     /// </summary>
-    public Current Release(string build, string version, string? metamorpheus, string? dotnet, string? databaseSet, string reason)
+    /// <param name="librarySet">Decision 0115: a library set (<see cref="PublishLibraries"/>) for a search worker. Written to
+    /// <c>current.toml</c> only once a release names one, since a worker on an older build refuses a key it does not know.</param>
+    public Current Release(string build, string version, string? metamorpheus, string? dotnet, string? databaseSet, string reason, string? librarySet = null)
     {
         if (!File.Exists(Path.Combine(build, "pxreprise.dll")) && !File.Exists(Path.Combine(build, "pxreprise.exe")))
             throw new UsageException($"{build} holds no pxreprise build (pxreprise.dll or pxreprise.exe)");
@@ -170,7 +205,10 @@ public sealed class WorkerShare(string root)
         string? set = databaseSet ?? was?.DatabaseSet;
         if (set is not null && !File.Exists(Path.Combine(DatabaseSets, set, Sha256Sums.FileName)))
             throw new UsageException($"database_set = {set}: {Path.Combine(DatabaseSets, set, Sha256Sums.FileName)} does not exist (run `pxreprise worker sums` on the set first)");
-        var c = new Current((was?.Generation ?? 0) + 1, version, folder, metamorpheus ?? was?.MetaMorpheus, dotnet ?? was?.Dotnet, set);
+        string? libraries = librarySet ?? was?.LibrarySet;
+        if (libraries is not null && !File.Exists(Path.Combine(LibrarySets, libraries, Sha256Sums.FileName)))
+            throw new UsageException($"library_set = {libraries}: {Path.Combine(LibrarySets, libraries, Sha256Sums.FileName)} does not exist (publish one with `pxreprise worker libraries`)");
+        var c = new Current((was?.Generation ?? 0) + 1, version, folder, metamorpheus ?? was?.MetaMorpheus, dotnet ?? was?.Dotnet, set, libraries);
         var toml = new StringBuilder();
         toml.Append($"# What the probe worker runs (pxreprise worker release, {DateTime.UtcNow:yyyy-MM-dd'T'HH:mm:ss'Z'}, {Environment.MachineName}): {Clean(reason)}\n");
         toml.Append("# The worker stops between deposits when the generation changes, and its session switches it over (control\\README.md).\n");
@@ -178,10 +216,20 @@ public sealed class WorkerShare(string root)
         if (c.MetaMorpheus is not null) toml.Append($"metamorpheus = \"{c.MetaMorpheus}\"\n");
         if (c.Dotnet is not null) toml.Append($"dotnet = \"{c.Dotnet}\"\n");
         if (c.DatabaseSet is not null) toml.Append($"database_set = \"{c.DatabaseSet}\"\n");
+        if (c.LibrarySet is not null) toml.Append($"library_set = \"{c.LibrarySet}\"\n");
         WriteReplacing(CurrentFile, toml.ToString());
-        if (!File.Exists(ReleasesFile)) File.WriteAllText(ReleasesFile, "utc\tgeneration\tpxreprise\tsoftware\tmetamorpheus\tdotnet\tdatabase_set\treason\n");
+        const string header = "utc\tgeneration\tpxreprise\tsoftware\tmetamorpheus\tdotnet\tdatabase_set\treason\tlibrary_set";
+        if (!File.Exists(ReleasesFile)) File.WriteAllText(ReleasesFile, header + "\n");
+        else
+        {
+            // Decision 0115: library_set is the last column, so the rows written before it keep their places; an older file
+            // gains it in its header.
+            var lines = File.ReadAllText(ReleasesFile).ReplaceLineEndings("\n").TrimEnd('\n').Split('\n');
+            if (!lines[0].Split('\t').Contains("library_set", StringComparer.Ordinal))
+                File.WriteAllText(ReleasesFile, string.Join('\n', new[] { lines[0] + "\tlibrary_set" }.Concat(lines.Skip(1))) + "\n");
+        }
         File.AppendAllText(ReleasesFile, string.Join('\t', DateTime.UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture), c.Generation,
-            c.Pxreprise, c.Software, c.MetaMorpheus ?? "", c.Dotnet ?? "", c.DatabaseSet ?? "", Clean(reason)) + "\n");
+            c.Pxreprise, c.Software, c.MetaMorpheus ?? "", c.Dotnet ?? "", c.DatabaseSet ?? "", Clean(reason), c.LibrarySet ?? "") + "\n");
         return c;
     }
 

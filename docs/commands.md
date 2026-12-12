@@ -201,7 +201,8 @@ machine in its `[worker]` table (see `machines/example.toml`).
 ```
 pxreprise worker sums    <folder>
 pxreprise worker check   <folder> [--sums SHA256SUMS]
-pxreprise worker release <share> --reason "why" [--metamorpheus NAME] [--dotnet NAME] [--database-set NAME]
+pxreprise worker release <share> --reason "why" [--metamorpheus NAME] [--dotnet NAME] [--database-set NAME] [--library-set NAME]
+pxreprise worker libraries <share> --machine m.toml --reason "why"
 ```
 
 - `sums` writes `SHA256SUMS` for every file in a folder: a database set under the share's `db\`, or a software folder.
@@ -210,6 +211,11 @@ pxreprise worker release <share> --reason "why" [--metamorpheus NAME] [--dotnet 
 - `release` publishes the build that runs it to the probing machine. It copies itself into the share's `software\`,
   writes `control\current.toml` with the next generation, and adds a line to `control\releases.tsv`. A value you leave
   out keeps the current release's. Run it with the new build each time the delivering machine changes version.
+- `libraries` freezes this machine's spectral library chains for a machine that runs whole searches
+  ([decision 0115](decisions/0115-a-search-worker-reads-a-frozen-library.md)). It copies each chain's current version, with a
+  registry of only those, into the share's `libraries\<time>\`, with `set.json` (why, when, the chains) and `SHA256SUMS`.
+  `release --library-set <time>` then names it. Name a library set only once every machine on the share runs a build that
+  knows `library_set`: an older build refuses a `current.toml` key it does not know.
 
 **How the two machines work together:**
 

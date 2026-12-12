@@ -237,6 +237,13 @@ runs ptmQtl's engines runs `ptmqtl.site_pairs` and `ptmqtl.pool_pairs` again (`D
     does not: it runs only deposits with no result recorded. Until then, `pool_pairs` refuses a pool that holds a v3 deposit,
     and a publish still goes on.
   - **Tests.** ptmQtl's reference case v5 (`Fixtures/ptmqtl-reference-v5`, in place of v3) is reproduced row for row.
+- **Library sets for a search worker: `worker libraries` and `worker release --library-set`**
+  ([decision 0115](docs/decisions/0115-a-search-worker-reads-a-frozen-library.md)). `worker libraries` freezes this
+  machine's spectral library chains into the share's `libraries\<time>\`: each chain's current version, a registry of only
+  those (so a search planned on the copy reads exactly what this machine would read now), `set.json` and `SHA256SUMS`, put
+  in place whole. A release names the set in `control\current.toml` (`library_set`, written only once a release names
+  one), and `control\releases.tsv` gains a `library_set` column at its end, an older file's header with it. Name a set
+  only once every worker runs this release: an older build refuses a `current.toml` key it does not know.
 - **aging's study layer 0.8.0** (aging DATAREPO-92, -104, -106; `DEF-AGE-EFFECT v4`, `-META v1.7`, `DEF-LIFE-COURSE v1`). See
   [study.md](docs/data/study.md).
   - A deposit's old-against-young difference is an age effect of its own kind (`effect_kind = stage_contrast`), beside the
