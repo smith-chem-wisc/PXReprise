@@ -208,6 +208,8 @@ A question of any size runs for days to weeks. What has mattered on the machine 
   - `search_slots` and `max_threads`: how much of the machine to use.
   - `dotnet_root`: a private copy of .NET, so an automatic update cannot remove the runtime under a running search.
   - `min_free_gb`: where the batch stops rather than fill the disk.
+  - `temp_dir`: where the engine and every program it starts write temporary files (default: `temp` under `work_root`), so
+    nothing lands on the system drive.
   - `[deposit_limits]`: how big a deposit this machine takes whole. Raise it one step at a time; a running batch re-reads it.
   - `aspera_ascp` and `aspera_key`: IBM Aspera for downloads, often much faster from EBI when EBI's side is healthy.
     `aspera_attempts = 0` turns it off without removing the lines.

@@ -24,7 +24,8 @@ to 0.8.0.
 
 **MetaMorpheus:** unchanged (1.1.16).
 
-**Machine file:** no new key.
+**Machine file:** one new optional key, `temp_dir` (below). Nothing to change: by default temporary files go to a `temp`
+folder under `work_root`.
 
 **Safe mid-batch?** Yes: swap the pin and its datarepo together, as usual. A question that splits by `cohort` loads only
 on this release and ingests only with its datarepo: write such a block once both are live, since a question the running
@@ -216,12 +217,23 @@ runs ptmQtl's engines runs `ptmqtl.site_pairs` and `ptmqtl.pool_pairs` again (`D
   files the four numbers under v2, from the copies that each bundle keeps, so nothing is re-ingested. `metrics` gains
   `definition_version`, and an AI reader that asks for a definition whose versions differ is given each one. A dataset's page on the
   site shows its ID rate again.
+- **Temporary files stay off the system drive** (machine file `temp_dir`). Any command given `--machine` now points `TEMP`,
+  `TMP` and `TMPDIR` at the machine's temporary folder before it runs, for itself and every program it starts:
+  MetaMorpheus, datarepo, FlashLFQ's PEP models, Chronologer. Before, they landed wherever the starting shell's `TEMP`
+  pointed, usually the system drive, unless a start script set it. The default is a `temp` folder under `work_root`,
+  created if missing. A machine file that does not load changes nothing, and the command reports it as before.
 - **Fixed: a TMT dataset was flagged for its empty channels** (`isobaric_channels_not_in_sdrf`, a warning). It said that nothing is
   known about the sample in each one, when no sample was put in them. An ingest on `cs-1.7.0` counts only the channels that hold a sample,
   and the build leaves out a stored warning that counts only empty ones: 18 of the 21 on aging's catalog.
 - **Fixed: a contaminant intensity share nobody computed was stored as 0** (`metrics`,
   `contamination_intensity_share_median` and `_max`). An ingest on `cs-1.7.0` stores none where no run has a share, and
   the build leaves out the 0 that a bundle written before holds: 88 of aging's 229, all 76 isobaric ones among them.
+- **A search can read its spectral library without writing one: `search --library read`**
+  ([decision 0115](docs/decisions/0115-a-search-worker-reads-a-frozen-library.md)). It reads the chain's current version,
+  gives MetaMorpheus neither library switch, never opens `spectral_library_remote`, and builds or registers nothing after
+  the search. Provenance records `mode: "read"` and the version read, and the library file is an input with its sha256. A
+  chain with no version yet gives no library. This is how a search worker will search, and how the controller repeats a
+  worker's search by hand for the equivalence test. Nothing changes for the batch.
 - **A covered-zero occupancy is a bound** (QuantProject v3.44, OCCZERO-Q1). N PSMs covered the site and none carried the
   modification, so its occupancy is probably low. Four `ptm_stoichiometry` descriptions said it was a measured zero or
   let a reader take it for one. Schema 0.0.19 says it is censored from above: never averaged in as 0, never dropped as NA.

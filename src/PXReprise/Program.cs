@@ -18,7 +18,48 @@ public static class Program
     /// <summary>Where profiles are read from when --profiles is not given: beside the executable.</summary>
     public static string DefaultProfilesDir => Path.Combine(AppContext.BaseDirectory, "profiles");
 
-    public static async Task<int> Main(string[] argv) => await RunAsync(argv, Console.Out, CancellationToken.None);
+    /// <summary>The options that take no value.</summary>
+    private static readonly IReadOnlySet<string> Flags = new HashSet<string>(StringComparer.Ordinal) { "queue", "write" };
+
+    /// <summary>The environment variables a temporary folder is read from: Windows reads TMP then TEMP, Linux TMPDIR.</summary>
+    internal static readonly string[] TempVariables = { "TEMP", "TMP", "TMPDIR" };
+
+    public static async Task<int> Main(string[] argv)
+    {
+        // G191 (D115): the machine file's temp_dir, for this process and every program it starts, before any verb runs, so
+        // no start script can forget it. Here only, never in RunAsync: tests call RunAsync, and must not move their own
+        // process's temporary folder.
+        UseTempDir(MachineTempDir(argv), Environment.SetEnvironmentVariable);
+        return await RunAsync(argv, Console.Out, CancellationToken.None);
+    }
+
+    /// <summary>
+    /// The temp_dir of the machine file a command line names with <c>--machine</c>; null without one. A command line or
+    /// machine file that does not read gives null too: the verb itself then reports it, in its envelope.
+    /// </summary>
+    internal static string? MachineTempDir(IReadOnlyList<string> argv)
+    {
+        try
+        {
+            return new Arguments(argv, Flags).Option("machine") is { } file ? Machine.Load(file).TempDir : null;
+        }
+        catch (Exception e) when (e is UsageException or ConfigException or IOException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Creates <paramref name="dir"/> and points every temporary-folder variable at it through <paramref name="set"/>; with
+    /// no folder (no machine file), leaves them as they are.
+    /// </summary>
+    internal static void UseTempDir(string? dir, Action<string, string?> set)
+    {
+        if (dir is null) return;
+        string full = Path.GetFullPath(dir);
+        Directory.CreateDirectory(full);
+        foreach (string name in TempVariables) set(name, full);
+    }
 
     public static async Task<int> RunAsync(string[] argv, TextWriter stdout, CancellationToken ct,
         Func<IProjectSearch>? searchFactory = null, Func<Census.IRankSource>? rankSource = null, Func<Fetch.IMassiveFiles>? massiveFiles = null,
@@ -26,7 +67,7 @@ public static class Program
     {
         try
         {
-            var args = new Arguments(argv, new HashSet<string>(StringComparer.Ordinal) { "queue", "write" });
+            var args = new Arguments(argv, Flags);
             if (args.Words.Count == 0) throw new UsageException($"a verb is required: {string.Join(", ", Verbs)}");
             object? data = await Dispatch(args, ct, searchFactory, rankSource, massiveFiles, diaPredictors).ConfigureAwait(false);
             return Envelope.Ok(stdout, data);
@@ -345,7 +386,7 @@ public static class Program
             {
                 Positional(args, 0);
                 args.AllowOnly("spectra", "qc", "out", "organism", "profile", "profile-file", "profiles", "machine",
-                    "extra-db", "exclude", "run-date", "accession", "design", "condition-columns", "enriched", "probe-offsets", "dia-library");
+                    "extra-db", "exclude", "run-date", "accession", "design", "condition-columns", "enriched", "probe-offsets", "dia-library", "library");
                 var profile = ResolveProfile(args);
                 if (args.Option("design") is { } given && !File.Exists(given)) throw new UsageException($"--design {given} does not exist");
                 // D84: a probe's measured precursor offsets, as the batch passes them to a profile with
@@ -365,7 +406,9 @@ public static class Program
                     Chemistry: Search.SearchStage.ChemistryOutsideTheBatch(profile, args.Required("spectra"), args.Option("design")),
                     LibraryRouteClasses: enriched.Count > 0 ? enriched : null, ProbePrecursorOffsets: probeOffsets,
                     // Decision 0072: the prepared .msl a DIA profile (dia@1) searches.
-                    DiaLibrary: args.Option("dia-library"));
+                    DiaLibrary: args.Option("dia-library"),
+                    // Decision 0115: --library read searches as a search worker does, reading the chain and writing none.
+                    LibraryReadOnly: LibraryReadOnly(args.Option("library")));
                 return await Search.SearchStage.RunAsync(request, ct).ConfigureAwait(false);
             }
 
@@ -648,6 +691,14 @@ public static class Program
 
     private static IReadOnlyList<string> List(string? csv) =>
         csv is null ? Array.Empty<string>() : csv.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+
+    /// <summary><c>search --library read</c> (decision 0115): true for read, false when absent; any other value is refused.</summary>
+    internal static bool LibraryReadOnly(string? value) => value switch
+    {
+        null => false,
+        "read" => true,
+        _ => throw new UsageException($"--library {value}: the only value is read (a search worker's: read the chain, write none)"),
+    };
 
     /// <summary>
     /// <c>search --probe-offsets</c>: a JSON object of each probe run's precursor offset in ppm (<c>{"run": 9.4}</c>), the

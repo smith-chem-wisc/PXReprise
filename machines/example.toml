@@ -13,6 +13,11 @@ accept_thermo_licence = false
 # Stop the batch when free space on the work disk falls below this (GB). Default 250.
 min_free_gb = 50
 
+# Temporary files: pxreprise points TEMP, TMP and TMPDIR here for itself and every program it starts (MetaMorpheus,
+# datarepo, FlashLFQ, Chronologer), before any command runs, so nothing lands on the system drive. Created if missing.
+# Default: a "temp" folder under work_root.
+# temp_dir = "D:/pxreprise/temp"
+
 # Threads one MetaMorpheus search may use. Default: every core.
 # max_threads = 16
 
