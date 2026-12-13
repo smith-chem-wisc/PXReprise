@@ -188,6 +188,12 @@ runs ptmQtl's engines runs `ptmqtl.site_pairs` and `ptmqtl.pool_pairs` again (`D
 - **An AI reader is told that the peptide model's p-values are too small** (QuantProject, DATAREPO-108). Label-free samples that do not
   differ get p < 0.05 for 10.6% of proteins, where 5% is right. An answer that reads `differential_results` now says so, in
   `p_values_too_small`. The statistics themselves are corrected when the method is, and run again.
+- **A DIA search that lists its decoys is read right** (dataRepo G178; dia 016). MetaMorpheus #3028, in no release yet, makes
+  the DIA task's three tables list the decoys that pass, labelled `D`, while results.txt still counts only targets and
+  contaminants. The ingest now compares only those with results.txt, so such a search shows no count mismatch, and its
+  bundle says how many decoy precursors it holds (`decoy_precursors`). The decoys are kept with their quantities, as a DDA
+  search's decoy protein groups already are (about 5 million of aging's served quantities). `quant_values`' description now
+  says so, and how to leave them out. Every 1% view, count and check is unchanged.
 - **A search's own account of how it made its quantities is served** (QuantProject DATAREPO-M1). MetaMorpheus #3019, in no release
   yet, writes `QuantificationMethods.md` beside a search's quantities. The ingest keeps it in the bundle
   (`sources/QuantificationMethods.md`), and the catalog serves it as written in `quantification_methods`, one row per dataset

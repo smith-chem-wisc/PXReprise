@@ -103,6 +103,13 @@ public static class Dia
         /// <summary>Precursor rows per run (the run's deposited stem), and distinct precursors overall.</summary>
         public SortedDictionary<string, long> RowsPerRun { get; } = new(StringComparer.Ordinal);
         public long DistinctPrecursorCount => DistinctPrecursors["full_sequence"].Count;
+
+        /// <summary>The same two counts as the search's results.txt states them: targets and contaminants, never a decoy.</summary>
+        /// <remarks>From MetaMorpheus #3028 (after 1.1.16) the tables list the decoys that pass too, labelled <c>D</c>, and
+        /// results.txt's headline still counts none of them (dia 016). Up to 1.1.16 no row is a decoy, so these equal the two above.</remarks>
+        public SortedDictionary<string, long> NotDecoyRowsPerRun { get; } = new(StringComparer.Ordinal);
+        public long NotDecoyPrecursorCount => NotDecoyPrecursors.Count;
+        internal HashSet<string> NotDecoyPrecursors { get; } = new(StringComparer.Ordinal);
     }
 
     private static Dictionary<string, List<object?>> NewColumns() => new(StringComparer.Ordinal)
@@ -264,6 +271,12 @@ public static class Dia
             }
             var global = Number(qGlobal(cells));
             var status = label(cells);
+            var targetDecoy = Identifications.TargetDecoy(status);
+            if (targetDecoy != "decoy")
+            {
+                reading.NotDecoyPrecursors.Add(key);
+                reading.NotDecoyRowsPerRun[stem] = reading.NotDecoyRowsPerRun.GetValueOrDefault(stem) + 1;
+            }
             if (seen.Add(key))
             {
                 var d = reading.DistinctPrecursors;
@@ -288,7 +301,7 @@ public static class Dia
                 ["precursor_charge"] = z,
                 ["precursor_mz"] = Number(mz(cells)),
                 ["protein_accessions"] = accessions,
-                ["target_decoy"] = Identifications.TargetDecoy(status),
+                ["target_decoy"] = targetDecoy,
                 ["score"] = Number(score(cells)),
                 ["q_value_run"] = Number(qRun(cells)),
                 ["q_value_global"] = global,

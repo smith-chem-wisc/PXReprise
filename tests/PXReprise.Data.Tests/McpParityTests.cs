@@ -374,6 +374,11 @@ public class McpParityTests
         }.Select(text => (new Regex(Regex.Escape(text), RegexOptions.CultureInvariant), "<a best q-value: rewritten in schema 0.0.19>")),
         (new Regex(Regex.Escape(" No dataset in the instance populates this table today: the three ingested SDRFs carry only organism and biological replicate."),
             RegexOptions.CultureInvariant), ""),
+        // Schema 0.0.19 (G178) says that a decoy can have quantities. quant_values' description gains the sentences at its end, which are
+        // removed, so the text both answers share is still compared.
+        (new Regex(Regex.Escape(" A decoy can have quantities too: a DDA search's decoy protein groups do, and so do the decoy precursors a DIA search "
+            + "lists. Before summing or averaging, join the feature (`protein_groups`, `precursors`) and leave out `target_decoy = 'decoy'`, or join a "
+            + "`_1pct` view, which holds no decoy."), RegexOptions.CultureInvariant), ""),
         // 1.5.0 also adds sdrf's word `community sdrf` to sample_characteristics.source and runs.fraction_source. Both
         // descriptions are already masked whole since schema 0.0.16 (above), so no mask is added for it.
         // 1.4.5 (PXR-R32, catalog format 16): the indexes count DEPOSITS, so their dataset columns are reworded; old and new
