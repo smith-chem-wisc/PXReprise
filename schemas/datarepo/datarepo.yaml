@@ -627,9 +627,11 @@ classes:
   Precursor:
     description: >-
       One precursor (a peptidoform at one charge) identified in one run of a DIA library search, as MetaMorpheus's
-      AllDiaPrecursors.tsv writes it (schema 0.0.18). The search writes a row only for a target or contaminant whose run
-      q-value and global q-value both pass its `dia_q_value` rule, so every row here passes; a precursor with no row in a
-      run was not identified there (QuantProject DEF-DIA-PREC). The key is (`precursor_id`, `run_id`, `full_sequence`):
+      AllDiaPrecursors.tsv writes it (schema 0.0.18). The search writes a row only where the run q-value and the global
+      q-value both pass its `dia_q_value` rule, so every row here passes. Up to MetaMorpheus 1.1.16 every row is a target
+      or a contaminant; a later release can also list the decoys that pass (`target_decoy = 'decoy'`), as a DDA search's
+      PSMs include decoys, and `precursors_1pct` leaves them out. A precursor with no row in a run was not identified there
+      (QuantProject DEF-DIA-PREC). The key is (`precursor_id`, `run_id`, `full_sequence`):
       two engine names can resolve to one ProForma. A DDA dataset has no rows here. The search's per-run quantity is in
       `quant_values` (`feature_type = precursor`), and `quantity_kind` says why a row has none (schema 0.0.19).
     attributes:
@@ -784,7 +786,9 @@ classes:
       A stored 0 is a MEASURED zero, and occurs only where the value's definition says 0 is a
       measurement: a spectral count (QuantProject:DEF-PROT-SPC, no qualifying PSM). An intensity of
       0 means not measured and is never stored. So count detections with `value > 0`, never by
-      counting rows (0.18.0).
+      counting rows (0.18.0). A decoy can have quantities too: a DDA search's decoy protein groups do, and so do
+      the decoy precursors a DIA search lists. Before summing or averaging, join the feature (`protein_groups`,
+      `precursors`) and leave out `target_decoy = 'decoy'`, or join a `_1pct` view, which holds no decoy.
     annotations: {qpx_view: feature}
     attributes:
       assay_id: {range: Assay, required: true, description: "The assay this value was measured in: a run's (run x channel), or, for a protein group of a design sample of several files, that sample's pooled assay (`assay_kind = design_sample`, schema 0.0.16). Peptidoform and PSM values are always a run's: no row of theirs names a pooled assay. A pooled protein-group value follows its definition, cited and never restated here: `DEF-PROT-INT` (per peptide, technical replicates averaged within a fraction, the strongest fraction kept, then the median polish) and `DEF-PROT-SPC` (summed over the sample's files), QuantProject DATA-DEFINITIONS v3.10. It is not what a statistics engine computes from per-file values; never compare or pool the two."}

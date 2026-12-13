@@ -353,9 +353,16 @@ quantity sits on a precursor where label-free's sits on a peptidoform.
   - A listed run with no rows is kept, with `dia_run_skipped`.
 - **A `File Name` keeps its extension** (`X.raw`, or `X.mzML` for a search of the runs' mzML). The run is found without
   it. A name that is no run of the deposit is refused.
-- **Reconciliation:** the distinct precursors against `dia_precursors.precursors` (results.txt's headline), and each
-  run's rows against `dia_precursors.runs`. `bundle.json`'s `dia` block counts rows, precursors, quantities and blanks,
-  and keeps the table's note lines (`# contaminants: assessed`).
+- **Decoys are kept** (G178). From MetaMorpheus #3028 (after 1.1.16) the three tables also list the decoys that pass,
+  labelled `D`. They are stored as a DDA search's decoys are:
+  - `precursors.target_decoy` is `decoy`, and their quantities are in `quant_values`;
+  - every 1% view leaves them out.
+- **Reconciliation:** results.txt counts targets and contaminants, never a decoy, so two counts are compared with it:
+  - the distinct precursors that are not decoys, against `dia_precursors.precursors` (results.txt's headline);
+  - each run's rows that are not decoys, against `dia_precursors.runs`.
+
+  `bundle.json`'s `dia` block counts rows, precursors, quantities and blanks, and keeps the table's note lines
+  (`# contaminants: assessed`). Where the search listed decoys, it also counts them, in `decoy_precursors`.
 
 ## What it writes
 

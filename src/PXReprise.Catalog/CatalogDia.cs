@@ -22,8 +22,8 @@ public static partial class CatalogBuilder
     /// protein was found.</summary>
     private const string NoProteinGroupsSql = $"SELECT dataset_id FROM findings WHERE code IN ('{Dia.GroupsLeftOut}', '{Dia.GroupsMissing}')";
 
-    /// <summary>The search writes only rows that pass both q-values, so the cut states the rule rather than making it, and
-    /// leaves the contaminants out as <c>peptidoforms_1pct</c> does.</summary>
+    /// <summary>The search writes only rows that pass both q-values, so the cut states the rule rather than making it. It leaves
+    /// the contaminants out as <c>peptidoforms_1pct</c> does, and the decoys a MetaMorpheus after 1.1.16 lists (#3028, G178).</summary>
     private const string PrecursorsOnePercentRule =
         "SELECT * FROM precursors WHERE target_decoy = 'target' AND q_value_run <= {t} AND q_value_global <= {t}";
 
@@ -40,7 +40,7 @@ public static partial class CatalogBuilder
     private const string PrecursorsOnePercentDoc =
         "A DIA search's target precursors at its 1% rule: one row per run and precursor (a peptidoform at one charge), with the "
         + "run q-value and the global q-value both at or below 0.01. The search writes no row that fails, so this is `precursors` "
-        + "without its contaminants. Empty for a DDA dataset, whose evidence is PSMs. A precursor is in as many rows as runs found "
+        + "without its contaminants, and without the decoys that a MetaMorpheus release after 1.1.16 can list. Empty for a DDA dataset, whose evidence is PSMs. A precursor is in as many rows as runs found "
         + "it, so count `DISTINCT precursor_id`. It can belong to a peptide that fails the search's peptide-level cut, so for "
         + "peptides read `peptidoforms_1pct`. The search quantifies precursors only: there is no peptide or protein-group quantity "
         + "for a DIA dataset. A precursor's quantity in a run is `quant_values` (`feature_type = 'precursor'`, `feature_id "
