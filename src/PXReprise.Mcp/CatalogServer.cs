@@ -707,6 +707,7 @@ public sealed partial class CatalogServer : IDisposable
                 + "the grain it was measured at; ptm_sites_by_chemistry groups the handful of sites "
                 + "that reach one dataset under two names.";
         if (table == CatalogBuilder.DifferentialResultsTable && HoldsSmallPValues) output["p_values_too_small"] = SmallPValuesMean;
+        if (table == "quant_values" && HoldsQuantificationMethods) output[CatalogBuilder.QuantificationMethodsTable] = CatalogBuilder.QuantificationMethodsMean;
         return output;
     }
 

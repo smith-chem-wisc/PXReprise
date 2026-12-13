@@ -697,6 +697,9 @@ public static partial class Ingester
         var searchModifications = SearchParams.ModificationRows(taskFiles, datasetId,
             (category, name) => registry.Lookup(name, rules: rules, category: category)?.UnimodCurie, rules);
 
+        // How the search made its quantities, kept whole for the catalog to serve (DATAREPO-M1). Python 0.32.0 kept no such file.
+        if (rules == IngestRules.Current) QuantificationMethods.Keep(writer, resultsDir);
+
         var resultsPath = Join(resultsDir, "results.txt");
         var results = new Dictionary<string, Dictionary<string, long>>(StringComparer.Ordinal);
         string? resultsFilter = null;

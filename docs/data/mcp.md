@@ -170,6 +170,10 @@ the result also carries **`datasets_without_protein_groups`**, which names it. N
 When the statement reads statistics whose p-values are known to be too small (`differential_results`' peptide model, as
 QuantProject measured), the result says so in **`p_values_too_small`**.
 
+When the statement reads `quant_values` and the catalog serves any search's own account of how it made its quantities, the
+result names the table that holds them in **`quantification_methods`** (the search's `QuantificationMethods.md`, as it wrote it,
+one row per dataset). `describe('quant_values')` names it too. A dataset with no row there has no such file.
+
 When the statement reads numbers that the instance's operator has ruled on, the result also carries **`restricted_datasets`** (each
 use a whole dataset is unfit for, with the reason and the datasets) or **`excluded_runs`**. Neither takes a row out of the
 answer: leave the dataset or the run out yourself. Only a ruling that bears on what was read is listed, so a query of
@@ -251,7 +255,7 @@ are built so that "no data" stays distinguishable from "no", in four places:
 | `describe()` | `tables_empty` — every table present with zero rows |
 | `describe(table)` | per-column non-null counts, and `all_null` on a column that holds nothing |
 | `search()` | `searched` with each source's row count, `searched_but_empty`, the columns matched and which of them are entirely NULL |
-| `sql()` | `tables_touched`, `empty_tables` when any is empty, `study_tables_on_these_samples` when a sample table has curated study rows beside it, `datasets_without_protein_groups` when it reads protein groups that a DIA dataset has none of, and `restricted_datasets` and `excluded_runs` when it reads numbers the operator has ruled on |
+| `sql()` | `tables_touched`, `empty_tables` when any is empty, `study_tables_on_these_samples` when a sample table has curated study rows beside it, `datasets_without_protein_groups` when it reads protein groups that a DIA dataset has none of, and `restricted_datasets` and `excluded_runs` when it reads numbers the operator has ruled on, and `quantification_methods` when it reads `quant_values` and that table has a row |
 
 The column-level half matters as much as the table-level half. `samples` holds 57 rows with
 `organism_part`, `cell_type`, `disease`, `condition` and `cell_line` NULL on every one, so a search

@@ -179,6 +179,8 @@ public static partial class Ingester
             (category, name) => c.Registry.Lookup(name, rules: rules, category: category)?.UnimodCurie, rules);
         var resultsPath = Join(c.ResultsDir, "results.txt");
         if (File.Exists(resultsPath)) writer.AddSource(resultsPath, "results_txt", "results.txt");
+        // MetaMorpheus's DIA task writes no QuantificationMethods.md yet (QuantProject 134); one it writes is kept as a DDA search's is.
+        QuantificationMethods.Keep(writer, c.ResultsDir);
 
         var instruments = c.Sdrf.RunFacts.Values
             .Select(f => f.GetValueOrDefault("instrument_model"))

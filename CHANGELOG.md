@@ -188,6 +188,11 @@ runs ptmQtl's engines runs `ptmqtl.site_pairs` and `ptmqtl.pool_pairs` again (`D
 - **An AI reader is told that the peptide model's p-values are too small** (QuantProject, DATAREPO-108). Label-free samples that do not
   differ get p < 0.05 for 10.6% of proteins, where 5% is right. An answer that reads `differential_results` now says so, in
   `p_values_too_small`. The statistics themselves are corrected when the method is, and run again.
+- **A search's own account of how it made its quantities is served** (QuantProject DATAREPO-M1). MetaMorpheus #3019, in no release
+  yet, writes `QuantificationMethods.md` beside a search's quantities. The ingest keeps it in the bundle
+  (`sources/QuantificationMethods.md`), and the catalog serves it as written in `quantification_methods`, one row per dataset
+  (format 19). An answer that reads `quant_values`, and `describe` of it, names that table whenever it has a row. A search
+  without the file gives the bundle it always did, so no stored bundle changes and nothing needs a re-ingest.
 - **A DIA dataset's proteins take their gene and species names from the searched databases** where the protein-group table
   names none. Only the members of a protein group had them.
 - **A PTM site's kind of modification** (PXR-R55, Alex's issue). `ptm_sites_by_chemistry` gains `mzlib_category`, the

@@ -72,7 +72,7 @@ catalog_engine_artefacts: 0
 catalog_meta: 1
 catalog_reconciliation: 5
 catalog_study_bundles: 0
-catalog_tables: 85
+catalog_tables: 86
 clock_features: 0
 clock_models: 0
 curated_design_factors: 0
@@ -137,6 +137,7 @@ ptm_sites: 36
 ptm_sites_by_chemistry: 36
 ptm_stoichiometry: 4
 quant_values: 37
+quantification_methods: 0
 release_changes: 0
 releases: 0
 run_exclusions: 0
