@@ -217,6 +217,7 @@ protein", which is the question the repository exists for.
 | `dataset_annotations` | 1/dataset | the producer's notes, flags, status and reason, its declared `sdrf`, the `operator_sdrf` the ingest read in place of any other SDRF (G107) and a split's `split_reason`, from the manifest `build` was given |
 | `run_exclusions` | 1/excluded run | runs the manifest's `excluded_runs` leaves out of analysis, with the reason; `run_id` joins `runs` |
 | `dataset_restrictions` | 1/dataset/use | uses the manifest's `restrictions` says the whole dataset is unfit for, with the reason; the same uses are listed on `dataset_overview.restrictions` (NULL when the manifest has no entry for the dataset) |
+| `quantification_methods` | 1/dataset | the search's own `QuantificationMethods.md` (MetaMorpheus #3019), as it wrote it, read from the bundle's copy (`sources/QuantificationMethods.md`), with the sha256 the bundle recorded; no row when the search wrote none (every MetaMorpheus up to 1.1.16). A `datarepo_sql` answer that reads `quant_values` names it, and so does `describe` of `quant_values` |
 | `deposit_records` | 1/deposit fetched | from 1.5.0: whether PRIDE had a record (`found`), when it was fetched, its sha256 and the mzLib that read it; no row means never fetched |
 | `deposit_contacts` | 1/person/role | PRIDE's lab heads and submitters, every value as PRIDE wrote it, e-mail included (an empty string is NULL) |
 | `deposit_references` | 1/paper | PRIDE's citation line, PubMed id (NULL for PRIDE's 0) and DOI |

@@ -276,7 +276,8 @@ public static partial class CatalogBuilder
     /// <c>ptm_sites_by_chemistry</c> (PXR-R55), adds <c>age_effects_by_lifespan</c> over aging's layer 0.8.0, and counts the
     /// protein groups of a DIA dataset that has none stored as NULL, not 0 (PXR-R98). It also files the 1% counts and the ID
     /// rate of a search by MetaMorpheus 1.1.15 or later, and adds <c>metrics.definition_version</c>
-    /// (<c>CatalogFilterCounts.cs</c>).</remarks>
+    /// (<c>CatalogFilterCounts.cs</c>). It serves each search's own <c>QuantificationMethods.md</c> in <c>quantification_methods</c>
+    /// (<c>CatalogQuantificationMethods.cs</c>; QuantProject DATAREPO-M1).</remarks>
     public static string CatalogVersion => SchemaContract.IsPython0320 ? "8" : "19";
 
     /// <summary>Bundle tables a catalog does not hold. PSMs are archived per deposit, never in a catalog (PXReprise's
@@ -437,6 +438,7 @@ public static partial class CatalogBuilder
         DepositContactsTable,
         DepositReferencesTable,
         ModificationCategoriesTable,
+        QuantificationMethodsTable,
     ];
 
     /// <summary>Views that apply the producing search engine's acceptance rule, so no caller has to restate
@@ -1315,6 +1317,7 @@ public static partial class CatalogBuilder
                 ["n_names"] = "How many engine names collapsed into this row. Greater than 1 is the case "
                     + "this view exists for.",
             }),
+        [QuantificationMethodsTable] = QuantificationMethodsDoc(),
         [ModificationCategoriesTable] = new(
             "One row per dataset and modification name: the category MetaMorpheus wrote it under, read at build from "
             + "`peptidoforms.engine_full_sequences`. Join it to `ptm_sites` on (`dataset_id`, `modification_name`). "
@@ -2038,6 +2041,7 @@ public static partial class CatalogBuilder
                     CreateRunExclusions(con, exclusions);
                     CreateRestrictions(con, restrictions);
                     CreateDeposits(con);
+                    CreateQuantificationMethods(con, bundles);
                     PrideRecords.CreateTables(con, pride);
                     foreach (var (name, body) in RunViews) Exec(con, $"CREATE VIEW \"{name}\" AS {body}");
                 }
@@ -3419,7 +3423,7 @@ public static partial class CatalogBuilder
         var views = viewNames.ToHashSet(StringComparer.Ordinal);
         foreach (var name in DerivedTables.Concat(viewNames))
         {
-            if ((name is AnnotationsTable or RunExclusionsTable or RestrictionsTable or DepositsTable or ModificationCategoriesTable || PrideTables.Contains(name)) && !AnnotationsActive) continue;
+            if ((name is AnnotationsTable or RunExclusionsTable or RestrictionsTable or DepositsTable or ModificationCategoriesTable or QuantificationMethodsTable || PrideTables.Contains(name)) && !AnnotationsActive) continue;
             var rows = Count(con, $"SELECT count(*) FROM \"{name}\"");
             Exec(con, "INSERT INTO catalog_tables VALUES (?, ?, ?)", name, rows, views.Contains(name) ? "view" : "derived");
         }

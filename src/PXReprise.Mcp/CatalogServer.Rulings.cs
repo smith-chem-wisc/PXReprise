@@ -65,12 +65,21 @@ public sealed partial class CatalogServer
     private bool HoldsSmallPValues => _holdsSmallPValues ??= Box.HasTable(CatalogBuilder.DifferentialResultsTable)
         && Box.Dicts($"SELECT 1 AS found FROM {CatalogBuilder.DifferentialResultsTable} WHERE {SmallPValues} LIMIT 1").Count > 0;
 
+    private bool? _holdsQuantificationMethods;
+
+    /// <summary>Whether this catalog serves any search's <c>QuantificationMethods.md</c>: a catalog of format 19 or later, with a row.
+    /// A catalog with none says nothing about it, so a reader is never sent to an empty table.</summary>
+    internal bool HoldsQuantificationMethods => _holdsQuantificationMethods ??= Box.HasTable(CatalogBuilder.QuantificationMethodsTable)
+        && Box.Dicts($"SELECT 1 AS found FROM {CatalogBuilder.QuantificationMethodsTable} LIMIT 1").Count > 0;
+
     /// <summary>Adds to a <c>sql</c> answer what the operator has ruled about the tables it read, and what is known to be wrong with
     /// the numbers in them; nothing when that is nothing.</summary>
     private void AddRulings(Dictionary<string, object?> output, List<Dictionary<string, object?>>? touched)
     {
         var read = (touched ?? []).Select(t => (string)t["table"]!).ToHashSet(StringComparer.Ordinal);
         if (read.Contains(CatalogBuilder.DifferentialResultsTable) && HoldsSmallPValues) output["p_values_too_small"] = SmallPValuesMean;
+        // How the quantities were made (DATAREPO-M1): named where they are read, as the rulings are (D19).
+        if (read.Contains("quant_values") && HoldsQuantificationMethods) output[CatalogBuilder.QuantificationMethodsTable] = CatalogBuilder.QuantificationMethodsMean;
 
         var uses = RestrictedTables.Where(kv => kv.Value.Any(read.Contains)).Select(kv => kv.Key).ToList();
         if (uses.Count > 0 && Box.HasTable(CatalogBuilder.RestrictionsTable))
