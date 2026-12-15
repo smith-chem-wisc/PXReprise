@@ -298,6 +298,12 @@ store that is 85 database files and about 330 searches, and aging's publish alre
   match them, stops between deposits on STOP or a new release, searches again a search a restart cut off, and hands a
   package off again without searching again when the copy failed. It never ingests, publishes, runs the qc payload,
   differential or ptmQtl stages, or builds a library.
+- **Fixed: a library PXReprise builds from a search's PSMs gave a neutral-loss ion its charge for an intensity**
+  ([decision 0092](docs/decisions/0092-one-spectral-library-per-fragmentation-type.md), the ion-trap chains). mzLib 1.0.601 reads
+  "(y11-97.98)+1:2094" so; mzLib #1644 fixes it, in no release yet, and this build reads the value itself. On a real Orbitrap
+  search, the 71 spectra with such an ion now match MetaMorpheus's own library update (worst cosine 0.047 before,
+  above 0.99999999 now). Versions already built keep their peaks until they are repaired. And where PEP was not trained for
+  every PSM, no library is built, since the PSM table does not say which ones passed; the search says so in its flags.
 - **The controller leaves whole searches to a search worker** ([decision 0115](docs/decisions/0115-a-search-worker-reads-a-frozen-library.md)).
   With `[workers] search_window` above 0, a deposit that passed its probe goes to the search worker while fewer than that
   many are out (status `assigned_to_search_worker`): its facts, then its row in `search\assigned.tsv`. No walk here takes it
