@@ -40,6 +40,9 @@ deposit ingested or re-ingested on this release gets a new bundle id (schema 0.0
 runs ptmQtl's engines runs `ptmqtl.site_pairs` and `ptmqtl.pool_pairs` again (`DEF-PTM-PAIR v4`, below). An instance
 that runs go's three engines runs them again over every dataset, since go's rows are now labelled v2 (below); on aging's
 store that is 85 database files and about 330 searches, and aging's publish already runs them before each build.
+**Differential statistics already stored are worth running again, once** (`pxreprise differential` over each delivered
+search; no search is repeated): their p-values are too small (mzLib 1.0.602, below). The batch registers the new ones in
+place of the old at its publishes.
 
 - **GPTMD looks for ubiquitin's GG only where the protease leaves it: `label-free-dda@18`**
   ([decision 0110](docs/decisions/0110-protease-remnants-go-to-gptmd-by-protease.md)). Earlier versions offered GPTMD the
@@ -62,6 +65,19 @@ store that is 85 database files and about 330 searches, and aging's publish alre
   records them (`enriched_variable`). A deposit enriching nothing is searched exactly as under @11; nothing else in it
   differs. A question takes it by naming `label-free-dda-lowres@12`; results already searched keep their version.
 
+- **mzLib 1.0.602** (from 1.0.601), in the engine and datarepo.
+  - **Differential statistics are `diff-1.2`** (mzLib #1648). The p-values of 1.0.600 and 1.0.601 were too small: on
+    label-free samples that do not differ, 10.6% of proteins had p < 0.05, and now 5.1% do. Each protein is summarized to
+    one value per sample and those values are tested, as MSstats does. Effects move too, so never rank or pool `diff-1.0`
+    and `diff-1.2` rows together. A protein with very many peptides no longer holds the stage for hours: PXD057307, whose
+    titin had not finished after 39 hours, takes 7.4 minutes. No search is repeated.
+  - **Protein tables of a MetaMorpheus built on 1.0.602 are read** (mzLib #1639): 1.0.601 could not parse some of their
+    occupancy cells, and their sites were lost under the finding `occupancy_cells_unparsed`.
+  - **Trimethyl-lysine counts as blocking trypsin** (mzLib #1647). ptmQtl's rule S2c takes mzLib's list, so `ptmqtl.site_pairs`
+    now leaves out a trimethyl-lysine site read from a peptide that ends on it, unless the search itself respected
+    cleavage-blocking modifications. The searches themselves follow MetaMorpheus's own mzLib.
+  - **An AI reader is warned about every TMT row made before `diff-1.2`,** not only those of the peptide model
+    (`p_values_too_small`).
 - **A question can keep the differential stage off one deposit** (`[exceptions.<acc>] differential = false`, or in one
   group of a split; G176, QuantProject 221 and aging REQ-QP-19). Until now only the machine file could turn the stage off,
   for every deposit. Such a deposit is searched and delivered as before, with no `06_differential`; its state entry
@@ -75,7 +91,7 @@ store that is 85 database files and about 330 searches, and aging's publish alre
   passes it, and before each publish registers every stage written after its registration, so statistics run again, by the
   batch or with `pxreprise differential`, reach the catalog with no hand step (at most 50 a publish). **Once a
   stage is replaced, 1.1.0 and earlier refuse to build that store.**
-- **The catalog's descriptions fit statistics split by tissue and mzLib's coming `diff-1.2`.** `differential_results` says
+- **The catalog's descriptions fit statistics split by tissue and mzLib's `diff-1.2`.** `differential_results` says
   that each `stratum` has its own rows, and that rows of two `method_version`s are never ranked or pooled together.
 - **go's rows are labelled v2** (go 021, PXR-G16). Every release since PXReprise 1.0.0 builds on an mzLib from 1.0.598,
   which computes `go:DEF-ACCESSION-GO-ANNOTATION v2` and `go:DEF-GROUP-GO-ANNOTATION v2` (go D39: an entrapment entry
@@ -217,7 +233,7 @@ store that is 85 database files and about 330 searches, and aging's publish alre
 - **A PTM site's kind of modification** (PXR-R55, Alex's issue). `ptm_sites_by_chemistry` gains `mzlib_category`, the
   category MetaMorpheus wrote the modification under, the list `mzlib_categories`, and `sequence_window`. The build reads
   the category from what each bundle already holds, into `modification_categories`.
-- **Statistics from the next mzLib can be registered.** mzLib #1632 adds three columns to `DifferentialResults.tsv` that describe a
+- **Statistics from mzLib 1.0.602 can be registered.** mzLib #1632 adds three columns to `DifferentialResults.tsv` that describe a
   slope's covariate (`n_covariate_values`, `covariate_min`, `covariate_max`), and `differential.register` refused any file but
   1.0.601's. It now reads both. `differential_results` has the three columns, NULL for a stage registered without them.
 - **Fixed: a search on MetaMorpheus's PEP filter was flagged `unexplained`** in `catalog_reconciliation`, and named in
