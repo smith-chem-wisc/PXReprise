@@ -198,6 +198,14 @@ Since 0.4.26, a second machine can run the probes for the batch, while this one 
 The two share one folder. The machine that delivers names it in its machine file's `[workers]` table, the probing
 machine in its `[worker]` table (see `machines/example.toml`).
 
+A worker with `role = "search"` in its `[worker]` table ([decision 0115](decisions/0115-a-search-worker-reads-a-frozen-library.md))
+searches whole the deposits assigned to it in `search\assigned.tsv` instead. For each one it reads
+`search\assignments\<accession>\facts.json`, fetches the deposit from PRIDE, runs the full QC and the search the delivering
+machine runs, reading the library set the release names and writing no library, then hands the search back in
+`search\out\<accession>\` without raw files. It starts only when `control\current.toml` names a database set and a
+library set (`worker release --database-set`, `--library-set`) and its own copies match them. It never ingests,
+publishes, runs the differential stage or builds a library.
+
 ```
 pxreprise worker sums    <folder>
 pxreprise worker check   <folder> [--sums SHA256SUMS]

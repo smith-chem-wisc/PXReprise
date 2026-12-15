@@ -74,6 +74,8 @@ spend time on them again.
 | `probed_by_worker` | The probing machine passed it. It is fetched whole and searched here, after this machine's own duplicate screen, ahead of the deposits still to be probed here (since 0.4.29). | no |
 | `worker_fallback` | Taken back from the probing machine: it went quiet, its package was refused, or it came from another version. Probed here. | no |
 | `handed_off` | On the probing machine (`[worker]`): its package is on the share for the delivering machine. | yes |
+| `assigned_for_search` | On a search worker (`[worker] role = "search"`, decision 0115): taken from its assignment, before its whole fetch. | no |
+| `assignment_refused` | On a search worker: the assignment names a profile this build or the question does not have. Handed back unsearched. | yes |
 | `requeued_transient_fetch` | Put back in the queue after a download problem. | no |
 | `deferred_needs_design_selection` | More raw files than the profile allows (60 for `label-free-dda@2`, 120 from `@5`), or one file above its size cap. Not subsampled automatically: choosing which runs to keep is a scientific decision. Since 0.4.21 the machine file's `[deposit_limits]` can raise the caps. | yes |
 | `deferred_large_files` | Files so large that PRIDE downloads tend to fail midway (median file above the gate). Since 0.4.21 the machine file's `[deposit_limits]` can raise the gate. | yes |

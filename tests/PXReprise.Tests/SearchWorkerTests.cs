@@ -1,0 +1,431 @@
+using System.Text.Json.Nodes;
+using PXReprise.Batch;
+using PXReprise.Config;
+using PXReprise.Discovery;
+using PXReprise.Fetch;
+using UsefulProteomicsDatabases;
+
+namespace PXReprise.Tests;
+
+/// <summary>
+/// Decision 0115: the search worker's driver. It fetches each deposit the controller assigns it whole, runs the
+/// controller's own full QC and search reading the frozen library chains, and hands the search back as a package without
+/// raw files. It never ingests, publishes, or builds a library.
+/// </summary>
+public class SearchWorkerTests
+{
+    private static readonly IReadOnlyDictionary<string, Profile> Profiles = ProfileLoader.LoadDirectory(TestSupport.ProfilesDir);
+    private static string Self => PXReprise.Provenance.RunRecord.Versions()["pxreprise"];
+    private const string Question = TestSupport.MinimalQuestion + "\n[batch]\nrun_root = \"runs\"\nstate_dir = \"state\"\nqueue = \"queue.json\"\n";
+
+    private sealed class Files : IPrideFiles
+    {
+        public Task<List<PrideArchiveFile>> ListFilesAsync(string a, CancellationToken ct) =>
+            Task.FromResult(new List<PrideArchiveFile> { new() { FileName = "r1.raw", FileSizeBytes = 9 } });
+        public Task<List<string>> ListFtpNamesAsync(string a, CancellationToken ct) => Task.FromResult(new List<string> { "r1.raw" });
+        public Task<string> DownloadAsync(PrideArchiveFile f, string dir, CancellationToken ct) => throw new InvalidOperationException("no downloads in this test");
+    }
+
+    private static async Task Until(Func<bool> condition, CancellationToken ct)
+    {
+        while (!condition())
+        {
+            ct.ThrowIfCancellationRequested();
+            await Task.Delay(20, ct);
+        }
+    }
+
+    /// <summary>A set on the share (<paramref name="setDir"/>, with its SHA256SUMS) and this machine's copy of it.</summary>
+    private static void Set(string setDir, string copy, string name, string text)
+    {
+        Directory.CreateDirectory(setDir);
+        Directory.CreateDirectory(copy);
+        File.WriteAllText(Path.Combine(setDir, name), text);
+        File.WriteAllText(Path.Combine(copy, name), text);
+        Sha256Sums.Write(setDir);
+    }
+
+    /// <summary>A search worker whose release names a database set and a library set, each copied here unchanged. A retry
+    /// waits 0.12 s (pass_wait_minutes), so a deposit tried again never holds up the next one.</summary>
+    private static (BatchRunner Runner, string Dir, WorkerShare Share) SearchWorker(string sets = "database_set = \"db-1\"\nlibrary_set = \"lib-1\"\n")
+    {
+        string dir = TestSupport.TempDir(), share = Path.Combine(dir, "share");
+        var ws = new WorkerShare(share, WorkerConfig.SearchRole);
+        Directory.CreateDirectory(ws.Control);
+        Set(Path.Combine(ws.DatabaseSets, "db-1"), Path.Combine(dir, "db"), "human.xml", "<proteins/>");
+        Set(Path.Combine(ws.LibrarySets, "lib-1"), Path.Combine(dir, "spectral_libraries"), "registry.json", "{}");
+        File.WriteAllText(ws.CurrentFile, $"generation = 1\npxreprise = \"{Self}\"\n{sets}");
+        ws.PublishQuestion(TestSupport.WriteFile(TestSupport.TempDir(), "question.toml", Question), Array.Empty<string>(), Array.Empty<string>());
+        var machine = Machine.Load(TestSupport.WriteFile(dir, "machine.toml",
+            $"work_root = '{dir}'\nmin_free_gb = 0\npass_wait_minutes = 0.002\n[metamorpheus]\n\"1.1.11\" = 'C:/nowhere/CMD.exe'\n"
+            + $"[worker]\nshare = '{share}'\nrun_root = 'runs'\nstate_dir = 'state'\nrole = 'search'\n"));
+        var runner = new BatchRunner(QuestionLoader.Load(ws.QuestionFile), Profiles, machine, new Files(), new FakeSearch(), "2026-12-14")
+        {
+            WorkerPoll = TimeSpan.FromMilliseconds(50), HeartbeatEvery = TimeSpan.FromMilliseconds(50),
+            ProbeForTest = (e, ct) => throw new AssertionException("a search worker never probes"),
+        };
+        return (runner, dir, ws);
+    }
+
+    /// <summary>The controller's assignment and its facts, as the controller writes them.</summary>
+    private static WorkerShare.Assignment Assign(WorkerShare share, string acc, string profile = "label-free-dda@1", string utc = "2026-12-14T00:00:00Z")
+    {
+        share.WriteAssignmentFacts(acc, new JsonObject
+        {
+            ["profile"] = profile,
+            ["probe_precursor_offsets_ppm"] = new JsonObject { ["r1"] = 4.2 },
+            [BatchRunner.RouteClassesKey] = new JsonArray("phospho"),
+        });
+        return new WorkerShare.Assignment(acc, "Human", 1, utc, "t");
+    }
+
+    private static string Runs(string dir, string acc, params string[] rest) => Path.Combine(new[] { dir, "runs", acc }.Concat(rest).ToArray());
+
+    /// <summary>The whole fetch, stubbed: a raw file and a fetch manifest, recorded fetched.</summary>
+    private static Func<QueueEntry, Profile, CancellationToken, Task<bool>> Fetch(BatchRunner runner, string dir, List<string> calls) => (e, p, ct) =>
+    {
+        lock (calls) calls.Add($"fetch {e.Accession}");
+        Directory.CreateDirectory(Runs(dir, e.Accession, "02_fetch", "spectra"));
+        File.WriteAllText(Runs(dir, e.Accession, "02_fetch", "spectra", "r1.raw"), "raw bytes");
+        File.WriteAllText(Runs(dir, e.Accession, "02_fetch", "fetch_manifest.json"), "{\"files\": []}");
+        runner.Record(e.Accession, ("status", "fetched"));
+        return Task.FromResult(true);
+    };
+
+    /// <summary>The search, stubbed: a provenance and the combined PSMs, recorded with <paramref name="status"/>.</summary>
+    private static Func<QueueEntry, Profile, CancellationToken, Task> Search(BatchRunner runner, string dir, List<string> calls, string status = "searched",
+        Action<QueueEntry>? during = null) => (e, p, ct) =>
+    {
+        lock (calls) calls.Add($"search {e.Accession}");
+        during?.Invoke(e);
+        Directory.CreateDirectory(Runs(dir, e.Accession, "04_search", "mm"));
+        File.WriteAllText(Runs(dir, e.Accession, "04_search", "provenance.json"), $"{{\"success\": {(status == "searched" ? "true" : "false")}}}");
+        File.WriteAllText(Runs(dir, e.Accession, "04_search", "metamorpheus.log"), "MetaMorpheus said what it said");
+        File.WriteAllText(Runs(dir, e.Accession, "04_search", "mm", "AllPSMs.psmtsv"), "psms");
+        runner.Record(e.Accession, ("status", status), ("detail", status == "searched" ? null : "MetaMorpheus exited 1"));
+        return Task.CompletedTask;
+    };
+
+    private static string Log(string dir) => File.ReadAllText(Path.Combine(dir, "state", "batch.log"));
+
+    [Test]
+    public async Task AnAssignmentIsFetchedWholeSearchedAndHandedBackAsAVerifiedPackageWithoutRaws()
+    {
+        var (runner, dir, share) = SearchWorker();
+        share.WriteAssignments(new[] { Assign(share, "PXD000801") });
+        var calls = new List<string>();
+        string? routeHold = null;
+        double? offset = null;
+        runner.FetchWholeForTest = Fetch(runner, dir, calls);
+        runner.SearchForTest = Search(runner, dir, calls, during: e =>
+        {
+            // The search reads the controller's facts from its own state, as the controller's search reads its own.
+            offset = runner.State()["datasets"]![e.Accession]!["probe_precursor_offsets_ppm"]!["r1"]!.GetValue<double>();
+            routeHold = runner.IsobaricEnrichedHold(e.Accession, Profiles["tmt-dda@1"]);
+        });
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+
+        var run = runner.RunAsync(Array.Empty<QueueEntry>(), cts.Token);
+        await Until(() => share.ReadyPackages().Count == 1, cts.Token);
+        File.WriteAllText(share.StopFile, "test");
+        await run;
+
+        var (pkg, problems) = WorkerShare.Verify(Path.Combine(share.Deposits, "PXD000801"), WorkerShare.SearchPackageSchema);
+        Assert.Multiple(() =>
+        {
+            Assert.That(problems, Is.Empty);
+            Assert.That(calls, Is.EqualTo(new[] { "fetch PXD000801", "search PXD000801" }));
+            Assert.That((pkg!.Outcome, pkg.Profile, pkg.Pxreprise), Is.EqualTo(("searched", "label-free-dda@1", Self)));
+            Assert.That(pkg.Ready["assigned_utc"]!.GetValue<string>(), Is.EqualTo("2026-12-14T00:00:00Z"));
+            Assert.That(pkg.Ready["library_set"]!.GetValue<string>(), Is.EqualTo("lib-1"));
+            Assert.That(pkg.Ready["library_set_identity"]!.GetValue<string>(), Is.EqualTo(share.LibrarySetIdentity(share.ReadCurrent()!)));
+            Assert.That(pkg.Ready["database_set_identity"]!.GetValue<string>(), Is.EqualTo(share.DatabaseSetIdentity(share.ReadCurrent()!)));
+            Assert.That(File.Exists(Path.Combine(pkg.Dir, "04_search", "mm", "AllPSMs.psmtsv")), Is.True);
+            Assert.That(File.Exists(Path.Combine(pkg.Dir, "02_fetch", "fetch_manifest.json")), Is.True);
+            Assert.That(Directory.EnumerateFiles(pkg.Dir, "*.raw", SearchOption.AllDirectories), Is.Empty, "a search package never carries raws");
+            Assert.That(pkg.Entry["probe_precursor_offsets_ppm"]!["r1"]!.GetValue<double>(), Is.EqualTo(4.2));
+            Assert.That(offset, Is.EqualTo(4.2), "the controller's probe offsets, in this machine's state for the search");
+            Assert.That(routeHold, Does.Contain("enriched for phospho"), "the controller's enriched classes, from the facts");
+            Assert.That(runner.State()["datasets"]!["PXD000801"]!["status"]!.GetValue<string>(), Is.EqualTo("handed_off"));
+            Assert.That(Log(dir), Does.Contain("search worker for the controller").And.Contain("library set lib-1: all 1 file(s)")
+                .And.Contain("PXD000801 HANDED OFF (searched under label-free-dda@1)"));
+            Assert.That(share.Heartbeat().State, Does.StartWith("stopped"));
+        });
+    }
+
+    [TestCase("stop")]
+    [TestCase("generation")]
+    public async Task StopAndANewReleaseAreTakenUpBetweenDepositsNeverDuringOne(string how)
+    {
+        var (runner, dir, share) = SearchWorker();
+        share.WriteAssignments(new[] { Assign(share, "PXD000811"), Assign(share, "PXD000812") });
+        var calls = new List<string>();
+        runner.FetchWholeForTest = Fetch(runner, dir, calls);
+        runner.SearchForTest = Search(runner, dir, calls, during: _ =>
+        {
+            if (how == "stop") File.WriteAllText(share.StopFile, "test");
+            else File.WriteAllText(share.CurrentFile, File.ReadAllText(share.CurrentFile).Replace("generation = 1", "generation = 2"));
+        });
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+
+        await runner.RunAsync(Array.Empty<QueueEntry>(), cts.Token);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(calls, Is.EqualTo(new[] { "fetch PXD000811", "search PXD000811" }), "the search under way finished; the next did not start");
+            Assert.That(share.ReadyPackages().Select(Path.GetFileName), Is.EqualTo(new[] { "PXD000811" }), "and was handed back first");
+            Assert.That(share.Heartbeat().State, how == "stop" ? Is.EqualTo("stopped: STOP") : Does.StartWith("stopped: release generation 1 -> 2"));
+            Assert.That(Log(dir), how == "stop" ? Does.Contain("the search worker finishes (no search under way)") : Does.Contain("the search worker stops for the switch"));
+        });
+    }
+
+    /// <summary>The previous driver took the assignment, fetched it and died during the search: the search is set aside and
+    /// run again, as on the controller (G18), unless that has happened three times already, when it is handed back failed.</summary>
+    [TestCase(0)]
+    [TestCase(3)]
+    public async Task ASearchTheLastDriverLeftUnderWayIsSetAsideAndSearchedAgain(int interruptedBefore)
+    {
+        var (runner, dir, share) = SearchWorker();
+        var a = Assign(share, "PXD000821");
+        share.WriteAssignments(new[] { a });
+        runner.Record("PXD000821", ("status", "searching"), ("profile", "label-free-dda@1"), ("worker_assigned_utc", a.AssignedUtc), ("title", "t"),
+            ("organism", "human"), ("driver_interruptions", interruptedBefore));
+        Directory.CreateDirectory(Runs(dir, "PXD000821", "04_search"));
+        File.WriteAllText(Runs(dir, "PXD000821", "04_search", "half-written.txt"), "cut off");
+        var calls = new List<string>();
+        string? routeHold = "not asked";
+        runner.FetchWholeForTest = Fetch(runner, dir, calls);
+        runner.SearchForTest = Search(runner, dir, calls, during: e => routeHold = runner.IsobaricEnrichedHold(e.Accession, Profiles["tmt-dda@1"]));
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+
+        var run = runner.RunAsync(Array.Empty<QueueEntry>(), cts.Token);
+        await Until(() => share.ReadyPackages().Count == 1, cts.Token);
+        File.WriteAllText(share.StopFile, "test");
+        await run;
+
+        var outcome = WorkerShare.Verify(Path.Combine(share.Deposits, "PXD000821"), WorkerShare.SearchPackageSchema).Package!.Outcome;
+        Assert.Multiple(() =>
+        {
+            Assert.That(runner.State()["datasets"]!["PXD000821"]!["probe_precursor_offsets_ppm"], Is.Null, "the same assignment's facts are not taken again");
+            if (interruptedBefore == 0)
+            {
+                Assert.That(Log(dir), Does.Contain("PXD000821 SEARCH INTERRUPTED"));
+                Assert.That(calls, Is.EqualTo(new[] { "fetch PXD000821", "search PXD000821" }), "the fetch checks the raws on disk; the search runs again");
+                Assert.That(Directory.EnumerateDirectories(Runs(dir, "PXD000821"), "04_search.interrupted-*").Count(), Is.EqualTo(1));
+                Assert.That(File.Exists(Runs(dir, "PXD000821", "04_search", "half-written.txt")), Is.False);
+                Assert.That(outcome, Is.EqualTo("searched"));
+                Assert.That(routeHold, Is.Null, "no enriched classes in its state: none read from anywhere else");
+            }
+            else
+            {
+                Assert.That(Log(dir), Does.Contain("PXD000821 SEARCH INTERRUPTED again"));
+                Assert.That(calls, Is.Empty, "settled: neither fetched nor searched again");
+                Assert.That(outcome, Is.EqualTo("search_failed"));
+            }
+        });
+    }
+
+    [Test]
+    public async Task AFetchPrideCouldNotFinishIsTriedAgainAndOnlyThenSearched()
+    {
+        var (runner, dir, share) = SearchWorker();
+        share.WriteAssignments(new[] { Assign(share, "PXD000825") });
+        var calls = new List<string>();
+        var fetch = Fetch(runner, dir, calls);
+        runner.FetchWholeForTest = (e, p, ct) =>
+        {
+            if (calls.Contains($"fetch {e.Accession}")) return fetch(e, p, ct);
+            lock (calls) calls.Add($"fetch {e.Accession}");
+            runner.Record(e.Accession, ("status", "fetch_unavailable"), ("detail", "PRIDE answered 503"));
+            return Task.FromResult(false);
+        };
+        runner.SearchForTest = Search(runner, dir, calls);
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+
+        var run = runner.RunAsync(Array.Empty<QueueEntry>(), cts.Token);
+        await Until(() => share.ReadyPackages().Count == 1, cts.Token);
+        File.WriteAllText(share.StopFile, "test");
+        await run;
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(calls, Is.EqualTo(new[] { "fetch PXD000825", "fetch PXD000825", "search PXD000825" }));
+            Assert.That(Log(dir), Does.Contain("PXD000825 whole search not finished (fetch_unavailable): tried again"));
+            Assert.That(WorkerShare.Verify(Path.Combine(share.Deposits, "PXD000825"), WorkerShare.SearchPackageSchema).Package!.Outcome, Is.EqualTo("searched"));
+        });
+    }
+
+    [Test]
+    public void AfterASuccessfulSearchTheRawsAndPerFileTablesGoAndAfterAFailedOneNothingDoes()
+    {
+        var (runner, dir, _) = SearchWorker();
+        foreach (string acc in new[] { "PXD000826", "PXD000827" })
+        {
+            Directory.CreateDirectory(Runs(dir, acc, "02_fetch", "spectra"));
+            File.WriteAllText(Runs(dir, acc, "02_fetch", "spectra", "r1.raw"), "raw bytes");
+            Directory.CreateDirectory(Runs(dir, acc, "04_search", "mm", "Task1SearchTask", "Individual File Results"));
+            File.WriteAllText(Runs(dir, acc, "04_search", "mm", "Task1SearchTask", "AllPSMs.psmtsv"), "psms");
+            File.WriteAllText(Runs(dir, acc, "04_search", "mm", "Task1SearchTask", "Individual File Results", "r1_PSMs.psmtsv"), "per file");
+            File.WriteAllText(Runs(dir, acc, "04_search", "provenance.json"), $"{{\"success\": {(acc == "PXD000826" ? "true" : "false")}}}");
+        }
+        runner.TidyForHandOff("PXD000826", success: true);
+        runner.TidyForHandOff("PXD000827", success: false);
+        Assert.Multiple(() =>
+        {
+            Assert.That(File.Exists(Runs(dir, "PXD000826", "02_fetch", "spectra", "r1.raw")), Is.False, "cleanup");
+            Assert.That(File.Exists(Runs(dir, "PXD000826", "04_search", "mm", "Task1SearchTask", "Individual File Results", "r1_PSMs.psmtsv")), Is.False, "prune");
+            Assert.That(File.Exists(Runs(dir, "PXD000826", "04_search", "mm", "Task1SearchTask", "AllPSMs.psmtsv")), Is.True, "what the controller ingests stays");
+            Assert.That(File.Exists(Runs(dir, "PXD000827", "02_fetch", "spectra", "r1.raw")), Is.True);
+            Assert.That(File.Exists(Runs(dir, "PXD000827", "04_search", "mm", "Task1SearchTask", "Individual File Results", "r1_PSMs.psmtsv")), Is.True);
+            Assert.That(runner.IsobaricEnrichedHold("PXD000828", Profiles["tmt-dda@1"]), Is.Null, "a deposit this machine has no entry for");
+        });
+    }
+
+    [Test]
+    public async Task AShareThatDoesNotReadStopsTheStartAndIsWaitedOutInTheLoop()
+    {
+        var (runner, dir, share) = SearchWorker();
+        Directory.CreateDirectory(share.SearchDir);
+        File.WriteAllText(share.AssignmentsFile, "not\ta header the worker knows\n");
+        await runner.RunAsync(Array.Empty<QueueEntry>(), CancellationToken.None);
+        Assert.That(Log(dir), Does.Contain("search worker: not starting: the release does not read"));
+
+        File.Delete(share.AssignmentsFile);
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var run = runner.RunAsync(Array.Empty<QueueEntry>(), cts.Token);
+        await Until(() => share.Heartbeat().State == "waiting for assignments", cts.Token);
+        File.WriteAllText(share.AssignmentsFile, "not\ta header the worker knows\n");
+        await Until(() => Log(dir).Contains("search worker: the share does not read"), cts.Token);
+        File.WriteAllText(share.StopFile, "test");
+        await run;
+        Assert.That(share.Heartbeat().State, Is.EqualTo("stopped: STOP"));
+    }
+    [Test]
+    public async Task AFailedHandOffIsTriedAgainWithoutSearchingAgain()
+    {
+        var (runner, dir, share) = SearchWorker();
+        share.WriteAssignments(new[] { Assign(share, "PXD000831") });
+        // A file where the outbox should be: the copy to the share fails until it goes.
+        Directory.CreateDirectory(Path.GetDirectoryName(share.Deposits)!);
+        File.WriteAllText(share.Deposits, "in the way");
+        var calls = new List<string>();
+        runner.FetchWholeForTest = Fetch(runner, dir, calls);
+        runner.SearchForTest = Search(runner, dir, calls);
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+
+        var run = runner.RunAsync(Array.Empty<QueueEntry>(), cts.Token);
+        await Until(() => File.Exists(Path.Combine(dir, "state", "batch.log")) && Log(dir).Contains("PXD000831 HAND-OFF failed"), cts.Token);
+        File.Delete(share.Deposits);
+        await Until(() => share.ReadyPackages().Count == 1, cts.Token);
+        File.WriteAllText(share.StopFile, "test");
+        await run;
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(calls, Is.EqualTo(new[] { "fetch PXD000831", "search PXD000831" }));
+            Assert.That(WorkerShare.Verify(Path.Combine(share.Deposits, "PXD000831"), WorkerShare.SearchPackageSchema).Problems, Is.Empty);
+        });
+    }
+
+    [Test]
+    public async Task AFailedSearchIsHandedBackAsSearchFailedWithItsLog()
+    {
+        var (runner, dir, share) = SearchWorker();
+        share.WriteAssignments(new[] { Assign(share, "PXD000841") });
+        var calls = new List<string>();
+        runner.FetchWholeForTest = Fetch(runner, dir, calls);
+        runner.SearchForTest = Search(runner, dir, calls, status: "search_failed");
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+
+        var run = runner.RunAsync(Array.Empty<QueueEntry>(), cts.Token);
+        await Until(() => share.ReadyPackages().Count == 1, cts.Token);
+        File.WriteAllText(share.StopFile, "test");
+        await run;
+
+        var pkg = WorkerShare.Verify(Path.Combine(share.Deposits, "PXD000841"), WorkerShare.SearchPackageSchema).Package!;
+        Assert.Multiple(() =>
+        {
+            Assert.That(pkg.Outcome, Is.EqualTo("search_failed"));
+            Assert.That(pkg.Entry["detail"]!.GetValue<string>(), Is.EqualTo("MetaMorpheus exited 1"));
+            Assert.That(File.ReadAllText(Path.Combine(pkg.Dir, "04_search", "metamorpheus.log")), Does.Contain("MetaMorpheus said"));
+            Assert.That(Log(dir), Does.Contain("PXD000841 HANDED OFF (search_failed)"));
+        });
+    }
+
+    /// <summary>The controller's own search code on the worker: a raw no reader can open fails the full QC, and the
+    /// deposit is handed back as the controller would record it, with its decision row.</summary>
+    [Test]
+    public async Task AWholeQcRefusalIsHandedBackAsTheControllerWouldRecordIt()
+    {
+        var (runner, dir, share) = SearchWorker();
+        share.WriteAssignments(new[] { Assign(share, "PXD000851") });
+        var calls = new List<string>();
+        runner.FetchWholeForTest = Fetch(runner, dir, calls);
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+
+        var run = runner.RunAsync(Array.Empty<QueueEntry>(), cts.Token);
+        await Until(() => share.ReadyPackages().Count == 1, cts.Token);
+        File.WriteAllText(share.StopFile, "test");
+        await run;
+
+        var pkg = WorkerShare.Verify(Path.Combine(share.Deposits, "PXD000851"), WorkerShare.SearchPackageSchema).Package!;
+        Assert.Multiple(() =>
+        {
+            Assert.That(pkg.Outcome, Is.EqualTo("skipped_acquisition_full"));
+            Assert.That(pkg.DecisionLines.Single(), Does.Contain("PXD000851\tskipped_acquisition_full"));
+            Assert.That(Directory.Exists(Path.Combine(pkg.Dir, "02b_qc")), Is.True, "the QC report travels");
+        });
+    }
+
+    [Test]
+    public async Task AnAssignmentWithoutFactsWaitsAndOneNamingAProfileTheQuestionLacksIsHandedBackUnsearched()
+    {
+        var (runner, dir, share) = SearchWorker();
+        var refused = Assign(share, "PXD000862", profile: "label-free-dda@18");
+        var unknown = Assign(share, "PXD000863", profile: "label-free-dda@999");
+        share.WriteAssignmentFacts("PXD000864", new JsonObject { ["probe_precursor_offsets_ppm"] = null });
+        // An entry from before, without this assignment: its facts are taken.
+        runner.Record("PXD000863", ("title", "an earlier look"));
+        share.WriteAssignments(new[]
+        {
+            new WorkerShare.Assignment("PXD000861", "human", 1, "2026-12-14T00:00:00Z", "no facts yet"), refused, unknown,
+            new WorkerShare.Assignment("PXD000864", "human", 1, "2026-12-14T00:00:00Z", "facts without a profile"),
+        });
+        var calls = new List<string>();
+        runner.FetchWholeForTest = Fetch(runner, dir, calls);
+        runner.SearchForTest = Search(runner, dir, calls);
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+
+        var run = runner.RunAsync(Array.Empty<QueueEntry>(), cts.Token);
+        await Until(() => share.ReadyPackages().Count == 3, cts.Token);
+        File.WriteAllText(share.StopFile, "test");
+        await run;
+
+        var pkg = WorkerShare.Verify(Path.Combine(share.Deposits, "PXD000862"), WorkerShare.SearchPackageSchema).Package!;
+        string Detail(string acc) => WorkerShare.Verify(Path.Combine(share.Deposits, acc), WorkerShare.SearchPackageSchema).Package!.Entry["detail"]!.GetValue<string>();
+        Assert.Multiple(() =>
+        {
+            Assert.That(calls, Is.Empty, "nothing fetched or searched");
+            Assert.That(pkg.Outcome, Is.EqualTo(BatchRunner.AssignmentRefusedStatus));
+            Assert.That(pkg.Entry["detail"]!.GetValue<string>(), Does.Contain("'label-free-dda@18', which the question does not name"));
+            Assert.That(Log(dir), Does.Contain("PXD000861 assigned, but its facts are not on the share yet"));
+            Assert.That(share.ReadyPackages().Select(Path.GetFileName), Is.EqualTo(new[] { "PXD000862", "PXD000863", "PXD000864" }));
+            Assert.That(Detail("PXD000863"), Does.Contain("'label-free-dda@999', which this build does not have"));
+            Assert.That(Detail("PXD000864"), Does.Contain("'(none)', which this build does not have"));
+        });
+    }
+
+    [TestCase("database_set = \"db-1\"\n", "names no library_set")]
+    [TestCase("library_set = \"lib-1\"\n", "names no database_set")]
+    [TestCase("database_set = \"db-1\"\nlibrary_set = \"lib-1\"\n", "1 of 1 file(s) of library set lib-1 do not match")]
+    public async Task ASearchWorkerStartsOnlyOnTheReleasesCheckedSets(string sets, string why)
+    {
+        var (runner, dir, share) = SearchWorker(sets);
+        if (why.Contains("do not match")) File.WriteAllText(Path.Combine(dir, "spectral_libraries", "registry.json"), "{\"changed\": true}");
+        share.WriteAssignments(new[] { Assign(share, "PXD000871") });
+        runner.FetchWholeForTest = (e, p, ct) => throw new AssertionException("nothing is fetched by a worker that did not start");
+        await runner.RunAsync(Array.Empty<QueueEntry>(), CancellationToken.None);
+        Assert.That(Log(dir), Does.Contain("search worker: not starting").And.Contain(why));
+        Assert.That(share.Heartbeat().State, Does.StartWith("not started"));
+    }
+}

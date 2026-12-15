@@ -251,9 +251,9 @@ runs ptmQtl's engines runs `ptmqtl.site_pairs` and `ptmqtl.pool_pairs` again (`D
   let a reader take it for one. Schema 0.0.19 says it is censored from above: never averaged in as 0, never dropped as NA.
   No stored value changes. A new ingest (`cs-1.7.0`) copies v3.44's definition into its bundle.
 - **The shared folder's layout and machine keys for a search worker** ([decision 0115](docs/decisions/0115-a-search-worker-reads-a-frozen-library.md);
-  data only, no driver yet). `[worker] role = "search"` names a machine that will search whole the deposits it is
-  assigned; until its driver ships, `batch run` refuses such a machine rather than let it probe. `[workers]` gains
-  `search_window` (default 0: no whole searches assigned), `search_quiet_hours` (2) and `search_assignment_hours` (72).
+  data only). `[worker] role = "search"` names a machine that searches whole the deposits it is assigned (its driver,
+  below). `[workers]` gains `search_window` (default 0: no whole searches assigned), `search_quiet_hours` (2) and
+  `search_assignment_hours` (72).
   The search worker has its own files on the share, beside the probe worker's: `search\assigned.tsv`,
   `search\assignments\<accession>\facts.json` (what only the controller knows: profile, chemistry, probe offsets),
   `search\out\<accession>\` (its packages, schema `pxreprise search package 1`, never with raw files) and
@@ -276,6 +276,17 @@ runs ptmQtl's engines runs `ptmqtl.site_pairs` and `ptmqtl.pool_pairs` again (`D
   in place whole. A release names the set in `control\current.toml` (`library_set`, written only once a release names
   one), and `control\releases.tsv` gains a `library_set` column at its end, an older file's header with it. Name a set
   only once every worker runs this release: an older build refuses a `current.toml` key it does not know.
+- **The search worker's driver** ([decision 0115](docs/decisions/0115-a-search-worker-reads-a-frozen-library.md)). A machine
+  with `[worker] role = "search"` now runs: for each deposit in `search\assigned.tsv` it takes the controller's facts
+  (`facts.json`: the profile, the probe's precursor offsets, a reagent the probe named, a label the probe's spectra decided,
+  the enriched classes) into its own state, fetches the deposit whole from PRIDE, runs the full QC and the search the
+  controller runs (the same code), reading the release's library set and writing no library, then deletes the raws and
+  the per-file tables (cleanup and prune) and hands the search back in `search\out\<accession>\` with its logs and state,
+  never with raw files. Any end is handed back, a failed search or a QC refusal included; a fetch PRIDE could not finish
+  is tried again later. It starts only when `control\current.toml` names a database set and a library set and its copies
+  match them, stops between deposits on STOP or a new release, searches again a search a restart cut off, and hands a
+  package off again without searching again when the copy failed. It never ingests, publishes, runs the qc payload,
+  differential or ptmQtl stages, or builds a library. Nothing changes for a controller: none assigns whole searches yet.
 - **aging's study layer 0.8.0** (aging DATAREPO-92, -104, -106; `DEF-AGE-EFFECT v4`, `-META v1.7`, `DEF-LIFE-COURSE v1`). See
   [study.md](docs/data/study.md).
   - A deposit's old-against-young difference is an age effect of its own kind (`effect_kind = stage_contrast`), beside the
