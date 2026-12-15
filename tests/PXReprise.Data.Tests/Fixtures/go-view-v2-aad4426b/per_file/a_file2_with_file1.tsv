@@ -1,0 +1,11 @@
+#!go_accession_terms_format 1
+#!mzlib_version 1.0.0+aad4426be2df0e53ada2732d6f4f3a3e97d4ed77
+#!mzlib_release none
+#!go_release releases/2026-07-26
+#!go_obo_sha256 01c11e95ec7068eb02b2aac689258d8b6bd2e6b93d5c28cfbc0bb220bf4d60d6
+#!annotation_db_sha256 0123abcd
+#!unresolved_go_ids 1
+accession	go_id	aspect	evidence	inherited
+P04406-2	GO:0004365	molecular_function	ECO:0000269	true
+P04406-2	GO:0005634	cellular_component	ECO:0000314	true
+Q13148-3	GO:0004365	molecular_function	ECO:0000314	false

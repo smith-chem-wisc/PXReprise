@@ -38,7 +38,7 @@ namespace PXReprise.Runner;
 /// annotation input (GO-D5): <c>GoEngine</c>'s reasoning, unchanged.</para>
 /// <para><b>Definitions are go's</b> (D24: dataRepo never defines another project's number), and each run refuses a call
 /// that passes none. (a) is <see cref="AccessionDefinitionId"/>. go's DEFINITIONS.md gives the ontology tables and member
-/// resolution no id of their own: (b)'s rule is stated in <c>go:DEF-GROUP-GO-ANNOTATION v1</c> ("A row of the category
+/// resolution no id of their own: (b)'s rule is stated in <c>go:DEF-GROUP-GO-ANNOTATION v2</c> ("A row of the category
 /// table"), so (b) runs under it; (c) runs under <see cref="AccessionDefinitionId"/>, the per-database definition it was
 /// published beside.</para>
 /// <para><b>Unknown GO ids are skipped and recorded</b> (go D35), as <c>go.annotate_groups</c> skipped them.</para>
@@ -50,10 +50,12 @@ public static class GoReferenceEngines
     public const string ResolveMembers = PXReprise.Catalog.Runner.GoResolveMembers;
 
     /// <summary>go's definition of a database entry's direct GO terms (go's DEFINITIONS.md, mzLib #1497).</summary>
-    public const string AccessionDefinitionId = "go:DEF-ACCESSION-GO-ANNOTATION v1";
+    /// <remarks>v2 from mzLib 1.0.598 (go D39: an entrapment entry carries no GO unless it comes from a foreign proteome);
+    /// go's DEFINITIONS.md keeps the register of each version's release.</remarks>
+    public const string AccessionDefinitionId = "go:DEF-ACCESSION-GO-ANNOTATION v2";
 
     /// <summary>go's definition whose text states the category table's rule (D14, D28): <see cref="CategorizeTerms"/>'s.</summary>
-    public const string CategoryDefinitionId = "go:DEF-GROUP-GO-ANNOTATION v1";
+    public const string CategoryDefinitionId = "go:DEF-GROUP-GO-ANNOTATION v2";
 
     /// <summary>The definition <see cref="ResolveMembers"/> runs under. go names none for member resolution; it was
     /// published beside, and serves, the per-database definition.</summary>

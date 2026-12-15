@@ -227,8 +227,9 @@ public class GoEngineTests
     [Test]
     public void TheCliRunsUnderGosDefinitionsAndRefusesTheRetiredEngine()
     {
-        Assert.That(GoReferenceEngines.AccessionDefinitionId, Is.EqualTo("go:DEF-ACCESSION-GO-ANNOTATION v1"));
-        Assert.That(GoReferenceEngines.CategoryDefinitionId, Is.EqualTo("go:DEF-GROUP-GO-ANNOTATION v1"));
+        // v2 from mzLib 1.0.598 (go D39, go 021), which every PXReprise release builds on.
+        Assert.That(GoReferenceEngines.AccessionDefinitionId, Is.EqualTo("go:DEF-ACCESSION-GO-ANNOTATION v2"));
+        Assert.That(GoReferenceEngines.CategoryDefinitionId, Is.EqualTo("go:DEF-GROUP-GO-ANNOTATION v2"));
         Assert.That(EngineRunner.Engines, Does.Not.Contain("go.annotate_groups"));
         IngestWithGo();
         Assert.That(() => RunCommand.Run(["go.annotate_groups", "PXD999999", "--store", Store]),

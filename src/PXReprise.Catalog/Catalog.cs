@@ -1028,7 +1028,7 @@ public static partial class CatalogBuilder
             }),
         [GoAccessionTermsTable] = new(
             "Every entry of each target database file a served search read, with the GO terms it is annotated to DIRECTLY "
-            + "and its own evidence (`go:DEF-ACCESSION-GO-ANNOTATION v1`, `go.annotate_databases`, mzLib's "
+            + "and its own evidence (`go:DEF-ACCESSION-GO-ANNOTATION v2`, `go.annotate_databases`, mzLib's "
             + "`GoAccessionAnnotation`). Stored once per FILE and shared by every search that read it, never per bundle. All "
             + "three aspects. **Every entry has at least one row**: an entry with no term has one term-less row (`go_id` "
             + "NULL), so 'in the database with no GO' is not 'not in the database'. Ancestors are not rows: join `go_id` to "
@@ -1076,7 +1076,7 @@ public static partial class CatalogBuilder
             }),
         [GoGroupStatusTable] = new(
             "Every non-decoy protein group of each served search, whatever its q-value, ONCE, with go's "
-            + "`annotation_status` (`go:DEF-GROUP-GO-ANNOTATION v1`, D19's precedence): `annotated` (a member carries a term, "
+            + "`annotation_status` (`go:DEF-GROUP-GO-ANNOTATION v2`, D19's precedence): `annotated` (a member carries a term, "
             + "of any aspect), else `contaminant` (the group is marked contaminant), else `no_entry` (a member is not in the "
             + "search's databases), else `no_go_terms`. **This is where a group with no `protein_localizations` row says "
             + "why**: no term at all, or terms but none in `cellular_component` (`n_cc_terms = 0`). go's five header counters "

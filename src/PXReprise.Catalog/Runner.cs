@@ -76,7 +76,7 @@ public static class Runner
     public static readonly IReadOnlyList<string> RetiredEngines = [GoEngine];
 
     /// <summary>go (a): one database file's direct GO terms per entry, under one go.obo (<c>go:DEF-ACCESSION-GO-ANNOTATION
-    /// v1</c>, mzLib #1497). One artefact per (file, go.obo, mzLib, definition), shared by every search that read the file.</summary>
+    /// v2</c>, mzLib #1497 and go D39). One artefact per (file, go.obo, mzLib, definition), shared by every search that read the file.</summary>
     public const string GoAnnotateDatabases = "go.annotate_databases";
 
     /// <summary>go (b) and the ontology: one go.obo's terms and is_a/part_of closure, and one consumer map's categories
