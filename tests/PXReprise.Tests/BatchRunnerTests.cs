@@ -3058,7 +3058,7 @@ public class BatchRunnerTests
         var calls = File.ReadAllLines(args).Select(l => l.Trim()).ToList();
         Assert.That(calls, Has.Count.EqualTo(2), "the ingest, then the registration");
         Assert.That(calls[1], Does.StartWith($"run differential.register {acc} --store ").And.Contain(Path.Combine(dir, "q", "store"))
-            .And.EndWith($"--input stage={stage}"), "the store the question's manifest names, and the deposit's own stage");
+            .And.EndWith($"--input stage={stage} --replace"), "the store the question's manifest names, and the deposit's own stage");
         Assert.That(calls[1], json ? Does.Contain($"--bundle {acc}=24e3acd215f6ceb5").And.Not.Contain("--latest")
                                    : Does.Contain("--latest").And.Not.Contain("--bundle"),
             "pinned to the bundle the ingest wrote when its reply names it; the newest otherwise");
@@ -3110,13 +3110,41 @@ public class BatchRunnerTests
         var calls = File.ReadAllLines(args).Select(l => l.Trim()).ToList();
         Assert.That(calls, Has.Count.EqualTo(2));
         Assert.That(calls[0], Does.StartWith("run differential.register PXD000001 --store " + Path.Combine(dir, "store"))
-            .And.Contain("--latest").And.Not.Contain("--bundle").And.EndWith($"--input stage={stage}"),
+            .And.Contain("--latest").And.Not.Contain("--bundle").And.EndWith($"--input stage={stage} --replace"),
             "an isobaric stage too, against the newest bundle: the one the catalog serves");
         Assert.That(calls[1], Is.EqualTo("hook"), "the catalog is built after the registration");
         var st = runner.State();
         Assert.That(st["datasets"]!["PXD000001"]!["differential_register_rc"]!.GetValue<int>(), Is.Zero);
         Assert.That(st["datasets"]!["PXD000003"]!["differential_register_rc"]!.GetValue<int>(), Is.EqualTo(1), "left as it was");
         Assert.That(st["datasets"]!["PXD000005"]!["differential_register_rc"], Is.Null);
+    }
+
+    // G183 (DATAREPO-109): statistics run again must replace the registered ones, whoever ran them, or no re-run reaches the
+    // catalog: the batch never registered a deposit twice.
+    [Test]
+    public async Task AStageRunAgainSinceItsRegistrationIsRegisteredAtTheNextPublish()
+    {
+        var (machine, args, _) = DifferentialDatarepo();
+        var (runner, _, _, dir) = Runner($"[publish]\nmanifest = \"manifest.yaml\"\ncommand = {ShellToml("echo hook")}\nevery_h = 6\ntimeout_h = 1\n", machine);
+        File.WriteAllText(Path.Combine(dir, "manifest.yaml"), "manifest_version: 1\nstore: store\n");
+        var registered = DateTime.UtcNow.AddDays(-2);
+        // The stage's age against its registration's; PXD000003 was refused then, and PXD000004's kept output is gone.
+        foreach (var (acc, stageDays, rc, log) in new[] { ("PXD000001", 1, 0, true), ("PXD000002", 3, 0, true), ("PXD000003", 1, 1, true), ("PXD000004", 1, 0, false) })
+        {
+            File.SetLastWriteTimeUtc(Path.Combine(StageOnDisk(dir, acc), "provenance.json"), DateTime.UtcNow.AddDays(-stageDays));
+            string kept = Path.Combine(dir, $"{acc}.log");
+            if (log) File.WriteAllText(kept, "registered");
+            if (log) File.SetLastWriteTimeUtc(kept, registered);
+            runner.Record(acc, ("ingest_rc", 0), ("profile", "label-free-dda@1"), ("differential_register_rc", rc), ("differential_register_log", kept));
+        }
+
+        Assert.That(await runner.PublishIfDueAsync(true, CancellationToken.None), Is.Zero);
+        var calls = File.ReadAllLines(args).Select(l => l.Split(' ')[2]).ToList();
+        Assert.That(calls, Is.EqualTo(new[] { "PXD000001", "PXD000003" }), "run again since, one of them refused before; never an unchanged one");
+
+        runner.Record("PXD000001", ("publish_rc", null));   // something waits again
+        Assert.That(await runner.PublishIfDueAsync(true, CancellationToken.None), Is.Zero);
+        Assert.That(File.ReadAllLines(args), Has.Length.EqualTo(2), "once each");
     }
 
     // G176 (QuantProject 221 item 5, aging REQ-QP-19): a deposit the question keeps the stage off is never registered, at its

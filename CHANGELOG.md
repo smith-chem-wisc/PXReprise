@@ -71,7 +71,9 @@ store that is 85 database files and about 330 searches, and aging's publish alre
 - **Statistics run again can replace the ones registered** (`datarepo run differential.register --replace`). A catalog serves
   one differential stage per bundle, so a stage run again over the same search was refused until the operator moved the old
   artefact out of the store by hand. With `--replace` it is registered, and no build serves the old one. Nothing is deleted:
-  moving the new artefact out brings the old one back. With nothing registered yet, `--replace` changes nothing. **Once a
+  moving the new artefact out brings the old one back. With nothing registered yet, `--replace` changes nothing. The batch
+  passes it, and before each publish registers every stage written after its registration, so statistics run again, by the
+  batch or with `pxreprise differential`, reach the catalog with no hand step (at most 50 a publish). **Once a
   stage is replaced, 1.1.0 and earlier refuse to build that store.**
 - **The catalog's descriptions fit statistics split by tissue and mzLib's coming `diff-1.2`.** `differential_results` says
   that each `stratum` has its own rows, and that rows of two `method_version`s are never ranked or pooled together.

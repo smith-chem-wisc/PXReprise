@@ -277,6 +277,11 @@ public class DifferentialStageTests
         Assert.That(partial["analysed"]!.GetValue<bool>(), Is.False);
         Assert.That(partial["findings"]![0]!["kind"]!.GetValue<string>(), Is.EqualTo("individual_partial"));
 
+        // G184 (QuantProject 231, PXR-T44): only the samples analysed count, so a sample left out for its unknown condition may
+        // lack an individual too.
+        var leftOut = DifferentialStage.Run(LabelFree(new[] { "not available", "A", "A", "B", "B" }, mbr: false, individual: i => i == 0 ? "not available" : $"mouse{i}"), Out(), maxThreads: 2);
+        Assert.That((leftOut["analysed"]!.GetValue<bool>(), leftOut["samples_left_out"]!.AsArray().Count, (int)leftOut["individuals"]!["individuals"]!), Is.EqualTo((true, 1, 4)));
+
         var none = DifferentialStage.Run(LabelFree(new[] { "A", "A", "B", "B" }, mbr: false, individual: _ => "not available"), Out(), maxThreads: 2);
         Assert.That((none["analysed"]!.GetValue<bool>(), none["individuals"]!["source"]), Is.EqualTo((true, (JsonNode?)null)));
     }
