@@ -2091,15 +2091,16 @@ public sealed class BatchRunner
 
     /// <summary>
     /// <c>datarepo run differential.register &lt;acc&gt; --store &lt;store&gt; (--bundle &lt;acc&gt;=&lt;id&gt; | --latest)
-    /// --input stage=&lt;stage&gt;</c>. The bundle is pinned to the one the delivery's ingest wrote, because a re-searched
-    /// deposit has several and the stage binds only to the search it read. With no bundle id known, the newest one, which
-    /// the catalog serves.
+    /// --input stage=&lt;stage&gt; --replace</c>. The bundle is pinned to the one the delivery's ingest wrote, because a
+    /// re-searched deposit has several and the stage binds only to the search it read. With no bundle id known, the newest
+    /// one, which the catalog serves. G183: <c>--replace</c>, since statistics run again are refused beside the ones their
+    /// bundle has; with none registered it changes nothing.
     /// </summary>
     internal static List<string> DifferentialRegisterArgv(string datarepo, string acc, string store, string stage, string? bundleId)
     {
         var argv = new List<string> { datarepo, "run", DifferentialRegisterEngine, acc, "--store", store };
         argv.AddRange(bundleId is null ? ["--latest"] : ["--bundle", $"{acc}={bundleId}"]);
-        argv.AddRange(["--input", $"stage={stage}"]);
+        argv.AddRange(["--input", $"stage={stage}", "--replace"]);
         return argv;
     }
 
@@ -2108,7 +2109,8 @@ public sealed class BatchRunner
     /// beside its bundle in the store, so the catalog serves it (datarepo's differential layer, catalog format 18). It
     /// runs under the delivery lock, as the ingest does. A deposit with no stage (the machine turns the stage off, or it
     /// failed) has nothing to register. A failure is logged and recorded, never a failed delivery, and a recorded result
-    /// is not retried: a datarepo that refuses a stage says why, and an operator decides.
+    /// is not retried: a datarepo that refuses a stage says why, and an operator decides. A stage run again since is
+    /// registered at the next publish, whoever ran it (<see cref="DifferentialToRegister"/>).
     /// </summary>
     private async Task DifferentialRegisterAsync(string acc, string manifest, string? bundleId, CancellationToken ct)
     {
@@ -2135,20 +2137,29 @@ public sealed class BatchRunner
         }
     }
 
+    /// <summary>The deposit has a stage on disk with no registration recorded, or written after it (G183): statistics run
+    /// again, by the batch or by hand. The registration's kept output says when it was.</summary>
+    private bool DifferentialToRegister(string acc, JsonObject o)
+    {
+        string stage = Path.Combine(Run(acc), "06_differential", "provenance.json");
+        if (!File.Exists(stage)) return false;
+        return o["differential_register_rc"] is null
+               || o["differential_register_log"]?.GetValue<string>() is { } log && File.Exists(log) && File.GetLastWriteTimeUtc(stage) > File.GetLastWriteTimeUtc(log);
+    }
+
     /// <summary>
     /// Before the question's publish builds the catalog, under the delivery lock: registers the stage of at most
-    /// <see cref="DifferentialCatchUpPerPublish"/> delivered deposits that have one on disk and no registration recorded,
-    /// each against its newest bundle. Registering a stage already in the store is "already done", and writes nothing.
+    /// <see cref="DifferentialCatchUpPerPublish"/> delivered deposits that have one still to be registered
+    /// (<see cref="DifferentialToRegister"/>), each against its newest bundle. Registering a stage already in the store is "already done", and writes nothing.
     /// </summary>
     private async Task DifferentialCatchUpAsync(string manifest, CancellationToken ct)
     {
         if (_m.DataRepo is null) return;
         var behind = State()["datasets"]!.AsObject()
-            .Where(kv => kv.Value is JsonObject o && Delivered(o) && o["differential_register_rc"] is null && DifferentialOff(kv.Key) is null
-                         && File.Exists(Path.Combine(Run(kv.Key), "06_differential", "provenance.json")))
+            .Where(kv => kv.Value is JsonObject o && Delivered(o) && DifferentialOff(kv.Key) is null && DifferentialToRegister(kv.Key, o))
             .Select(kv => kv.Key).Order(StringComparer.Ordinal).ToList();
         if (behind.Count == 0) return;
-        Log($"DIFFERENTIAL catch-up: registering {Math.Min(behind.Count, DifferentialCatchUpPerPublish)} of {behind.Count} delivered deposit(s) with a stage and no registration recorded");
+        Log($"DIFFERENTIAL catch-up: registering {Math.Min(behind.Count, DifferentialCatchUpPerPublish)} of {behind.Count} delivered deposit(s) with a stage not yet registered, or run again since");
         foreach (var acc in behind.Take(DifferentialCatchUpPerPublish))
             await DifferentialRegisterAsync(acc, manifest, null, ct).ConfigureAwait(false);
     }
