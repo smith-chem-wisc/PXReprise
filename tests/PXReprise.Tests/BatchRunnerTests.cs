@@ -795,6 +795,46 @@ public class BatchRunnerTests
         Assert.That(ex.Apply(Profiles["label-free-dda@4"].Deposit).MaxEstimatedMs2, Is.Zero);
     }
 
+    // 2026-12-15 (aging PXR-A237): mice that carry a human gene are searched with that gene beside the mouse proteome. The file is
+    // one deposit's, never every mouse search's, and a deposit whose file is missing downloads nothing.
+    [Test]
+    public async Task AnExceptionsExtraDatabasesAreSearchedWithThatDepositOnly()
+    {
+        var (runner, search, files, dir) = Runner("[overlays.human]\nextra_xml = [\"iso.xml\"]\n[exceptions.PXD014274]\nreason = \"human APP in mice\"\n"
+            + "extra_xml = [\"APP.xml\", \"ISO.xml\"]\n");
+        var deposit = new QueueEntry("PXD014274", "t", "human");
+        Assert.That(runner.ExtraDatabases(deposit), Is.EqualTo(new[] { "iso.xml", "APP.xml" }), "the organism's, then its own, a file once");
+        Assert.That(runner.ExtraDatabases(new QueueEntry("PXD000001", "t", "human")), Is.EqualTo(new[] { "iso.xml" }));
+        Assert.That(runner.ExtraDatabases(new QueueEntry("PXD000002", "t", "mouse")), Is.Empty);
+
+        files.Listing = new() { new() { FileName = "a.raw", FileSizeBytes = 500_000_000 } };
+        search.Results["PXD014274"] = new() { TestSupport.Record("PXD014274", "Human APP") };
+        search.Projects["PXD014274"] = FakeSearch.Project("PXD014274", "Homo sapiens (human)");
+        Assert.That(await runner.ProbeAsync(deposit, CancellationToken.None), Is.Null);
+        Assert.That(files.Downloads, Is.Zero);
+        Assert.That(runner.Settled("PXD014274"), Is.Empty, "the next pass looks again");
+        string log = File.ReadAllText(Path.Combine(dir, "state", "batch.log"));
+        Assert.That(log, Does.Contain("PXD014274 EXCEPTION (question): extra_xml APP.xml, ISO.xml (human APP in mice)").And.Contain("PXD014274 WAITS for its extra_xml:"));
+
+        string db = Machine.Load(Path.Combine(dir, "machine.toml")).DatabaseDir;
+        Directory.CreateDirectory(db);
+        foreach (string f in new[] { "APP.xml", "ISO.xml" }) TestSupport.WriteFile(db, f, "<mzLibProteinDb />");
+        await runner.ProbeAsync(deposit, CancellationToken.None);
+        Assert.That(files.Downloads, Is.Positive, "with its files there it goes on");
+    }
+
+    [TestCase("[]", "names no file")]
+    [TestCase("[\" \"]", "names no file")]
+    [TestCase("[\"a.xml\", \"A.xml\"]", "names a file twice")]
+    public void AnExtraXmlThatNamesNothingOrAFileTwiceIsRefused(string value, string says)
+    {
+        string Block(string v) => TestSupport.MinimalQuestion + $"\n[exceptions.PXD014274]\nreason = \"x\"\nextra_xml = {v}\n";
+        string dir = TestSupport.TempDir();
+        Assert.That(Assert.Throws<ConfigException>(() => QuestionLoader.Load(TestSupport.WriteFile(dir, "q.toml", Block(value))))!.Message, Does.Contain(says));
+        Assert.That(QuestionLoader.Load(TestSupport.WriteFile(dir, "ok.toml", Block("[\"a.xml\"]"))).ExceptionFor("PXD014274")!.ExtraXml, Is.EqualTo(new[] { "a.xml" }),
+            "it is a change on its own");
+    }
+
     // 2026-11-20 (aging 316, PXR-A217): a deposit's own MS2 floor. PXD016039's 19 high-pH fractions hold 2,790 to 4,978 MS2:
     // real fractions under the profiles' floor of 5,000. The question lowers it for that deposit, or for one group of a split,
     // and the probe's QC and the full QC both judge by it.
