@@ -237,6 +237,11 @@ store that is 85 database files and about 330 searches, and aging's publish alre
   - `differential_results.log2_effect` says which way it points: with young over aged, a protein that rises with age is below 0;
   - an answer from a working catalog no longer says both that its `catalog_id` is the whole citation and to cite a release;
   - a DIA dataset has a finding that says its quantities are of precursors alone (`dia_precursor_quantities_only`).
+- **A file's PSMs, peptides and protein groups in the QC payload are counted under the search's own identification filter**
+  (PXR-C15, qc's choice), where MetaMorpheus names one (1.1.15 and later). They were counted by the q-value and the notch
+  together, which such a search does not use: on PXD053698 the files summed to 170,958 PSMs of the search's 208,222. The
+  metrics and distributions describe the same PSMs. `definitions` names v2 of the three `pxreprise:DEF-*-1PCT-RUN`. Searches
+  by earlier versions are unchanged.
 - **Fixed: the QC payload of a search by MetaMorpheus 1.1.15 or later had no whole-search counts** (PXR-C16): no `dataset_psms`,
   `dataset_peptides` or `dataset_protein_groups`, so the report showed a dash for each. MetaMorpheus names the search's
   identification filter on those lines, and the builder knew only the older wording. It reads each wording now, and

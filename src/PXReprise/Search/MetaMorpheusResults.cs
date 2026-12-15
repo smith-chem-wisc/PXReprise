@@ -148,14 +148,15 @@ public static partial class MetaMorpheusResults
     /// <item>false: the sentence is there and names no agent.</item>
     /// </list>
     /// </summary>
-    public static JsonNode? PepTrained(IEnumerable<string> resultsLines)
+    /// <param name="what">The level whose count line is read: "PSMs", or "peptides", which has a sentence of its own.</param>
+    public static JsonNode? PepTrained(IEnumerable<string> resultsLines, string what = "PSMs")
     {
         string previous = "";
         foreach (string raw in resultsLines)
         {
             string line = raw.TrimEnd('\r');
             if (line.StartsWith("Engine Results:", StringComparison.Ordinal)) break;
-            if (CountLine().Match(line) is { Success: true } m && m.Groups["what"].Value == "PSMs")
+            if (CountLine().Match(line) is { Success: true } m && m.Groups["what"].Value == what)
             {
                 if (m.Groups["filter"].Value != "pep q-value") return null;
                 if (!previous.StartsWith(PepFilteringNotDone, StringComparison.Ordinal)) return true;
