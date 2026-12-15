@@ -168,7 +168,7 @@ When the statement reads `protein_groups` or `protein_groups_1pct` and a DIA dat
 the result also carries **`datasets_without_protein_groups`**, which names it. No row there is not "no protein".
 
 When the statement reads statistics whose p-values are known to be too small (`differential_results`' peptide model, as
-QuantProject measured), the result says so in **`p_values_too_small`**.
+QuantProject measured, and every TMT row made before `diff-1.2`), the result says so in **`p_values_too_small`**.
 
 When the statement reads `quant_values` and the catalog serves any search's own account of how it made its quantities, the
 result names the table that holds them in **`quantification_methods`** (the search's `QuantificationMethods.md`, as it wrote it,

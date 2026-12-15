@@ -47,15 +47,17 @@ public sealed partial class CatalogServer
             },
         ]).ToList();
 
-    /// <summary>The rows whose p-values the method's owner has measured to be too small: QuantProject's peptide model, label-free
-    /// (DATAREPO-108, 2026-12-08) and TMT (REQ-QP-15). Named by version, so that a version with the model put right is not accused of
-    /// it. A row of these versions stays as it is until its statistics are run again, so none is ever taken off the list.</summary>
-    private const string SmallPValues = "quant_style IN ('lfq', 'tmt') AND model_used LIKE 'peptide_mixed_model%' "
-        + "AND method_version IN ('diff-1.0', 'diff-1.1', 'diff-1.2') AND p_value IS NOT NULL";
+    /// <summary>The rows whose p-values the method's owner has measured to be too small: mzLib's peptide model in any
+    /// quantification (DATAREPO-108, 2026-12-08), and every TMT row made before `diff-1.2` (REQ-QP-15; mzLib #1648).
+    /// Named by version, so that a version with the model put right is not accused of it. A row of these versions stays as it is until its statistics are run again, so none is ever taken off the list.</summary>
+    private const string SmallPValues = "p_value IS NOT NULL AND ((model_used LIKE 'peptide_mixed_model%' "
+        + "AND method_version IN ('diff-1.0', 'diff-1.1', 'diff-1.2')) "
+        + "OR (quant_style = 'tmt' AND method_version IN ('diff-1.0', 'diff-1.1')))";
 
     internal const string SmallPValuesMean =
-        "Where `model_used` starts with `peptide_mixed_model`, the p-values are too small, and so are `p_adjusted`, `se` and the confidence "
-        + "interval. Do not quote them, rank by them or count the significant rows. Tested on label-free samples that do not differ, this model gave "
+        "Where `model_used` starts with `peptide_mixed_model`, and in every `tmt` row whose `method_version` is `diff-1.0` or "
+        + "`diff-1.1`, the p-values are too small, and so are `p_adjusted`, `se` and the confidence interval. "
+        + "Do not quote them, rank by them or count the significant rows. Tested on label-free samples that do not differ, the peptide model gave "
         + "p < 0.05 to 10.6% of proteins and p < 0.01 to 5.1%, where 5% and 1% are right (QuantProject, 2026-12-08); it finds differences too "
         + "easily in TMT as well. The size of a change (`log2_effect`) is not in question, and label-free rows whose `model_used` is `moderated_t` passed the same test.";
 
