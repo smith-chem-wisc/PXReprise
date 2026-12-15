@@ -287,7 +287,7 @@ public static class ManifestEntry
         written = Restrictions.ApplyTo(written, e.Accession, restrictions,
             search["experimental_design"]?["flag"]?.GetValue<string>() == Search.DesignStage.NoChannelDesign);
         File.WriteAllText(tmp, crlf ? written.ReplaceLineEndings("\r\n") : written);
-        File.Move(tmp, manifestPath, overwrite: true);
+        PastReaders.Do(() => File.Move(tmp, manifestPath, overwrite: true));
         return earlier is null ? ManifestWrite.Appended : ManifestWrite.Replaced;
     }
 
@@ -347,7 +347,7 @@ public static class ManifestEntry
         string written = text[..start] + block + text[end..];
         string tmp = manifestPath + ".pxreprise-tmp";
         File.WriteAllText(tmp, crlf ? written.ReplaceLineEndings("\r\n") : written);
-        File.Move(tmp, manifestPath, overwrite: true);
+        PastReaders.Do(() => File.Move(tmp, manifestPath, overwrite: true));
     }
 
     /// <summary>

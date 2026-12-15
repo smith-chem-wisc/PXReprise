@@ -147,7 +147,9 @@ public sealed class BatchRunner
         lock (_gate)
         {
             Console.Error.WriteLine(line);
-            File.AppendAllText(Path.Combine(_stateDir, "batch.log"), line + "\n");
+            // A line nobody could write in all that time is on stderr: a log is no reason to end a batch.
+            try { PastReaders.Do(() => File.AppendAllText(Path.Combine(_stateDir, "batch.log"), line + "\n")); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Console.Error.WriteLine($"batch.log not written: {ex.Message}"); }
         }
     }
 
@@ -184,7 +186,7 @@ public sealed class BatchRunner
     {
         string tmp = StateFile + ".tmp";
         File.WriteAllText(tmp, st.ToJsonString(new JsonSerializerOptions { WriteIndented = true, Encoder = Envelope.Json.Encoder }));
-        File.Move(tmp, StateFile, overwrite: true);
+        PastReaders.Do(() => File.Move(tmp, StateFile, overwrite: true));
     }
 
     private JsonObject? Entry(string acc) => State()["datasets"]![acc] as JsonObject;
