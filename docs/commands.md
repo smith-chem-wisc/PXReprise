@@ -216,6 +216,15 @@ The delivering machine leaves it deposits when `[workers] search_window` is abov
 - **Taken back:** every assigned deposit when the worker's heartbeat is older than `search_quiet_hours` (2) or says it
   stopped, and one assigned longer ago than `search_assignment_hours` (72). It is fetched and searched here with no second
   probe. One whose time ran out is not assigned again.
+- **Taken in:** a finished search in `search\out\` is checked (every file by its SHA-256, the build, question, database set,
+  MetaMorpheus and raw files), moved into the deposit's folder, and finished like one run here: the library chain's next
+  version from its PSMs, the QC payload, the differential stage, delivery. Its `provenance.json` names this machine's files,
+  with the worker's paths under `worker`; the worker's own record is kept in `00_worker/search_provenance.json`.
+- **Not used:** a damaged package, or one from another release, is set aside (`<accession>.rejected-<time>`) and the deposit
+  assigned again, three times at most. A search this machine cannot use, because it ran on files that are not here, is set
+  aside and the deposit searched here.
+- **Layout the worker needs:** its `database_dir` and its `run_root` under its `work_root`, at the delivering machine's
+  relative paths, so that a path below the work root names the same file on both machines.
 - While only assigned deposits are left, the batch waits for them.
 
 ```

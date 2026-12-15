@@ -144,6 +144,24 @@ public static class SpectralLibrary
         lock (RegistryGate) return RegisterLocked(plan, src, runLabel, accession, metamorpheus, cleaning, routeClasses, cloud);
     }
 
+    /// <summary>
+    /// Decision 0115: a chain's next version from a search another machine ran, built from its PSMs
+    /// (<see cref="LibraryFromPsms.BuildNext"/>) onto the chain's current version and registered, in one step: no search of
+    /// this process registers meanwhile. The file built goes once its version is registered. Returns the version's record,
+    /// what was built from, and the version built on.
+    /// </summary>
+    public static (JsonObject Written, JsonObject Built, int? Parent) GrowFromPsms(string root, string chain, string searchTaskDir, string runLabel, string accession,
+        string metamorpheus, LibraryCleaning cleaning, IReadOnlyCollection<string> routeClasses, LibraryCloud? cloud)
+    {
+        lock (RegistryGate)
+        {
+            var plan = Plan(root, chain, cloud: cloud);
+            var (path, built) = LibraryFromPsms.BuildNext(plan, searchTaskDir);
+            try { return (Register(plan, searchTaskDir, runLabel, accession, metamorpheus, cleaning, routeClasses, cloud), built, plan.ParentVersion); }
+            finally { File.Delete(path); }
+        }
+    }
+
     /// <summary>A claim lost this many times in a row is reported, not retried for ever.</summary>
     internal const int MaxClaimAttempts = 10;
 

@@ -148,9 +148,12 @@ public sealed class WorkerShare(string root, string role = WorkerConfig.ProbeRol
 
     /// <summary>No heartbeat, none for longer than <paramref name="after"/>, or one saying the worker has stopped or never
     /// started (a fresh "stopped" must not keep the controller waiting for hours).</summary>
-    public bool Quiet(TimeSpan after, DateTime nowUtc)
+    public bool Quiet(TimeSpan after, DateTime nowUtc) => Quiet(Heartbeat(), after, nowUtc);
+
+    /// <summary><see cref="Quiet(TimeSpan, DateTime)"/> on a heartbeat already read.</summary>
+    public static bool Quiet((DateTime? Utc, string? State) heartbeat, TimeSpan after, DateTime nowUtc)
     {
-        var (t, state) = Heartbeat();
+        var (t, state) = heartbeat;
         return t is not { } u || nowUtc - u > after
                || state is not null && (state.StartsWith("stopped", StringComparison.Ordinal) || state.StartsWith("not started", StringComparison.Ordinal));
     }
@@ -364,7 +367,7 @@ public sealed class WorkerShare(string root, string role = WorkerConfig.ProbeRol
         // Decision 0115: the controller fetched nothing for a whole search; it checks the raws by their PRIDE checksums.
         if (withRaw && IsSearch) throw new ArgumentException("a search package never carries raw files", nameof(withRaw));
         string dest = Path.Combine(Deposits, accession);
-        if (Directory.Exists(dest)) Directory.Delete(dest, recursive: true);
+        if (Directory.Exists(dest)) DeleteTree(dest);
         Directory.CreateDirectory(dest);
         var files = new JsonArray();
         foreach (string src in Directory.Exists(runDir)
@@ -480,6 +483,13 @@ public sealed class WorkerShare(string root, string role = WorkerConfig.ProbeRol
         }
         CopyTree(from, to);
         Directory.Delete(from, recursive: true);
+    }
+
+    /// <summary>Deletes a folder that may hold read-only files (a search's written SDRF), which Windows refuses to delete.</summary>
+    internal static void DeleteTree(string dir)
+    {
+        foreach (string f in Directory.EnumerateFiles(dir, "*", SearchOption.AllDirectories)) File.SetAttributes(f, FileAttributes.Normal);
+        Directory.Delete(dir, recursive: true);
     }
 
     private static bool WriteIfChanged(string path, string text)
