@@ -50,10 +50,12 @@ public static class GoReferenceEngines
     public const string ResolveMembers = PXReprise.Catalog.Runner.GoResolveMembers;
 
     /// <summary>go's definition of a database entry's direct GO terms (go's DEFINITIONS.md, mzLib #1497).</summary>
-    public const string AccessionDefinitionId = PXReprise.Catalog.Runner.GoAccessionDefinition;
+    /// <remarks>v2 from mzLib 1.0.598 (go D39: an entrapment entry carries no GO unless it comes from a foreign proteome);
+    /// go's DEFINITIONS.md keeps the register of each version's release.</remarks>
+    public const string AccessionDefinitionId = "go:DEF-ACCESSION-GO-ANNOTATION v2";
 
     /// <summary>go's definition whose text states the category table's rule (D14, D28): <see cref="CategorizeTerms"/>'s.</summary>
-    public const string CategoryDefinitionId = PXReprise.Catalog.Runner.GoGroupDefinition;
+    public const string CategoryDefinitionId = "go:DEF-GROUP-GO-ANNOTATION v2";
 
     /// <summary>The definition <see cref="ResolveMembers"/> runs under. go names none for member resolution; it was
     /// published beside, and serves, the per-database definition.</summary>

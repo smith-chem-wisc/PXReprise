@@ -79,11 +79,11 @@ store that is 85 database files and about 330 searches, and aging's publish alre
   which computes `go:DEF-ACCESSION-GO-ANNOTATION v2` and `go:DEF-GROUP-GO-ANNOTATION v2` (go D39: an entrapment entry
   carries no GO unless it comes from a foreign proteome), but go's three engines stamped their artefacts v1. They now
   write under v2, and the catalog's table descriptions say so. No row changes on a store whose databases give no
-  entrapment entry GO; go knows of none in aging's. A definition is part of an artefact's id, so each engine writes its artefacts
-  again. Where one input has an artefact under v2 and another under an earlier definition, the build serves the v2 one
-  and names the other in its `engine-coverage` note, so nothing has to be moved out of the store by hand. Two under
-  definitions that are not this release's are still refused. The tests read go's fixture v2 (`go-view-v2-aad4426b`),
-  whole and with its database split into two files, an isoform file apart from its entries as in aging's searches.
+  entrapment entry GO; go knows of none in aging's. Run again on this release, each engine writes its artefacts under
+  schema 0.0.19 and v2, and the build serves those and names the earlier ones in its `engine-coverage` note (`skipped,
+  other schema`), as it does at any schema change, so nothing has to be moved out of the store by hand. The tests read
+  go's fixture v2 (`go-view-v2-aad4426b`), whole and with its database split into two files, an isoform file apart from
+  its entries as in aging's searches.
 - **A corrected TMT SDRF may leave some channels' factor unknown** (`differential --sdrf`; PXR-T41, QuantProject 221).
   mzLib refused the whole design when any study channel's condition factor read `not available`, so PXD005953,
   PXD017786 and PXD032900-tmt could not be analysed. The stage now reads the SDRF with mzLib's

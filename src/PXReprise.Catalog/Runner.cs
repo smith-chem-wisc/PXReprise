@@ -75,21 +75,9 @@ public static class Runner
     /// <summary>The engines whose artefacts no build serves any more, so a store needs none of them.</summary>
     public static readonly IReadOnlyList<string> RetiredEngines = [GoEngine];
 
-    /// <summary>go (a): one database file's direct GO terms per entry, under one go.obo (<see cref="GoAccessionDefinition"/>,
-    /// mzLib #1497). One artefact per (file, go.obo, mzLib, definition), shared by every search that read the file.</summary>
+    /// <summary>go (a): one database file's direct GO terms per entry, under one go.obo (<c>go:DEF-ACCESSION-GO-ANNOTATION
+    /// v2</c>, mzLib #1497 and go D39). One artefact per (file, go.obo, mzLib, definition), shared by every search that read the file.</summary>
     public const string GoAnnotateDatabases = "go.annotate_databases";
-
-    /// <summary>go's definition of a database entry's direct GO terms, which <see cref="GoAnnotateDatabases"/> and
-    /// <see cref="GoResolveMembers"/> write under. v2 from mzLib 1.0.598 (go D39: an entrapment entry carries no GO unless it
-    /// comes from a foreign proteome); go's DEFINITIONS.md keeps the register of each version's release.</summary>
-    public const string GoAccessionDefinition = "go:DEF-ACCESSION-GO-ANNOTATION v2";
-
-    /// <summary>go's definition of a protein group's GO rows, whose text states the category table's rule, so
-    /// <see cref="GoCategorizeTerms"/> writes under it. v2 from mzLib 1.0.598, as <see cref="GoAccessionDefinition"/>.</summary>
-    public const string GoGroupDefinition = "go:DEF-GROUP-GO-ANNOTATION v2";
-
-    /// <summary>The definition a GO engine writes under in this release.</summary>
-    public static string GoDefinitionOf(string engine) => engine == GoCategorizeTerms ? GoGroupDefinition : GoAccessionDefinition;
 
     /// <summary>go (b) and the ontology: one go.obo's terms and is_a/part_of closure, and one consumer map's categories
     /// over every term. One artefact per (go.obo, map, mzLib, definition); a catalog serves exactly one.</summary>
