@@ -141,12 +141,12 @@ public class QcPayloadTests
         string.Concat(new[] { "PSMs", "peptides", "protein groups" }.Select(what => $"{above.Replace("PSMs", what)}All target {what} with {filter} <= 0.01: 9\n")) + end;
 
     // PXR-C15 (qc 030, option B): a file's counts follow the filter its search used, and the metrics describe the same PSMs.
-    [TestCase("pep q-value", "", 3, 0, "PEP_QValue <= 0.01 (the search's own filter)", "v2")]
-    [TestCase("q-value notch", "", 2, 2, "QValue Notch <= 0.01 (the search's own filter)", "v2")]
-    [TestCase("q-value", "", 3, 0, "QValue <= 0.01 (the search's own filter)", "v2")]
-    [TestCase("pep q-value", "PEP filtering was requested, but PEP was not trained for 1 target PSMs (trypsin: 1), so those were filtered by q-value notch <= 0.01.\n", 3, 1, "PEP_QValue <= 0.01, or QValue Notch <= 0.01 where PEP was not trained", "v2")]
-    [TestCase(null, "", 1, 0, "QValue <= 0.01 and QValue Notch <= 0.01, unambiguous notch", "v1")]
-    public void AFilesCountsFollowTheSearchsOwnFilter(string? filter, string above, int a, int b, string note, string version)
+    [TestCase("pep q-value", "", 3, 0, "PEP_QValue <= 0.01 (the search's own filter)", "v2", 1.0)]
+    [TestCase("q-value notch", "", 2, 2, "QValue Notch <= 0.01 (the search's own filter)", "v2", null)]
+    [TestCase("q-value", "", 3, 0, "QValue <= 0.01 (the search's own filter)", "v2", 1.0)]
+    [TestCase("pep q-value", "PEP filtering was requested, but PEP was not trained for 1 target PSMs (trypsin: 1), so those were filtered by q-value notch <= 0.01.\n", 3, 1, "PEP_QValue <= 0.01, or QValue Notch <= 0.01 where PEP was not trained", "v2", 0.5)]
+    [TestCase(null, "", 1, 0, "QValue <= 0.01 and QValue Notch <= 0.01, unambiguous notch", "v1", null)]
+    public void AFilesCountsFollowTheSearchsOwnFilter(string? filter, string above, int a, int b, string note, string version, double? contaminants)
     {
         var (search, qc) = MiniRun(spectralCounts: true);
         string task = Path.Combine(search, "mm", "Task3SearchTask");
@@ -167,8 +167,11 @@ public class QcPayloadTests
             // qc D17: the filter by the name results.txt prints, and no key where the search names none.
             Assert.That(payload["dataset"]!["identification_filter"]?.ToJsonString(),
                 Is.EqualTo(filter is null ? null : $$"""{"filter":"{{filter}}","threshold":0.01}"""));
-            // aging's definition, whatever the filter: b's contaminant passes QValue alone, so neither file has one.
+            // PXR-A276: b's contaminant passes QValue and PEP_QValue and not the notch, so v3 counts it and v2 (a notch search, or one
+            // that names no filter) does not.
             Assert.That((double)files["a"]["contaminant_psm_share"]!, Is.Zero);
+            Assert.That((double?)files["b"]["contaminant_psm_share"], Is.EqualTo(contaminants));
+            Assert.That(payload["definitions"]!["contaminant_psm_share"]!["version"]!.GetValue<string>(), Is.EqualTo(contaminants > 0 ? "v3" : "v2"));
         });
     }
 

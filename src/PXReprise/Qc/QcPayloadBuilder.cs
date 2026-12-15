@@ -509,6 +509,10 @@ public static class QcPayloadBuilder
 
     private static readonly Regex IonPpm = new(@":\s*(-?\d+\.?\d*)");
 
+    /// <summary>The PSMs <c>contaminant_psm_share</c> is a share of: <c>aging:DEF-CONTAM-PSM-RUN</c> v3 follows the search's own
+    /// filter, and v2, the q-value and the notch together, stays for a search that names none or is filtered by the notch (aging 461).</summary>
+    private static OnePercentRule ContaminantRule(OnePercentRule rule) => rule == OnePercentRule.QValueNotch ? OnePercentRule.QValueAndNotch : rule;
+
     /// <summary>Per-file PSM metrics and distributions over the accepted 1% target PSMs; mass errors from Notch 0 only.</summary>
     public static (Dictionary<string, JsonObject> Metrics, Dictionary<string, JsonObject> Dists) ParsePsms(
         string path, IReadOnlyDictionary<string, double?> runMinutes, QcBins bins) => ParsePsms(path, runMinutes, bins, out _);
@@ -536,9 +540,8 @@ public static class QcPayloadBuilder
         {
             string td = (row.GetValueOrDefault("Decoy/Contaminant/Target") ?? "").Trim();
             // The contaminant share (M13) is counted BEFORE the target-only filter, over target + contaminant; an ambiguous
-            // C|T counts as not-contaminant and stays in the denominator. It is aging's definition (DEF-CONTAM-PSM-RUN v2),
-            // which names the q-value and the notch, whatever the search's own filter.
-            if (td.Length > 0 && !td.ToUpperInvariant().Contains('D') && Accepted1Pct(row))
+            // C|T counts as not-contaminant and stays in the denominator (aging:DEF-CONTAM-PSM-RUN).
+            if (td.Length > 0 && !td.ToUpperInvariant().Contains('D') && Accepted1Pct(row, ContaminantRule(rule)))
             {
                 var cf = For(row.GetValueOrDefault("File Name"));
                 if (td == "C") cf.Contam++;
@@ -820,8 +823,10 @@ public static class QcPayloadBuilder
         };
         if (rule != OnePercentRule.QValueAndNotch)
             notes.Add("A PSM whose notch is ambiguous counts, as MetaMorpheus counts it, but notch_frac and the precursor and "
-                + "fragment mass errors leave it out: no single notch is known for it. contaminant_psm_share keeps its own "
-                + "population (aging:DEF-CONTAM-PSM-RUN v2: QValue <= 0.01 and QValue Notch <= 0.01, unambiguous notch).");
+                + "fragment mass errors leave it out: no single notch is known for it. "
+                + (ContaminantRule(rule) == OnePercentRule.QValueAndNotch
+                    ? "contaminant_psm_share keeps its own population (aging:DEF-CONTAM-PSM-RUN v2: QValue <= 0.01 and QValue Notch <= 0.01, unambiguous notch)."
+                    : "contaminant_psm_share is over the target and contaminant PSMs the same filter accepts (aging:DEF-CONTAM-PSM-RUN v3)."));
         if (v2 && peptideSet is null)
             notes.Add("peptides is NOT REPORTED per file: the search has no AllPeptides.psmtsv. Absent means not measured.");
         if (v2 && groups is null)
@@ -867,6 +872,8 @@ public static class QcPayloadBuilder
         dataset["notes"] = notes;
         var definitions = Definitions(schema);
         if (ownFilter is not null) NameCountsByFilter(definitions, schema);
+        if (ContaminantRule(rule) != OnePercentRule.QValueAndNotch)
+            definitions["contaminant_psm_share"] = Def("aging:DEF-CONTAM-PSM-RUN", "v3", "pipeline/docs/provenance.md");
         var payload = new JsonObject
         {
             ["schema"] = schema,
