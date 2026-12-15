@@ -191,6 +191,10 @@ public sealed class BatchRunner
     private IReadOnlyList<string> LibraryRouteClasses(string acc)
     {
         var state = Entry(acc);
+        // Decision 0115: a search worker takes the controller's classes from its assignment's facts (SearchFactKeys): the
+        // curated manifest they are read from is the controller's.
+        if (IsSearchWorker && state?[RouteClassesKey] is JsonArray given)
+            return given.Select(c => c!.GetValue<string>()).ToList();
         var names = new List<string>();
         var curated = _q.Publish?.Manifest is { } mf && File.Exists(mf) ? ManifestEntry.EnrichmentsOf(ManifestEntry.ReadLf(mf), acc) : null;
         if (curated is { Count: > 0 }) names.AddRange(curated);
@@ -490,13 +494,10 @@ public sealed class BatchRunner
 
     public async Task RunAsync(IReadOnlyList<QueueEntry> queue, CancellationToken ct)
     {
-        // Decision 0115: the search worker's driver comes in a later change; until then a search worker must not probe.
-        if (_m.Worker is { Role: WorkerConfig.SearchRole })
-            throw new UsageException($"{Path.GetFileName(_m.SourceFile)}: [worker] role = \"search\" needs the search worker's driver, which this release does not have yet (decision 0115)");
         if (_m.Worker is not null)
         {
             ClaimOrDie();
-            try { await ProbeWorkerAsync(ct).ConfigureAwait(false); }
+            try { await WorkerAsync(ct).ConfigureAwait(false); }
             finally { try { File.Delete(PidFile); } catch (IOException) { } }
             return;
         }
@@ -658,7 +659,7 @@ public sealed class BatchRunner
     /// <summary>Tests only: replaces the probe and the whole-deposit fetch (returns the profile, or null to skip).</summary>
     internal Func<QueueEntry, CancellationToken, Task<Profile?>>? PrepareForTest { get; set; }
 
-    /// <summary>Tests only: replaces the search and its delivery.</summary>
+    /// <summary>Tests only: replaces the search and its delivery (on a search worker, the search and its cleanup).</summary>
     internal Func<QueueEntry, Profile, CancellationToken, Task>? SearchForTest { get; set; }
 
     /// <summary>Waits between passes, watching for STOP each minute. False when STOP or cancellation ended the wait.</summary>
@@ -1840,6 +1841,11 @@ public sealed class BatchRunner
         return false;
     }
 
+    /// <summary>
+    /// A fetched deposit's full QC and search, then its delivery. Decision 0115: a search worker runs this same code, reading
+    /// its library only, and stops after the search: it tidies the search for the hand-off (<see cref="TidyForHandOff"/>),
+    /// and the controller delivers it.
+    /// </summary>
     private async Task SearchAndDeliverAsync(QueueEntry e, Profile profile, CancellationToken ct)
     {
         string acc = e.Accession, d = Run(acc);
@@ -1894,7 +1900,7 @@ public sealed class BatchRunner
             Path.Combine(d, "02b_qc"), overlays, excl, _runDate, acc, LibraryChainsOff: chainsOff,
             CuratedDesign: curated, DesignConditionColumns: _q.Designs is { ConditionColumns.Count: > 0 } ds ? ds.ConditionColumns : null, Chemistry: chemistry,
             ProbePrecursorOffsets: profile.PrecursorWindow == "probe" ? ProbeOffsets(acc) : null,
-            LibraryRouteClasses: LibraryRouteClasses(acc));
+            LibraryRouteClasses: LibraryRouteClasses(acc), LibraryReadOnly: IsSearchWorker);
         string runtimeRoot = Search.DotnetRuntimes.Root(_m.DotnetRoot);
         var runtimesBefore = Search.DotnetRuntimes.Snapshot(runtimeRoot);
         SearchOutcome outcome;
@@ -1934,6 +1940,7 @@ public sealed class BatchRunner
         Log($"{acc} SEARCH rc={outcome.ExitCode} success={outcome.Success} psms={outcome.Psms1Pct} rate={prov["id_rate"]?["rate"]} lib={lib?["mode"]}/v{lib?["written"]?["version"]}");
         Record(acc, ("status", outcome.Success ? "searched" : "search_failed"), ("search_rc", outcome.ExitCode),
             ("psms_1pct", outcome.Psms1Pct), ("id_rate", prov["id_rate"]?["rate"]?.DeepClone()), ("spectral_library", lib?.DeepClone()));
+        if (IsSearchWorker) { TidyForHandOff(acc, outcome.Success); return; }
         if (outcome.Success)
         {
             QcPayload(acc, profile);
@@ -3552,52 +3559,62 @@ public sealed class BatchRunner
     private int _workerGeneration;
     private bool _heartbeatFailed;
 
+    /// <summary>Decision 0115: this machine searches whole the deposits the controller assigns it.</summary>
+    private bool IsSearchWorker => _m.Worker is { Role: WorkerConfig.SearchRole };
+
+    private string WorkerName => IsSearchWorker ? "search worker" : "probe worker";
+
     /// <summary>
-    /// The probe worker's driver: probes the deposits the controller assigns, in its order, and hands each one back as a
-    /// package (a pass with its probe files, or a park without them). It never fetches a whole deposit, searches, ingests
-    /// or publishes. It runs only the release <c>control\current.toml</c> names, checks its databases against that
-    /// release's set before anything else, and stops between deposits when the release changes, so a new version is
-    /// taken up at once and never half-way through a probe.
+    /// A worker's driver. A probe worker probes the deposits the controller assigns, in its order, and hands each one back
+    /// as a package (a pass with its probe files, or a park without them); it never fetches a whole deposit or searches. A
+    /// search worker (decision 0115) fetches each assigned deposit whole and searches it, reading the controller's frozen
+    /// library chains, and hands the search back. Neither ingests or publishes. Both run only the release
+    /// <c>control\current.toml</c> names, check their databases (and a search worker its library set) against that release's
+    /// sets before anything else, and stop between deposits when the release changes, so a new version is taken up at once
+    /// and never half-way through a deposit.
     /// </summary>
-    private async Task ProbeWorkerAsync(CancellationToken ct)
+    private async Task WorkerAsync(CancellationToken ct)
     {
         var share = _share!;
         string self = Provenance.RunRecord.Versions()["pxreprise"];
-        Log($"batch start: pid {Environment.ProcessId}, probe worker for the controller behind {share.Root}; free {FreeGb():0} GB");
+        Log($"batch start: pid {Environment.ProcessId}, {WorkerName} for the controller behind {share.Root}; free {FreeGb():0} GB");
         Log($"  engine   pxreprise {self}");
         Log($"  question {_q.SourceFile} ({_q.Name}); profiles {string.Join(", ", _q.Profiles)}");
-        string? refusal = null, dbIdentity = null;
+        string? refusal = null, dbIdentity = null, libraryIdentity = null;
         WorkerShare.Current? current = null;
         try
         {
             current = share.ReadCurrent();
             if (!string.Equals(Path.GetFullPath(_q.SourceFile), Path.GetFullPath(share.QuestionFile), StringComparison.OrdinalIgnoreCase))
-                refusal = $"this batch runs {_q.SourceFile}; a probe worker runs the controller's copy of the question, {share.QuestionFile}";
+                refusal = $"this batch runs {_q.SourceFile}; a {WorkerName} runs the controller's copy of the question, {share.QuestionFile}";
             else if (share.QuestionIdentity() is null || Sha256Sums.Check(share.QuestionDir).Problems.Count > 0)
                 refusal = "the controller's copy of the question is missing or changing; start again in a minute";
             else if (current is null) refusal = "the share has no control\\current.toml yet: nothing to run";
             else if (current.Pxreprise != self)
                 refusal = $"control\\current.toml (generation {current.Generation}) names pxreprise {current.Pxreprise}, but this build is {self}: "
                           + $"install {current.Software ?? current.Pxreprise} from the share's software folder";
-            else if (current.DatabaseSet is { } set)
+            // Decision 0115: a whole search reads only checked inputs, so a search worker needs both sets named.
+            else if (IsSearchWorker && (current.DatabaseSet is null || current.LibrarySet is null))
+                refusal = $"control\\current.toml (generation {current.Generation}) names no {(current.DatabaseSet is null ? "database_set" : "library_set")}: "
+                          + "a search worker searches only with the controller's checked databases and frozen library chains (worker release --database-set, --library-set)";
+            else
             {
-                string sums = Path.Combine(share.DatabaseSets, set, Sha256Sums.FileName);
-                var (n, bad) = Sha256Sums.Check(_m.DatabaseDir, sums);
-                if (bad.Count > 0) refusal = $"{bad.Count} of {n} file(s) of database set {set} do not match in {_m.DatabaseDir}: {string.Join("; ", bad.Take(5))}";
-                else
-                {
-                    dbIdentity = Sha256Sums.Identity(sums);
-                    Log($"  databases set {set}: all {n} file(s) in {_m.DatabaseDir} match its SHA256SUMS");
-                }
+                if (current.DatabaseSet is { } set)
+                    (dbIdentity, refusal) = CheckSet("database", set, share.DatabaseSets, _m.DatabaseDir);
+                if (refusal is null && IsSearchWorker)
+                    (libraryIdentity, refusal) = CheckSet("library", current.LibrarySet!, share.LibrarySets, _m.SpectralLibraryRoot);
             }
+            // Decision 0115: a search the previous driver left under way is searched again (its output set aside), as here.
+            if (refusal is null && IsSearchWorker)
+                RecoverInterruptedSearches(share.ReadAssignments().Select(a => new QueueEntry(a.Accession, a.Title, a.Organism.ToLowerInvariant())));
         }
-        catch (Exception ex) when (ex is IOException or UsageException or UnauthorizedAccessException)
+        catch (Exception ex) when (ex is IOException or UsageException or UnauthorizedAccessException or InvalidDataException)
         {
             refusal = $"the release does not read ({ex.Message})";
         }
         if (refusal is not null)
         {
-            Log($"probe worker: not starting: {refusal}");
+            Log($"{WorkerName}: not starting: {refusal}");
             WriteWorkerHeartbeat($"not started: {refusal}");
             return;
         }
@@ -3608,7 +3625,7 @@ public sealed class BatchRunner
         using var beat = new CancellationTokenSource();
         var heartbeat = Task.Run(() => HeartbeatLoopAsync(beat.Token), CancellationToken.None);
         string why = "cancelled";
-        try { why = await WorkerLoopAsync(current, dbIdentity, ct).ConfigureAwait(false); }
+        try { why = await WorkerLoopAsync(current, dbIdentity, libraryIdentity, ct).ConfigureAwait(false); }
         finally
         {
             beat.Cancel();
@@ -3618,14 +3635,29 @@ public sealed class BatchRunner
         }
     }
 
+    /// <summary>A worker's own copy of a set the release names, checked against the set's SHA256SUMS on the share: the set's
+    /// identity, or why the worker does not start.</summary>
+    private (string? Identity, string? Refusal) CheckSet(string what, string set, string sets, string copy)
+    {
+        string sums = Path.Combine(sets, set, Sha256Sums.FileName);
+        var (n, bad) = Sha256Sums.Check(copy, sums);
+        if (bad.Count > 0) return (null, $"{bad.Count} of {n} file(s) of {what} set {set} do not match in {copy}: {string.Join("; ", bad.Take(5))}");
+        Log($"  {what} set {set}: all {n} file(s) in {copy} match its SHA256SUMS");
+        return (Sha256Sums.Identity(sums), null);
+    }
+
     /// <summary>The worker's loop; returns why it stopped.</summary>
-    private async Task<string> WorkerLoopAsync(WorkerShare.Current current, string? dbIdentity, CancellationToken ct)
+    private async Task<string> WorkerLoopAsync(WorkerShare.Current current, string? dbIdentity, string? libraryIdentity, CancellationToken ct)
     {
         var share = _share!;
         var retryAfter = new Dictionary<string, DateTime>(StringComparer.Ordinal);
         while (!ct.IsCancellationRequested)
         {
-            if (File.Exists(StopFile) || File.Exists(share.StopFile)) { Log("STOP file present: the probe worker finishes (no probe under way)"); return "STOP"; }
+            if (File.Exists(StopFile) || File.Exists(share.StopFile))
+            {
+                Log($"STOP file present: the {WorkerName} finishes (no {(IsSearchWorker ? "search" : "probe")} under way)");
+                return "STOP";
+            }
             if (FreeGb() < _m.MinFreeGb) { Log($"free space {FreeGb():0} GB below {_m.MinFreeGb:0} GB floor: stopping"); return "disk floor"; }
             List<WorkerShare.Assignment> rows;
             try
@@ -3634,13 +3666,13 @@ public sealed class BatchRunner
                 if (now?.Generation != current.Generation)
                 {
                     string to = now is null ? "none" : $"{now.Generation} (pxreprise {now.Pxreprise})";
-                    Log($"control\\current.toml changed: generation {current.Generation} -> {to}: the probe worker stops for the switch");
+                    Log($"control\\current.toml changed: generation {current.Generation} -> {to}: the {WorkerName} stops for the switch");
                     return $"release generation {current.Generation} -> {to}";
                 }
                 // The controller restarted on a changed question (an exception, a hold, a design): probe by the new one.
                 if (share.QuestionIdentity() is { } q && q != _questionIdentity)
                 {
-                    Log($"the controller's question changed ({_questionIdentity![..12]} -> {q[..12]}): the probe worker stops; start it again to probe by the new one");
+                    Log($"the controller's question changed ({_questionIdentity![..12]} -> {q[..12]}): the {WorkerName} stops; start it again to work by the new one");
                     return "question changed: start again";
                 }
                 rows = share.ReadAssignments();
@@ -3648,7 +3680,7 @@ public sealed class BatchRunner
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or UsageException or InvalidDataException)
             {
-                Log($"probe worker: the share does not read ({ex.GetType().Name}: {ex.Message}); trying again in {WorkerPoll.TotalMinutes:0.#} min");
+                Log($"{WorkerName}: the share does not read ({ex.GetType().Name}: {ex.Message}); trying again in {WorkerPoll.TotalMinutes:0.#} min");
                 if (!await WaitAsync(WorkerPoll, ct).ConfigureAwait(false)) return "STOP";
                 continue;
             }
@@ -3658,7 +3690,8 @@ public sealed class BatchRunner
                 if (!await WaitAsync(WorkerPoll, ct).ConfigureAwait(false)) return ct.IsCancellationRequested ? "cancelled" : "STOP";
                 continue;
             }
-            await ProbeAndHandOffAsync(next, current, dbIdentity, retryAfter, ct).ConfigureAwait(false);
+            if (IsSearchWorker) await SearchAndHandOffAsync(next, current, dbIdentity, libraryIdentity, retryAfter, ct).ConfigureAwait(false);
+            else await ProbeAndHandOffAsync(next, current, dbIdentity, retryAfter, ct).ConfigureAwait(false);
         }
         return "cancelled";
     }
@@ -3699,28 +3732,149 @@ public sealed class BatchRunner
                 Record(acc, ("probe_outcome", profile is not null ? "passed" : status), ("probe_attempt", a.Attempt), ("probe_assigned_utc", a.AssignedUtc));
             }
             string outcome = Entry(acc)!["probe_outcome"]!.GetValue<string>();
-            string? profileKey = Entry(acc)?["profile"]?.GetValue<string>();
-            _doing = new WorkerDoing(acc, "handing off");
-            var meta = new JsonObject
-            {
-                ["outcome"] = outcome, ["profile"] = profileKey, ["attempt"] = a.Attempt, ["machine"] = Environment.MachineName,
-                ["pxreprise"] = Provenance.RunRecord.Versions()["pxreprise"], ["generation"] = current.Generation,
-                ["database_set"] = current.DatabaseSet, ["database_set_identity"] = dbIdentity, ["question_identity"] = _questionIdentity,
-            };
-            string dest;
-            try { dest = _share!.WritePackage(Run(acc), acc, Entry(acc)!, DecisionLinesFor(acc), meta, withRaw: outcome == "passed"); }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                Log($"{acc} HAND-OFF failed ({ex.GetType().Name}: {ex.Message}); tried again in {_m.PassWaitMinutes:0} min");
-                retryAfter[acc] = DateTime.UtcNow.AddMinutes(_m.PassWaitMinutes);
-                return;
-            }
-            Record(acc, ("status", HandedOffStatus), ("handed_off_attempt", a.Attempt), ("handed_off_assigned_utc", a.AssignedUtc),
-                ("handed_off_utc", DateTime.UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture)));
-            Log($"{acc} HANDED OFF ({outcome}{(outcome == "passed" ? $" under {profileKey}" : "")}) to {dest}");
-            DeleteProbeFiles(acc, "handed off");
+            if (HandOff(a, PackageMeta(outcome, a, current, dbIdentity), withRaw: outcome == "passed", retryAfter))
+                DeleteProbeFiles(acc, "handed off");
         }
         finally { _doing = null; }
+    }
+
+    /// <summary>What every package's READY.json says of the worker beside its files.</summary>
+    private JsonObject PackageMeta(string outcome, WorkerShare.Assignment a, WorkerShare.Current current, string? dbIdentity) => new()
+    {
+        ["outcome"] = outcome, ["profile"] = Entry(a.Accession)!["profile"]?.GetValue<string>(), ["attempt"] = a.Attempt, ["machine"] = Environment.MachineName,
+        ["pxreprise"] = Provenance.RunRecord.Versions()["pxreprise"], ["generation"] = current.Generation,
+        ["database_set"] = current.DatabaseSet, ["database_set_identity"] = dbIdentity, ["question_identity"] = _questionIdentity,
+    };
+
+    /// <summary>Writes the assignment's package to the share and records it handed off. False when the copy failed: the
+    /// deposit is handed off again after <c>pass_wait_minutes</c>, and nothing is probed or searched again.</summary>
+    private bool HandOff(WorkerShare.Assignment a, JsonObject meta, bool withRaw, Dictionary<string, DateTime> retryAfter)
+    {
+        string acc = a.Accession, outcome = meta["outcome"]!.GetValue<string>();
+        string? profile = meta["profile"]?.GetValue<string>();
+        _doing = new WorkerDoing(acc, "handing off");
+        string dest;
+        try { dest = _share!.WritePackage(Run(acc), acc, Entry(acc)!, DecisionLinesFor(acc), meta, withRaw); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Log($"{acc} HAND-OFF failed ({ex.GetType().Name}: {ex.Message}); tried again in {_m.PassWaitMinutes:0} min");
+            retryAfter[acc] = DateTime.UtcNow.AddMinutes(_m.PassWaitMinutes);
+            return false;
+        }
+        Record(acc, ("status", HandedOffStatus), ("handed_off_attempt", a.Attempt), ("handed_off_assigned_utc", a.AssignedUtc),
+            ("handed_off_utc", DateTime.UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture)));
+        Log($"{acc} HANDED OFF ({outcome}{(outcome is "passed" or "searched" ? $" under {profile}" : "")}) to {dest}");
+        return true;
+    }
+
+    // ------------------------------------------------------------------ decision 0115: the search worker
+
+    /// <summary>A search worker's state key for the enriched classes its assignment names (<see cref="LibraryRouteClasses"/>).</summary>
+    internal const string RouteClassesKey = "library_route_classes";
+
+    /// <summary>
+    /// What an assignment's facts (<c>search\assignments\&lt;acc&gt;\facts.json</c>) carry beside its <c>profile</c>: the
+    /// controller's state fields a deposit's search reads (<see cref="ProbeOffsets"/>, <see cref="ChemistryAsync"/>,
+    /// <see cref="LibraryRouteClasses"/>). The search worker copies them into its own state entry, so it searches the deposit
+    /// as the controller would. A key the facts lack is recorded as null.
+    /// </summary>
+    internal static readonly IReadOnlyList<string> SearchFactKeys =
+        ["probe_precursor_offsets_ppm", Qc.ReagentProbe.AlkylationKey, "label_from_spectra", RouteClassesKey];
+
+    /// <summary>A search worker's deposit taken from its assignment, before the fetch.</summary>
+    internal const string AssignedForSearchStatus = "assigned_for_search";
+
+    /// <summary>An assignment naming a profile this build or the question does not have: handed back unsearched.</summary>
+    internal const string AssignmentRefusedStatus = "assignment_refused";
+
+    /// <summary>A search worker's statuses that are no end: the deposit is taken up again later, never handed back so.</summary>
+    private static readonly HashSet<string> UnfinishedSearchStatuses = new(StringComparer.Ordinal)
+        { AssignedForSearchStatus, "fetch_unavailable", "fetch_paused_disk", "fetched", "searching", "search_interrupted" };
+
+    /// <summary>
+    /// One assignment of the search worker (decision 0115): its facts into the state entry, the whole deposit from PRIDE, the
+    /// full QC and search the controller runs (<see cref="SearchDepositAsync"/>, reading the frozen library only), the
+    /// cleanup and the prune, then the package, which never carries raw files. A search that already ended for this
+    /// assignment (only its hand-off failed) is handed off again, not searched again. A fetch or search that PRIDE, the disk
+    /// or a restart left unfinished is taken up again after <c>pass_wait_minutes</c>; any end, a failure included, is handed
+    /// back with its logs.
+    /// </summary>
+    private async Task SearchAndHandOffAsync(WorkerShare.Assignment a, WorkerShare.Current current, string? dbIdentity, string? libraryIdentity,
+        Dictionary<string, DateTime> retryAfter, CancellationToken ct)
+    {
+        string acc = a.Accession;
+        try
+        {
+            var o = Entry(acc);
+            if (!(o?["search_assigned_utc"]?.GetValue<string>() == a.AssignedUtc && o["search_outcome"] is not null))
+            {
+                if (o?["worker_assigned_utc"]?.GetValue<string>() != a.AssignedUtc)
+                {
+                    if (_share!.ReadAssignmentFacts(acc) is not { } facts)
+                    {
+                        Log($"{acc} assigned, but its facts are not on the share yet: tried again in {_m.PassWaitMinutes:0} min");
+                        retryAfter[acc] = DateTime.UtcNow.AddMinutes(_m.PassWaitMinutes);
+                        return;
+                    }
+                    var fields = new List<(string, JsonNode?)>
+                    {
+                        ("status", AssignedForSearchStatus), ("title", a.Title), ("organism", a.Organism.ToLowerInvariant()), ("profile", facts["profile"]),
+                        ("worker_attempt", a.Attempt), ("worker_assigned_utc", a.AssignedUtc), ("local_deleted", false),
+                    };
+                    fields.AddRange(SearchFactKeys.Select(k => (k, facts[k])));
+                    Record(acc, fields.ToArray());
+                }
+                await FetchAndSearchAsync(a, ct).ConfigureAwait(false);
+                string status = Entry(acc)!["status"]!.GetValue<string>();
+                if (UnfinishedSearchStatuses.Contains(status))
+                {
+                    Log($"{acc} whole search not finished ({status}): tried again in {_m.PassWaitMinutes:0} min");
+                    retryAfter[acc] = DateTime.UtcNow.AddMinutes(_m.PassWaitMinutes);
+                    return;
+                }
+                Record(acc, ("search_outcome", status), ("search_attempt", a.Attempt), ("search_assigned_utc", a.AssignedUtc));
+            }
+            var meta = PackageMeta(Entry(acc)!["search_outcome"]!.GetValue<string>(), a, current, dbIdentity);
+            meta["assigned_utc"] = a.AssignedUtc;
+            meta["library_set"] = current.LibrarySet;
+            meta["library_set_identity"] = libraryIdentity;
+            HandOff(a, meta, withRaw: false, retryAfter);
+        }
+        finally { _doing = null; }
+    }
+
+    /// <summary>The whole fetch and the search of an assignment not yet at an end; one at an end already (a restart that
+    /// settled it, say) is left as it is.</summary>
+    private async Task FetchAndSearchAsync(WorkerShare.Assignment a, CancellationToken ct)
+    {
+        string acc = a.Accession;
+        var entry = Entry(acc)!;
+        if (!UnfinishedSearchStatuses.Contains(entry["status"]!.GetValue<string>())) return;
+        string? key = entry["profile"]?.GetValue<string>();
+        if (key is null || !_q.Profiles.Contains(key) || !_profiles.TryGetValue(key, out var profile))
+        {
+            string why = $"the assignment names profile '{key ?? "(none)"}', which {(key is not null && _profiles.ContainsKey(key) ? "the question does not name" : "this build does not have")}";
+            Log($"{acc} NOT SEARCHED: {why}");
+            Record(acc, ("status", AssignmentRefusedStatus), ("detail", why));
+            return;
+        }
+        var e = WithQuestionSpecies(new QueueEntry(acc, a.Title, a.Organism.ToLowerInvariant()));
+        _doing = new WorkerDoing(acc, "fetching");
+        Log($"{acc} FETCH whole for the controller (attempt {a.Attempt}, {key})");
+        // As on the controller: an interrupted search's finished calibrations stand in for their raws (v0.4.45).
+        HarvestCalibrations(acc);
+        if (!await (FetchWholeForTest ?? FetchWholeAsync)(e, profile, ct).ConfigureAwait(false)) return;
+        _doing = new WorkerDoing(acc, "searching");
+        await (SearchForTest ?? SearchAndDeliverAsync)(e, profile, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>After a search worker's successful search: the cleanup and the prune the controller runs after delivery, so
+    /// neither raws nor per-file tables cross the network. A failed search keeps everything for whoever looks.</summary>
+    internal void TidyForHandOff(string acc, bool success)
+    {
+        if (!success) return;
+        Cleanup(acc);
+        Prune(acc);
     }
 
     /// <summary>The deposit's rows in this machine's decisions_needed.tsv, which travel with its package.</summary>

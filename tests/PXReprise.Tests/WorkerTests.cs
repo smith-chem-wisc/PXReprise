@@ -300,12 +300,16 @@ public class WorkerTests
         Assert.That(() => Package(search, "PXD000002", "passed"), Throws.ArgumentException.With.Message.Contains("never carries raw files"));
     }
 
+    // Decision 0115: a search worker runs its own driver (SearchWorkerTests), never the probe worker's, and needs its
+    // release's sets named.
     [Test]
-    public void ASearchWorkerDoesNotProbeBeforeItsDriverExists()
+    public async Task ASearchWorkerNeverProbes()
     {
-        var (runner, _, _) = Worker(role: WorkerConfig.SearchRole);
-        var e = Assert.ThrowsAsync<PXReprise.Cli.UsageException>(() => runner.RunAsync(Array.Empty<QueueEntry>(), CancellationToken.None));
-        Assert.That(e!.Message, Does.Contain("role = \"search\""));
+        var (runner, dir, share) = Worker(role: WorkerConfig.SearchRole);
+        runner.ProbeForTest = (e, ct) => throw new AssertionException("a search worker never probes");
+        new WorkerShare(share.Root, WorkerConfig.SearchRole).WriteAssignments(new[] { new WorkerShare.Assignment("PXD000651", "human", 1, "2026-12-14T00:00:00Z", "a") });
+        await runner.RunAsync(Array.Empty<QueueEntry>(), CancellationToken.None);
+        Assert.That(Log(dir), Does.Contain("search worker: not starting").And.Contain("names no database_set"));
     }
 
     [Test]
