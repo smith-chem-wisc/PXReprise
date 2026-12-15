@@ -206,6 +206,18 @@ machine runs, reading the library set the release names and writing no library, 
 library set (`worker release --database-set`, `--library-set`) and its own copies match them. It never ingests,
 publishes, runs the differential stage or builds a library.
 
+The delivering machine leaves it deposits when `[workers] search_window` is above 0 (the default, 0, leaves it none):
+
+- **What it is assigned:** a deposit that passed its probe, on either machine, while fewer than `search_window` are out.
+  The delivering machine writes `facts.json`, then the deposit's row in `assigned.tsv`, and fetches nothing more of it.
+- **What stays on the delivering machine:** a deposit under a DIA profile, one whose raw files beyond the probe's are there
+  already, every deposit while the worker is quiet or the share's release is not the delivering machine's build, and
+  every deposit while STOP drains.
+- **Taken back:** every assigned deposit when the worker's heartbeat is older than `search_quiet_hours` (2) or says it
+  stopped, and one assigned longer ago than `search_assignment_hours` (72). It is fetched and searched here with no second
+  probe. One whose time ran out is not assigned again.
+- While only assigned deposits are left, the batch waits for them.
+
 ```
 pxreprise worker sums    <folder>
 pxreprise worker check   <folder> [--sums SHA256SUMS]

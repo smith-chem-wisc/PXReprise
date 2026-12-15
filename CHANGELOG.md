@@ -297,7 +297,15 @@ store that is 85 database files and about 330 searches, and aging's publish alre
   is tried again later. It starts only when `control\current.toml` names a database set and a library set and its copies
   match them, stops between deposits on STOP or a new release, searches again a search a restart cut off, and hands a
   package off again without searching again when the copy failed. It never ingests, publishes, runs the qc payload,
-  differential or ptmQtl stages, or builds a library. Nothing changes for a controller: none assigns whole searches yet.
+  differential or ptmQtl stages, or builds a library.
+- **The controller leaves whole searches to a search worker** ([decision 0115](docs/decisions/0115-a-search-worker-reads-a-frozen-library.md)).
+  With `[workers] search_window` above 0, a deposit that passed its probe goes to the search worker while fewer than that
+  many are out (status `assigned_to_search_worker`): its facts, then its row in `search\assigned.tsv`. No walk here takes it
+  meanwhile, and a copy of it deposited under another accession is still screened out. It is taken back, and searched here
+  with no second probe, when the worker is quiet (`search_quiet_hours`) or the assignment is too old
+  (`search_assignment_hours`; not assigned again). DIA deposits, deposits already downloaded, and everything while STOP
+  drains stay here. `search_window` is 0 by default, and then nothing changes. **Leave it at 0 for now:** this build does not
+  yet take a finished search back in.
 - **aging's study layer 0.8.0** (aging DATAREPO-92, -104, -106; `DEF-AGE-EFFECT v4`, `-META v1.7`, `DEF-LIFE-COURSE v1`). See
   [study.md](docs/data/study.md).
   - A deposit's old-against-young difference is an age effect of its own kind (`effect_kind = stage_contrast`), beside the

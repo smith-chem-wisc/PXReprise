@@ -57,6 +57,11 @@ public sealed class BatchRunner
     private bool? _workerWasQuiet;
     private DateTime _waitLogged;
 
+    // Decision 0115: on the controller, the search worker's side of the same share (its assignments, outbox and heartbeat).
+    private readonly WorkerShare? _searchShare;
+    private readonly int _searchWindow;
+    private string? _searchWorkerOff;
+
     /// <summary>A deposit assigned to the probe worker, waiting for its package.</summary>
     internal const string AssignedStatus = "assigned_to_worker";
     /// <summary>A deposit the probe worker passed: this machine fetches the rest and searches it, with no probe of its own.</summary>
@@ -65,6 +70,11 @@ public sealed class BatchRunner
     internal const string WorkerFallbackStatus = "worker_fallback";
     /// <summary>On the worker: a deposit whose package was written to the share.</summary>
     internal const string HandedOffStatus = "handed_off";
+    /// <summary>Decision 0115: a deposit that passed its probe and is left whole to the search worker. No walk here takes it
+    /// until it is taken back (<see cref="TendSearchWorker"/>).</summary>
+    internal const string SearchAssignedStatus = "assigned_to_search_worker";
+    /// <summary>The state key that keeps a deposit's whole search here: why it is not left to the search worker again.</summary>
+    internal const string SearchHereKey = "search_here";
     private const int MaxWorkerAttempts = 3;
 
     /// <summary>How often the controller looks for packages while every deposit left waits on the worker, and how often
@@ -97,6 +107,8 @@ public sealed class BatchRunner
         _profiles = profiles;
         _m = m;
         _share = m.Workers is { } w ? new WorkerShare(w.Share) : m.Worker is { } wk ? new WorkerShare(wk.Share, wk.Role) : null;
+        _searchShare = m.Workers is { } sw ? new WorkerShare(sw.Share, WorkerConfig.SearchRole) : null;
+        _searchWindow = m.Workers?.SearchWindow ?? 0;
         // A probe worker gates deposits by the controller's limits (control\deposit_limits.toml), read at its start.
         _limits = m.Worker is null ? m.DepositLimits : null;
         _probeMinutes = m.Worker is null ? m.ProbeSearchMinutes : null;
@@ -171,6 +183,8 @@ public sealed class BatchRunner
     }
 
     private JsonObject? Entry(string acc) => State()["datasets"]![acc] as JsonObject;
+
+    private static string? StatusOf(JsonNode? entry) => entry?["status"]?.GetValue<string>();
 
     /// <summary>
     /// v0.4.38: the PTM classes a deposit enriches, whose library spectra go to chains of their own (LibraryRouting; the
@@ -744,6 +758,7 @@ public sealed class BatchRunner
             while (!ct.IsCancellationRequested && !File.Exists(StopFile) && !_diskShort)
             {
                 if (_m.Workers is not null) TendWorker(queue, consumed);
+                TendSearchWorker();
                 bool catchUpTurn = _m.CatchUpEvery > 0 && (_started + 1) % _m.CatchUpEvery == 0;
                 var catchUp = catchUpTurn ? CatchUpCandidate(queue, consumed, busy) : null;
                 var e = catchUp ?? PickNext(queue, consumed, busy);
@@ -754,11 +769,14 @@ public sealed class BatchRunner
                 {
                     // v0.4.29: a deposit assigned outside the queue (a catch-up re-search) is waited for too.
                     if (_m.Workers is not null && !WorkerQuiet()) waiting.UnionWith(AssignedToWorker().Where(a => !consumed.Contains(a)));
-                    if (waiting.Count == 0) return null;
-                    // Everything left waits on the worker's probes: look again in a while (STOP is watched meanwhile).
+                    // Decision 0115: and a whole search left to the search worker, until its quiet or assignment limit takes it back.
+                    var away = Assigned(SearchAssignedStatus);
+                    if (waiting.Count + away.Count == 0) return null;
+                    // Everything left waits on the workers: look again in a while (STOP is watched meanwhile).
                     if (DateTime.UtcNow - _waitLogged > TimeSpan.FromMinutes(30))
                     {
-                        Log($"waiting on the probe worker for {waiting.Count} deposit(s) ({Brief(waiting.Order(StringComparer.Ordinal).ToList())}); nothing else to start");
+                        if (waiting.Count > 0) Log($"waiting on the probe worker for {waiting.Count} deposit(s) ({Brief(waiting.Order(StringComparer.Ordinal).ToList())}); nothing else to start");
+                        if (away.Count > 0) Log($"waiting on the search worker for {away.Count} deposit(s) ({Brief(away.Order(StringComparer.Ordinal).ToList())}); nothing else to start");
                         _waitLogged = DateTime.UtcNow;
                     }
                     consumed.ExceptWith(waiting);
@@ -783,6 +801,8 @@ public sealed class BatchRunner
                     _waitLogged = default;
                     return (e, profile);
                 }
+                // Decision 0115: left to the search worker, not settled: this walk takes it again if it is taken back.
+                if (StatusOf(Entry(e.Accession)) == SearchAssignedStatus) consumed.Remove(e.Accession);
             }
             return null;
         }
@@ -791,7 +811,8 @@ public sealed class BatchRunner
 
     /// <summary>
     /// The screen, the probe and the whole-deposit fetch: the profile to search with, or null when settled otherwise. A
-    /// deposit the probe worker passed skips the probe (v0.4.26), after this machine's own duplicate screen.
+    /// deposit the probe worker passed skips the probe (v0.4.26), after this machine's own duplicate screen. Null too when
+    /// the search worker has room for it (decision 0115, <see cref="LeaveToSearchWorkerAsync"/>): it fetches the rest and searches.
     /// </summary>
     private async Task<Profile?> PrepareAsync(QueueEntry e, CancellationToken ct)
     {
@@ -804,6 +825,7 @@ public sealed class BatchRunner
             profile = await ScreenWorkerPassAsync(e, passed, ct).ConfigureAwait(false) ? passed : null;
         else
             profile = await (ProbeForTest ?? ProbeAsync)(e, ct).ConfigureAwait(false);
+        if (profile is not null && await LeaveToSearchWorkerAsync(e, profile, ct).ConfigureAwait(false)) return null;
         return profile is not null && await (FetchWholeForTest ?? FetchWholeAsync)(e, profile, ct).ConfigureAwait(false) ? profile : null;
     }
 
@@ -879,7 +901,9 @@ public sealed class BatchRunner
             // queue lists from CatchUpCandidate, so from 2026-10-18 no catch-up started and the queue "ran out" on
             // 2026-10-22 with 81 D39 re-searches due; only deposits no longer in the queue had been caught up.
             if (File.Exists(Path.Combine(Run(x.Accession), "04_search", "provenance.json"))) continue;
-            string settled = Settled(x.Accession);
+            var o = Entry(x.Accession);
+            if (StatusOf(o) == SearchAssignedStatus) continue;
+            string settled = Settled(x.Accession, o);
             if (settled.Length > 0) { Log($"{x.Accession} skipped: {settled} on a previous pass"); consumed.Add(x.Accession); continue; }
             if (!busy.Contains(x.Organism)) return x;
             first ??= x;
@@ -900,6 +924,7 @@ public sealed class BatchRunner
         {
             if (consumed.Contains(x.Accession) || ds[x.Accession]?["n_listed"] is not JsonValue nv || !nv.TryGetValue<int>(out int listed) || listed <= 0)
                 continue;
+            if (StatusOf(ds[x.Accession]) == SearchAssignedStatus) continue;
             string spectra = Path.Combine(Run(x.Accession), "02_fetch", "spectra");
             if (!Directory.Exists(spectra)) continue;
             // v0.4.45: a raw a calibrated stand-in replaces counts as here (PXD028799: 14 raws and 34 stand-ins of 48).
@@ -958,7 +983,8 @@ public sealed class BatchRunner
         }
         var pick = passes.OrderBy(p => busy.Contains(p.E.Organism) ? 1 : 0).ThenBy(p => p.At).ThenBy(p => p.When, StringComparer.Ordinal)
             .Select(p => p.E).FirstOrDefault();
-        if (pick is not null) Log($"{pick.Accession} taken next: the probe worker passed it, so it goes ahead of the deposits still to be probed here");
+        if (pick is not null)
+            Log($"{pick.Accession} taken next: {(Entry(pick.Accession)!["probed_by"]?.GetValue<string>() == Environment.MachineName ? "it passed its probe here" : "the probe worker passed it")}, so it goes ahead of the deposits still to be probed here");
         return pick;
     }
 
@@ -1437,9 +1463,11 @@ public sealed class BatchRunner
         var copies = _q.Publish?.Manifest is { } mfp && File.Exists(mfp) ? ManifestEntry.ExcludedCopiesOf(ManifestEntry.ReadLf(mfp), SearchKey.Accession(acc)) : null;
         foreach (string copy in copies ?? new HashSet<string>())
             Log($"{acc} duplicate screen: {copy} is excluded in the manifest as this deposit's copy, so it is not compared");
+        // Decision 0115: a deposit the search worker has counts as one being searched here does.
+        var elsewhere = SearchedElsewhere();
         var dup = DuplicateScreen.Check(acc, listing.Select(f => (f.FileName, f.FileSizeBytes)).ToList(),
-            DuplicateScreen.Index(DuplicateRoots(), searching.Count == 0 ? null : searching.Select(Run).ToArray()), copies);
-        string When(string other) => searching.Contains(other) ? "being searched now" : "already searched";
+            DuplicateScreen.Index(DuplicateRoots(), searching.Count == 0 ? null : searching.Select(Run).ToArray()).Concat(elsewhere), copies);
+        string When(string other) => searching.Contains(other) || elsewhere.Any(x => x.Accession == other) ? "being searched now" : "already searched";
         if (dup.DuplicateOf is { } original)
         {
             Log($"{acc} SCREENED OUT (excluded_duplicate): all {listing.Count} raw files (name and size) are in {original}, {When(original)}");
@@ -3170,7 +3198,10 @@ public sealed class BatchRunner
     {
         Log($"  workers  probes go to the worker behind {w.Share}: the next {w.Gap} deposit(s) are probed here, and the worker's "
             + $"window of {w.Window} is filled from the ones after them; its passes go ahead of the queue (taken back after "
-            + $"{w.QuietHours:0.#} h without its heartbeat, or {w.AssignmentHours:0.#} h on one deposit); every full search runs here");
+            + $"{w.QuietHours:0.#} h without its heartbeat, or {w.AssignmentHours:0.#} h on one deposit); "
+            + (w.SearchWindow == 0 ? "every full search runs here"
+                : $"up to {w.SearchWindow} whole search(es) at a time are left to the search worker (taken back after {w.SearchQuietHours:0.#} h without its "
+                  + $"heartbeat, or {w.SearchAssignmentHours:0.#} h on one deposit), and the rest run here"));
         string self = Provenance.RunRecord.Versions()["pxreprise"];
         try
         {
@@ -3248,8 +3279,7 @@ public sealed class BatchRunner
             bool quiet = WorkerQuiet();
             if (quiet != _workerWasQuiet)
             {
-                var (beat, state) = _share!.Heartbeat();
-                string seen = beat is { } b ? $"heartbeat {b:yyyy-MM-dd'T'HH:mm:ss'Z'}" + (state is null ? "" : $": {state}") : "no heartbeat";
+                string seen = LastSeen(_share!);
                 Log(quiet ? $"the probe worker is quiet ({seen}): deposits are probed here until it is back"
                           : $"the probe worker is alive ({seen}): probes are left to it");
                 _workerWasQuiet = quiet;
@@ -3264,18 +3294,133 @@ public sealed class BatchRunner
         }
     }
 
+    private static string LastSeen(WorkerShare share)
+    {
+        var (beat, state) = share.Heartbeat();
+        return beat is { } b ? $"heartbeat {b:yyyy-MM-dd'T'HH:mm:ss'Z'}" + (state is null ? "" : $": {state}") : "no heartbeat";
+    }
+
     /// <summary>The worker's assignments: every deposit assigned here, oldest first, written to <c>accessions\assigned.tsv</c>.</summary>
-    private void WriteAssignments()
+    private void WriteAssignments() => WriteAssignments(_share!, AssignedStatus);
+
+    private void WriteAssignments(WorkerShare share, string status)
     {
         var rows = State()["datasets"]!.AsObject()
-            .Where(kv => kv.Value?["status"]?.GetValue<string>() == AssignedStatus)
+            .Where(kv => StatusOf(kv.Value) == status)
             .Select(kv => (Acc: kv.Key, O: kv.Value!.AsObject()))
             .OrderBy(x => x.O["assigned_utc"]?.GetValue<string>() ?? "", StringComparer.Ordinal).ThenBy(x => x.Acc, StringComparer.Ordinal)
             .Select(x => new WorkerShare.Assignment(x.Acc,
                 x.O["worker_organism"]?.GetValue<string>() ?? x.O["organism"]?.GetValue<string>() ?? "human",
                 x.O["worker_attempt"]?.GetValue<int>() ?? 1, x.O["assigned_utc"]?.GetValue<string>() ?? "", x.O["title"]?.GetValue<string>() ?? ""))
             .ToList();
-        _share!.WriteAssignments(rows);
+        share.WriteAssignments(rows);
+    }
+
+    // ------------------------------------------------------------------ decision 0115: whole searches left to a search worker
+
+    private bool SearchWorkerQuiet() => _searchShare!.Quiet(TimeSpan.FromHours(_m.Workers!.SearchQuietHours), DateTime.UtcNow);
+
+    /// <summary>
+    /// Takes back the whole searches the search worker is not going to finish: all of them when it is quiet or this machine's
+    /// file assigns none any more (<c>search_window = 0</c>), and one older than <c>search_assignment_hours</c>. A deposit
+    /// taken back waits as a pass does (<see cref="ProbedByWorkerStatus"/>), so it is fetched here with no second probe. One
+    /// whose time ran out stays here (<see cref="SearchHereKey"/>); the others may be left to the worker again once it is back.
+    /// </summary>
+    internal void TendSearchWorker()
+    {
+        bool open = _searchWindow > 0;
+        var assigned = Assigned(SearchAssignedStatus);
+        // Nothing is ever written to a share that assigns no whole searches.
+        if (!open && assigned.Count == 0) return;
+        string? off = !open ? "this machine's file assigns no whole searches" : SearchWorkerQuiet() ? "the search worker is quiet" : null;
+        if (open && (off ?? "") != _searchWorkerOff)
+        {
+            Log(off is null ? $"the search worker is alive ({LastSeen(_searchShare!)}): whole searches are left to it"
+                            : $"the search worker is quiet ({LastSeen(_searchShare!)}): every full search runs here until it is back");
+            _searchWorkerOff = off ?? "";
+        }
+        foreach (string acc in assigned)
+        {
+            var since = DateTime.Parse(Entry(acc)!["assigned_utc"]!.GetValue<string>(), CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal);
+            bool late = open && DateTime.UtcNow - since > TimeSpan.FromHours(_m.Workers!.SearchAssignmentHours);
+            string? why = late ? $"its assignment is older than {_m.Workers!.SearchAssignmentHours:0.#} h and no search came back" : off;
+            if (why is null) continue;
+            Log($"{acc} taken back from the search worker ({why}): fetched and searched here");
+            Record(acc, ("status", ProbedByWorkerStatus), ("detail", why));
+            if (late) Record(acc, (SearchHereKey, why));
+        }
+        TryWriteSearchAssignments();
+    }
+
+    private void TryWriteSearchAssignments()
+    {
+        if (_searchShare is null) return;
+        try { WriteAssignments(_searchShare, SearchAssignedStatus); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Log($"workers: whole-search assignments not written ({ex.Message}); written again at the next look");
+        }
+    }
+
+    /// <summary>
+    /// Leaves a deposit that passed its probe to the search worker, when it is alive on this driver's release and question and
+    /// has room in <c>search_window</c>: the worker fetches the deposit whole and searches it. Its facts go to the share
+    /// before its row in <c>search\assigned.tsv</c>, so the worker never meets one without the other. False, so fetched and
+    /// searched here: no room, a DIA profile (its delivery is not built), a deposit with more raw files here than its probe
+    /// read (downloaded already, or partly), one taken back for its time (<see cref="SearchHereKey"/>), and any deposit while
+    /// STOP drains.
+    /// </summary>
+    private async Task<bool> LeaveToSearchWorkerAsync(QueueEntry e, Profile profile, CancellationToken ct)
+    {
+        string acc = e.Accession;
+        if (Assigned(SearchAssignedStatus).Count >= _searchWindow || SearchWorkerQuiet() || Search.DiaSearch.IsDia(profile) || File.Exists(StopFile)) return false;
+        var o = Entry(acc)!;
+        if (o[SearchHereKey] is not null || DownloadedBeyondProbe(acc)) return false;
+        int attempt = (o["worker_attempt"]?.GetValue<int>() ?? 0) + 1;
+        var raws = new JsonObject();
+        try
+        {
+            // A worker on another build or question is about to be switched: its search would come back refused, hours later.
+            string self = Provenance.RunRecord.Versions()["pxreprise"];
+            if (_searchShare!.ReadCurrent()?.Pxreprise != self || _searchShare.QuestionIdentity() != _questionIdentity)
+            {
+                Log($"{acc} not left to the search worker: the share's release or question is not this driver's (`pxreprise worker release` publishes this build); searched here");
+                return false;
+            }
+            // The whole deposit's raw files, which never come here: what the duplicate screen compares the next deposits with.
+            foreach (var f in (await _files.ListFilesAsync(acc, ct).ConfigureAwait(false)).Where(f => f.FileName.EndsWith(".raw", StringComparison.OrdinalIgnoreCase)
+                         && (_q.ExceptionFor(acc) is not { SelectsFiles: true } x || x.Keeps(f.FileName))))
+                raws[f.FileName] = f.FileSizeBytes;
+            var facts = new JsonObject { ["profile"] = profile.Key };
+            foreach (string key in SearchFactKeys) facts[key] = o[key]?.DeepClone();
+            facts[RouteClassesKey] = new JsonArray(LibraryRouteClasses(acc).Select(c => (JsonNode?)c).ToArray());
+            _searchShare.WriteAssignmentFacts(acc, facts);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or UsageException || Envelope.IsUnavailable(ex) || FetchStage.IsTransient(ex))
+        {
+            Log($"{acc} not left to the search worker ({ex.GetType().Name}: {ex.Message}); searched here");
+            return false;
+        }
+        Record(acc, ("status", SearchAssignedStatus), ("title", e.Title), ("organism", e.Organism), ("worker_organism", e.QueuedOrganism ?? e.Organism),
+            ("profile", profile.Key), ("probed_by", o["probed_by"]?.DeepClone() ?? Environment.MachineName), ("worker_attempt", attempt),
+            ("search_worker_raws", raws), ("assigned_utc", DateTime.UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", CultureInfo.InvariantCulture)));
+        Log($"{acc} ASSIGNED to the search worker (attempt {attempt}, {profile.Key}): fetched whole and searched there");
+        TryWriteSearchAssignments();
+        return true;
+    }
+
+    /// <summary>The deposits the search worker has, by the raw files they were assigned with, for the duplicate screen.</summary>
+    private List<DuplicateScreen.Searched> SearchedElsewhere() => State()["datasets"]!.AsObject()
+        .Where(kv => StatusOf(kv.Value) == SearchAssignedStatus)
+        .Select(kv => new DuplicateScreen.Searched(kv.Key, kv.Value!["search_worker_raws"]!.AsObject().Select(f => (f.Key, f.Value!.GetValue<long>())).ToHashSet())).ToList();
+
+    /// <summary>True when raw files beyond the ones the deposit's probe read are here: fetching them all again elsewhere costs more.</summary>
+    private bool DownloadedBeyondProbe(string acc)
+    {
+        string spectra = Path.Combine(Run(acc), "02_fetch", "spectra");
+        if (!Directory.Exists(spectra) || WorkerProbeQc(acc) is not { } probe) return false;
+        return Directory.EnumerateFiles(spectra, "*.raw").Select(f => Path.GetFileName(f)).Concat(Search.CalibratedStandIns.In(spectra).Select(s => s.RawName))
+            .Any(n => !probe.ContainsKey(n));
     }
 
     /// <summary>Where a deposit this machine's walk reaches goes: probed here, or left to the worker it is assigned to.</summary>
@@ -3310,8 +3455,10 @@ public sealed class BatchRunner
     }
 
     /// <summary>The deposits assigned to the worker now.</summary>
-    private List<string> AssignedToWorker() => State()["datasets"]!.AsObject()
-        .Where(kv => kv.Value?["status"]?.GetValue<string>() == AssignedStatus).Select(kv => kv.Key).ToList();
+    private List<string> AssignedToWorker() => Assigned(AssignedStatus);
+
+    private List<string> Assigned(string status) => State()["datasets"]!.AsObject()
+        .Where(kv => StatusOf(kv.Value) == status).Select(kv => kv.Key).ToList();
 
     /// <summary>
     /// v0.4.29 (the maintainer, 2026-10-20: "let's have a bigger gap between the sets the worker is probing and the sets this box
@@ -3354,7 +3501,7 @@ public sealed class BatchRunner
             if (File.Exists(Path.Combine(Run(x.Accession), "04_search", "provenance.json")) || Settled(x.Accession, o).Length > 0) continue;
             string? s = o?["status"]?.GetValue<string>();
             if (s is AssignedStatus or ProbedByWorkerStatus or WorkerFallbackStatus or "fetched" or "searching" or "search_interrupted" or "fetch_paused_disk") continue;
-            if (o?["probed_by"] is not null) continue;
+            if (o?["probed_by"] is not null || s == SearchAssignedStatus) continue;
             string spectra = Path.Combine(Run(x.Accession), "02_fetch", "spectra");
             if (Directory.Exists(spectra) && Directory.EnumerateFiles(spectra, "*.raw").Any()) continue;
             yield return (x, false);
