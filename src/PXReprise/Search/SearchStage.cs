@@ -728,7 +728,7 @@ public static class SearchStage
                     {
                         // Decision 0092: MetaMorpheus only read the chain. This search's spectra are added here, by its own
                         // rule, into the file it would have written, and registered from it as any library is.
-                        string filter = LibraryFromPsms.FilterColumnNamed(MetaMorpheusResults.FilterNamed(File.ReadLines(Path.Combine(sd, "results.txt"))));
+                        string filter = LibraryFromPsms.FilterColumnOf(File.ReadAllLines(Path.Combine(sd, "results.txt")));
                         string name = (lib.Mode == "write" ? "SpectralLibrary_" : "updateSpectralLibrary_")
                             + DateTime.UtcNow.ToString("yyyy-MM-dd-HH-mm-ss", CultureInfo.InvariantCulture) + ".msp";
                         var built = LibraryFromPsms.Write(Path.Combine(sd, "AllPSMs.psmtsv"), filter, lib.LibraryIn, Path.Combine(sd, name));

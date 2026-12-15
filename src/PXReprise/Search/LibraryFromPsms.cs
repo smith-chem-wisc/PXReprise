@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using System.Text.RegularExpressions;
 using Chemistry;
 using Omics.SpectrumMatch;
 using Readers;
@@ -28,7 +29,7 @@ namespace PXReprise.Search;
 /// are. (mzLib's <c>PsmFromTsv.ToLibrarySpectrum</c> differs on both: the measured precursor m/z, and intensities over
 /// their sum.) The table is read line by line: an ion-trap deposit's can exceed 7 GB.
 /// </summary>
-public static class LibraryFromPsms
+public static partial class LibraryFromPsms
 {
     /// <summary>What a build read and wrote.</summary>
     public sealed record Result(int PsmsPassing, int Precursors, int ParentKept, int Replaced, int Added, string Path)
@@ -45,6 +46,16 @@ public static class LibraryFromPsms
         "q-value" or null => SpectrumMatchFromTsvHeader.QValue,
         _ => throw new SearchSetupException($"results.txt names the filter '{named}', which has no PSM-table column"),
     };
+
+    /// <summary>
+    /// The PSM table's column for the filter a search's results.txt names. Refused when PEP was not trained for some of
+    /// its PSMs: MetaMorpheus judged those by their q-value notch, and the table does not say which they are.
+    /// </summary>
+    public static string FilterColumnOf(IReadOnlyList<string> resultsLines) =>
+        MetaMorpheusResults.PepTrained(resultsLines)?.ToJsonString() is null or "true"
+            ? FilterColumnNamed(MetaMorpheusResults.FilterNamed(resultsLines))
+            : throw new SearchSetupException("no library can be built from this search's PSMs: PEP was not trained for all of them (results.txt), so "
+                + "MetaMorpheus judged some by the q-value notch, and the PSM table does not say which");
 
     /// <summary>The PSM table's column for each identification filter MetaMorpheus names (D82).</summary>
     public static string FilterColumn(string identificationFilter) => identificationFilter switch
@@ -129,6 +140,23 @@ public static class LibraryFromPsms
             if (!lines.TryGetValue(key, out var have) || score > have.Score) lines[key] = (score, line);
         }
         var split = new[] { '\t' };
-        return lines.ToDictionary(kv => kv.Key, kv => new PsmFromTsv(kv.Value.Line, split, parsed));
+        return lines.ToDictionary(kv => kv.Key, kv => new PsmFromTsv(WithoutLossLabels(kv.Value.Line, names), split, parsed));
+    }
+
+    [GeneratedRegex(@"\((\w+)-[\d.]+\)")]
+    private static partial Regex LossLabel();
+
+    /// <summary>
+    /// The row with its neutral losses left out of the two columns mzLib reads a value from, "(y11-97.98)+1:2094" becoming
+    /// "y11+1:2094". mzLib 1.0.601 takes such a label's third number for the value, which is the charge, so the ion's
+    /// intensity in a library was 1 or 2. The loss itself is read from the m/z column, which stays as written. mzLib #1644
+    /// reads the value after the colon, and gives the same with or without this.
+    /// </summary>
+    private static string WithoutLossLabels(string line, string[] names)
+    {
+        var c = line.Split('\t');
+        foreach (string column in new[] { SpectrumMatchFromTsvHeader.MatchedIonIntensities, SpectrumMatchFromTsvHeader.MatchedIonMassDiffDa })
+            if (Array.IndexOf(names, column) is >= 0 and int i) c[i] = LossLabel().Replace(c[i], "$1");
+        return string.Join('\t', c);
     }
 }
