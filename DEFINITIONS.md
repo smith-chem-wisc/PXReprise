@@ -181,9 +181,48 @@ never per run. A group seen in several runs counts in each. It replaces `aging:D
 line `<file> - Target protein groups with q-value <= 0.01` (the whole search's groups re-scored and re-FDR'd on the file's
 PSMs alone), with a different meaning. The QC payload uses this rule.
 
-**The filter of all three.** v1 uses today's rule: q-value and notch q-value at 0.01. When PXReprise's D36 filter (PEP
-q-value first, else notch q-value, else q-value) enters the pipeline (G30), it arrives as v2 of each, and data keep the
-version that produced them.
+**The filter of all three.** v1 uses the rule of MetaMorpheus up to 1.1.14: q-value and notch q-value at 0.01. A search
+whose `results.txt` names its own filter uses v2 of each (below). Data keep the version that produced them.
+
+## pxreprise:DEF-PSM-1PCT-RUN v2
+
+**Grain:** run. **For searches by MetaMorpheus 1.1.15 or later;** an earlier search keeps v1.
+
+The run's share of the whole search's 1% target PSMs under the search's own identification filter
+(`pxreprise:DEF-PSM-1PCT v2`). It counts the rows of the whole search's `AllPSMs.psmtsv` whose `File Name` is the run,
+whose `Decoy/Contaminant/Target` is exactly `T`, and whose filter value is `<= 0.01`:
+
+| the filter `results.txt` names | the value |
+|---|---|
+| `pep q-value` | `PEP_QValue` |
+| `q-value notch` | `QValue Notch` |
+| `q-value` | `QValue` |
+
+- **A notch-ambiguous PSM counts,** as MetaMorpheus counts it. A metric that reads the notch leaves it out, because no
+  single notch is known for it: the share of PSMs with a precursor offset (`notch_frac`), and the precursor and fragment
+  mass errors.
+- **The run counts sum to the dataset's.** Under `pep q-value` the rows gave exactly the number MetaMorpheus printed on
+  PXD053698 (208,222) and PXD054205-phospho (83,099), both 1.1.16.
+- **Where PEP was not trained for some PSMs,** `results.txt` says so (`PEP filtering was requested, but ...`), and
+  MetaMorpheus judges those by the notch q-value. The table does not mark them, so a row counts by its `PEP_QValue` where
+  that is a probability and by its `QValue Notch` where it is not. The sum can then differ slightly from the printed
+  number. Where the search trained no PEP at all, every row counts by its `QValue Notch`.
+- **Two runs are compared only under one filter,** as two datasets are.
+
+## pxreprise:DEF-PEPTIDE-1PCT-RUN v2
+
+**Grain:** run. **For searches by MetaMorpheus 1.1.15 or later.**
+
+v1's rule, with the search's own filter at both steps: the peptides of `pxreprise:DEF-PEPTIDE-1PCT v2` (the target rows of
+`AllPeptides.psmtsv` whose filter value is `<= 0.01`) that at least one of the run's PSMs in `pxreprise:DEF-PSM-1PCT-RUN v2`
+supports.
+
+## pxreprise:DEF-PROTEINGROUP-1PCT-RUN v2
+
+**Grain:** run. **For searches by MetaMorpheus 1.1.15 or later.**
+
+v1's rule, with the run's PSMs from `pxreprise:DEF-PSM-1PCT-RUN v2`. The whole search's protein groups are chosen as in v1:
+`Protein QValue <= 0.01` and not decoy.
 
 ## pxreprise:DEF-PROTEINGROUP-1PCT-MSMS v1
 
