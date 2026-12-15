@@ -243,12 +243,24 @@ public static class QcPayloadBuilder
         return o;
     }
 
+    // PXR-C16: since 1.1.15 MetaMorpheus names the search's identification filter here ("pep q-value", "q-value notch").
     private static readonly (string Key, Regex Re)[] DatasetLines =
     {
-        ("dataset_psms", new Regex(@"^All target PSMs with q-value <= 0\.01: (\d+)", RegexOptions.Multiline)),
-        ("dataset_peptides", new Regex(@"^All target peptides with q-value <= 0\.01: (\d+)", RegexOptions.Multiline)),
-        ("dataset_protein_groups", new Regex(@"^All target protein groups with q-value <= 0\.01[^:]*: (\d+)", RegexOptions.Multiline)),
+        ("dataset_psms", new Regex(@"^All target PSMs with (?:pep q-value|q-value notch|q-value) <= 0\.01: (\d+)", RegexOptions.Multiline)),
+        ("dataset_peptides", new Regex(@"^All target peptides with (?:pep q-value|q-value notch|q-value) <= 0\.01: (\d+)", RegexOptions.Multiline)),
+        ("dataset_protein_groups", new Regex(@"^All target protein groups with (?:pep q-value|q-value notch|q-value) <= 0\.01[^:]*: (\d+)", RegexOptions.Multiline)),
     };
+
+    /// <summary>The definitions of the whole-search counts of a search that names its own identification filter
+    /// (MetaMorpheus 1.1.15 and later): PXReprise's v2, in place of aging's v1, which describes the q-value and the notch
+    /// together. Which of the two a search's counts are is <see cref="SearchSummary"/>'s rule (PXR-R80).</summary>
+    private static void NameDatasetCountsByFilter(JsonObject definitions, string results, string? metamorpheusRelease)
+    {
+        if (SearchSummary.Read(results, metamorpheusRelease) is not { Filter: not null, Psms1Pct: null }) return;
+        definitions["dataset_psms"] = Def("pxreprise:DEF-PSM-1PCT", "v2", "PXReprise DEFINITIONS.md");
+        definitions["dataset_peptides"] = Def("pxreprise:DEF-PEPTIDE-1PCT", "v2", "PXReprise DEFINITIONS.md");
+        definitions["dataset_protein_groups"] = Def("pxreprise:DEF-PROTEINGROUP-1PCT", "v2", "PXReprise DEFINITIONS.md");
+    }
 
     /// <summary>The whole-search counts: results.txt's SUMMARY lines. An absent line gives no key, not a zero.</summary>
     public static JsonObject ParseDatasetCounts(string path)
@@ -770,12 +782,14 @@ public static class QcPayloadBuilder
         // Valid under /1 and /2. Written with /2 only, so a /1 payload stays the proven port of aging's builder.
         if (v2 && SearchDatabases(searchProvenance) is { Count: > 0 } dbs) dataset["search_databases"] = dbs;
         dataset["notes"] = notes;
+        var definitions = Definitions(schema);
+        NameDatasetCountsByFilter(definitions, results, metamorpheusVersion);
         var payload = new JsonObject
         {
             ["schema"] = schema,
             ["dataset"] = dataset,
             ["files"] = files,
-            ["definitions"] = Definitions(schema),
+            ["definitions"] = definitions,
             ["dataset_metrics"] = dm,
         };
         return new QcPayloadResult(payload, files.Count, pg.Quantified);

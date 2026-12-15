@@ -126,6 +126,22 @@ public class QcPayloadTests
         return (Path.Combine(root, "04_search"), qc);
     }
 
+    // PXR-C16 (qc 030): MetaMorpheus 1.1.16 names the search's filter on its count lines, and all 87 payloads of its searches
+    // had no whole-search counts: an unread line gives no key, so nothing failed. The first case is PXD053698's lines; the others are the same counts in the other wordings.
+    [TestCase("MetaMorpheus: version 1.1.16\r\n\r\nAll target PSMs with pep q-value <= 0.01: 208222\r\nAll target peptides with pep q-value <= 0.01: 15576\r\nAll target protein groups with pep q-value <= 0.01 (1% FDR): 1959\r\n", "pxreprise:", "v2")]
+    [TestCase("All target PSMs with q-value notch <= 0.01: 208222\r\nAll target peptides with q-value notch <= 0.01: 15576\r\nAll target protein groups with q-value notch <= 0.01 (1% FDR): 1959\r\n", "pxreprise:", "v2")]
+    [TestCase("All target PSMs with q-value <= 0.01: 208222\r\nAll target peptides with q-value <= 0.01: 15576\r\nAll target protein groups with q-value <= 0.01 (1% FDR): 1959\r\n\r\n\tPSMs with q-value <= 0.01: 7\r\n", "pxreprise:", "v2")]
+    [TestCase("All target PSMs with q-value <= 0.01: 208222\r\nAll target peptides with q-value <= 0.01: 15576\r\nAll target protein groups with q-value <= 0.01 (1% FDR): 1959\r\n\r\n\tPSMs within 1% FDR: 7\r\n", "aging:", "v1")]
+    public void TheWholeSearchCountsAreReadUnderTheFilterTheSearchNames(string results, string owner, string version)
+    {
+        var (search, qc) = MiniRun(spectralCounts: true);
+        File.WriteAllText(Path.Combine(search, "mm", "Task3SearchTask", "results.txt"), results);
+        var payload = QcPayloadBuilder.Build(search, qc, "PXD000001", "2026-09-28/PXD000001", "1.1.16", QcBins.Vendored()).Payload;
+        Assert.That(new[] { "dataset_psms", "dataset_peptides", "dataset_protein_groups" }.Select(k => (int)payload["dataset_metrics"]![k]!), Is.EqualTo(new[] { 208222, 15576, 1959 }));
+        Assert.That(new[] { "dataset_psms", "dataset_peptides", "dataset_protein_groups" }.Select(k => $"{payload["definitions"]![k]!["id"]} {payload["definitions"]![k]!["version"]}"),
+            Is.EqualTo(new[] { $"{owner}DEF-PSM-1PCT {version}", $"{owner}DEF-PEPTIDE-1PCT {version}", $"{owner}DEF-PROTEINGROUP-1PCT {version}" }));
+    }
+
     [Test]
     public void BuildsTheContractsShapeFromASmallSearch()
     {
