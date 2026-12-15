@@ -321,6 +321,9 @@ store that is 85 database files and about 330 searches, and aging's publish alre
   - **A damaged package, or one from another release,** is assigned again, three times at most. A failed search or a QC refusal
     is recorded as if it had happened here.
   - A batch that stops half-way through taking one in goes on at its next start.
+- **Fixed: a program reading `state.json`, `batch.log` or the manifest at the wrong moment could end the batch,** and the searches
+  under way with it. Windows refuses a write to a file that another program has open, and the driver took the refusal as fatal.
+  It now tries again for up to 30 s. A log line still refused then goes to stderr only.
 - **Fixed: a search worker could not delete its copy of a delivered deposit,** since a search's written SDRF is read-only and
   Windows refuses to delete a folder that holds one.
 - **aging's study layer 0.8.0** (aging DATAREPO-92, -104, -106; `DEF-AGE-EFFECT v4`, `-META v1.7`, `DEF-LIFE-COURSE v1`). See
