@@ -37,7 +37,9 @@ pin cannot read stops the driver.
 study bundle of another layer. No stored bundle id moves and nothing is re-ingested: the build serves 0.0.17 and 0.0.18
 bundles as written. The first publish derives every deposit's catalog rows once, since the catalog format moves to 19; a
 deposit ingested or re-ingested on this release gets a new bundle id (schema 0.0.19, `cs-1.7.0`). An instance that
-runs ptmQtl's engines runs `ptmqtl.site_pairs` and `ptmqtl.pool_pairs` again (`DEF-PTM-PAIR v4`, below).
+runs ptmQtl's engines runs `ptmqtl.site_pairs` and `ptmqtl.pool_pairs` again (`DEF-PTM-PAIR v4`, below). An instance
+that runs go's three engines runs them again over every dataset, since go's rows are now labelled v2 (below); on aging's
+store that is 85 database files and about 330 searches, and aging's publish already runs them before each build.
 
 - **GPTMD looks for ubiquitin's GG only where the protease leaves it: `label-free-dda@18`**
   ([decision 0110](docs/decisions/0110-protease-remnants-go-to-gptmd-by-protease.md)). Earlier versions offered GPTMD the
@@ -73,6 +75,15 @@ runs ptmQtl's engines runs `ptmqtl.site_pairs` and `ptmqtl.pool_pairs` again (`D
   stage is replaced, 1.1.0 and earlier refuse to build that store.**
 - **The catalog's descriptions fit statistics split by tissue and mzLib's coming `diff-1.2`.** `differential_results` says
   that each `stratum` has its own rows, and that rows of two `method_version`s are never ranked or pooled together.
+- **go's rows are labelled v2** (go 021, PXR-G16). Every release since PXReprise 1.0.0 builds on an mzLib from 1.0.598,
+  which computes `go:DEF-ACCESSION-GO-ANNOTATION v2` and `go:DEF-GROUP-GO-ANNOTATION v2` (go D39: an entrapment entry
+  carries no GO unless it comes from a foreign proteome), but go's three engines stamped their artefacts v1. They now
+  write under v2, and the catalog's table descriptions say so. No row changes on a store whose databases give no
+  entrapment entry GO; go knows of none in aging's. A definition is part of an artefact's id, so each engine writes its artefacts
+  again. Where one input has an artefact under v2 and another under an earlier definition, the build serves the v2 one
+  and names the other in its `engine-coverage` note, so nothing has to be moved out of the store by hand. Two under
+  definitions that are not this release's are still refused. The tests read go's fixture v2 (`go-view-v2-aad4426b`),
+  whole and with its database split into two files, an isoform file apart from its entries as in aging's searches.
 - **A corrected TMT SDRF may leave some channels' factor unknown** (`differential --sdrf`; PXR-T41, QuantProject 221).
   mzLib refused the whole design when any study channel's condition factor read `not available`, so PXD005953,
   PXD017786 and PXD032900-tmt could not be analysed. The stage now reads the SDRF with mzLib's

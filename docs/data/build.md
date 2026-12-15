@@ -271,10 +271,12 @@ each served search, `build` joins each member of its non-decoy `protein_groups` 
 takes (`go_group_members.annotated_as`), the entry to its direct terms over every database file the search read, and
 each direct term through `go_closure`, then expands each CC term over the members that carry it, with that member's own
 `inherited`, `propagated` and evidence and the group's `q_value`, `n_members` and `n_with`. That is go's definition
-`go:DEF-GROUP-GO-ANNOTATION v1`, computed from the stored tables (go's DEFINITIONS.md), so its rows and its id are
-unchanged: `build` reproduces go's own fixture (`go-view-v1-a83d1c63`) row for row, and `go.annotate_groups`' rows for a
-search. An isoform with no GO of its own takes its entry's terms (go D37) even when the two are in different database
-files, through `go_accession_terms.isoform_of`. `protein_group` is the group's accessions `|`-joined in the bundle's
+`go:DEF-GROUP-GO-ANNOTATION v2` (v1 up to mzLib 1.0.597), computed from the stored tables (go's DEFINITIONS.md), so its
+rows and its id are go's: `build` reproduces go's own fixture (`go-view-v2-aad4426b`) row for row, whole and with its
+database split into two files, and `go.annotate_groups`' rows for a search. An isoform with no GO of its own takes its
+entry's terms (go D37) even when the two are in different database files, through `go_accession_terms.isoform_of`. When
+one input has artefacts under this release's definition and an earlier one, the build serves this release's and names
+the other in its `engine-coverage` note. `protein_group` is the group's accessions `|`-joined in the bundle's
 order. `organelle_term_categories` holds, per dataset, the map's rows for every term the search's groups carry, and
 `annotation_sources` one row per search, which every one of its rows cites. `go_group_status` gives every group go's
 status, so a group with no localization says why, and go's five header counters (D26) are counts there at

@@ -227,8 +227,9 @@ public class GoEngineTests
     [Test]
     public void TheCliRunsUnderGosDefinitionsAndRefusesTheRetiredEngine()
     {
-        Assert.That(GoReferenceEngines.AccessionDefinitionId, Is.EqualTo("go:DEF-ACCESSION-GO-ANNOTATION v1"));
-        Assert.That(GoReferenceEngines.CategoryDefinitionId, Is.EqualTo("go:DEF-GROUP-GO-ANNOTATION v1"));
+        // v2 from mzLib 1.0.598 (go D39, go 021), which every PXReprise release builds on.
+        Assert.That(GoReferenceEngines.AccessionDefinitionId, Is.EqualTo("go:DEF-ACCESSION-GO-ANNOTATION v2"));
+        Assert.That(GoReferenceEngines.CategoryDefinitionId, Is.EqualTo("go:DEF-GROUP-GO-ANNOTATION v2"));
         Assert.That(EngineRunner.Engines, Does.Not.Contain("go.annotate_groups"));
         IngestWithGo();
         Assert.That(() => RunCommand.Run(["go.annotate_groups", "PXD999999", "--store", Store]),
@@ -473,6 +474,36 @@ public class GoEngineTests
         GoReferenceEngines.CategorizeTermsRun(Store, OntologyAndMap, FakeDefinition + " v2", StandInInstall);
         Assert.That(() => CatalogBuilder.SelectArtefacts(Store, Bundles()),
             Throws.TypeOf<CatalogException>().With.Message.Contains("go.categorize_terms: 2 artefacts").And.Message.Contains("GO-D9"));
+    }
+
+    /// <summary>A store that holds each engine's artefact under an earlier definition and again under this release's, as
+    /// aging's does after the first publish on a release that relabels go's rows: this release's are served, the others
+    /// named, and the build needs no hand step.</summary>
+    [Test]
+    public void AnArtefactUnderAnotherDefinitionGivesWayToOneUnderThisReleasesAndIsNamed()
+    {
+        var bundle = IngestWithGo();
+        var earlier = RunAll(bundle);
+        var ontology = GoReferenceEngines.CategorizeTermsRun(Store, OntologyAndMap, GoReferenceEngines.CategoryDefinitionId, StandInInstall).Written.Single();
+        var database = GoReferenceEngines.AnnotateDatabasesRun(Store, [bundle], OntologyOnly, GoReferenceEngines.AccessionDefinitionId, StandInInstall).Written.Single();
+        var members = GoReferenceEngines.ResolveMembersRun(Store, [bundle], NoInputs, GoReferenceEngines.MemberDefinitionId, StandInInstall).Written.Single();
+        var built = Build(Path.Combine(_root, "catalog.duckdb"));
+        string Detail(string check) => built.Checks.Single(c => c.Name.StartsWith(check, StringComparison.Ordinal)).Detail!;
+        Assert.Multiple(() =>
+        {
+            Assert.That(built.FailedChecks, Is.Empty);
+            Assert.That(Rows(built.Path, "SELECT engine, artefact_id FROM catalog_engine_artefacts WHERE engine LIKE 'go.%' ORDER BY 1"), Is.EqualTo(new[]
+            {
+                $"go.annotate_databases|{database.ArtefactId}", $"go.categorize_terms|{ontology.ArtefactId}", $"go.resolve_members|{members.ArtefactId}",
+            }));
+            Assert.That(Detail("go.categorize_terms ("), Is.EqualTo(
+                $"skipped, another definition than go:DEF-GROUP-GO-ANNOTATION v2: go.categorize_terms/{earlier.Ontology.ArtefactId} ({FakeDefinition})"));
+            Assert.That(Detail("go.annotate_databases coverage"), Is.EqualTo(
+                $"skipped, another definition than go:DEF-ACCESSION-GO-ANNOTATION v2: go.annotate_databases/{earlier.Database.ArtefactId} ({FakeDefinition})"));
+            Assert.That(Detail("go.resolve_members coverage"), Is.EqualTo(
+                $"skipped, another definition than go:DEF-ACCESSION-GO-ANNOTATION v2: go.resolve_members/{earlier.Members.ArtefactId} ({FakeDefinition})"));
+            Assert.That(Rows(built.Path, "SELECT count(*) FROM protein_localizations").Single(), Is.Not.EqualTo("0"), "GO is served");
+        });
     }
 
     [Test]
