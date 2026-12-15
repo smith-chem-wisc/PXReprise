@@ -67,7 +67,9 @@ public class SearchAssignmentTests
 
     private static async Task Until(Func<bool> condition, CancellationToken ct)
     {
-        while (!condition())
+        // A file read while the other side replaces it is refused on Windows: not yet.
+        bool Met() { try { return condition(); } catch (IOException) { return false; } }
+        while (!Met())
         {
             ct.ThrowIfCancellationRequested();
             await Task.Delay(20, ct);

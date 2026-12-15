@@ -718,26 +718,15 @@ public static class SearchStage
                     // v0.4.32 (the maintainer, 2026-10-27): every new version is cleaned, judged against
                     // this search's own target databases and the modifications it could name. v0.4.34:
                     // the blocked-C-terminus rule is off for a search that respected cleavage-blocking modifications.
-                    var cleaning = LibraryCleaning.For(
-                        Directory.EnumerateFiles(Path.Combine(Path.GetDirectoryName(cmd)!, "Mods"), "*.txt")
-                            .Concat(p.CustomModifications is { } custom ? new[] { p.ListPath(custom) } : Array.Empty<string>()),
-                        new[] { proteome }.Concat(extras),
-                        blockedCTerm: !p.SearchRespectsCleavageBlocking);
+                    var cleaning = LibraryCleaning.For(p, cmd, new[] { proteome }.Concat(extras));
                     var route = r.LibraryRouteClasses is { Count: > 0 } rc ? rc : null;
                     if (ionTrapLibrary)
                     {
                         // Decision 0092: MetaMorpheus only read the chain. This search's spectra are added here, by its own
                         // rule, into the file it would have written, and registered from it as any library is.
-                        string filter = LibraryFromPsms.FilterColumnOf(File.ReadAllLines(Path.Combine(sd, "results.txt")));
-                        string name = (lib.Mode == "write" ? "SpectralLibrary_" : "updateSpectralLibrary_")
-                            + DateTime.UtcNow.ToString("yyyy-MM-dd-HH-mm-ss", CultureInfo.InvariantCulture) + ".msp";
-                        var built = LibraryFromPsms.Write(Path.Combine(sd, "AllPSMs.psmtsv"), filter, lib.LibraryIn, Path.Combine(sd, name));
-                        libRec["built_from_psms"] = new JsonObject
-                        {
-                            ["filter_column"] = filter, ["psms_passing"] = built.PsmsPassing, ["precursors"] = built.Precursors,
-                            ["parent_kept"] = built.ParentKept, ["replaced"] = built.Replaced, ["added"] = built.Added,
-                        };
-                        prov.Note($"spectral library {lib.Organism}: built by PXReprise from this search's PSMs ({built.PsmsPassing:N0} passing {filter} <= 0.01; {built.Added:N0} added, {built.Replaced:N0} replaced), because MetaMorpheus cannot write or update a library for low-resolution MS2 (decision 0092)");
+                        var built = LibraryFromPsms.BuildNext(lib, sd).Record;
+                        libRec["built_from_psms"] = built;
+                        prov.Note($"spectral library {lib.Organism}: built by PXReprise from this search's PSMs ({(int)built["psms_passing"]!:N0} passing {built["filter_column"]} <= 0.01; {(int)built["added"]!:N0} added, {(int)built["replaced"]!:N0} replaced), because MetaMorpheus cannot write or update a library for low-resolution MS2 (decision 0092)");
                     }
                     var written = SpectralLibrary.Register(lib, sd, $"{r.RunDate}/{r.Accession}".Trim('/'), r.Accession ?? "", release, cleaning, route, libraryCloud);
                     // A copy: the registry's own node already has a parent there.

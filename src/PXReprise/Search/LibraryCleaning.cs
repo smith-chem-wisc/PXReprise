@@ -49,6 +49,14 @@ public sealed class LibraryCleaning
         _blockedCTerm = blockedCTerm;
     }
 
+    /// <summary>The rules for a search under <paramref name="profile"/> of <paramref name="databases"/> by the MetaMorpheus at
+    /// <paramref name="cmd"/>: the modifications it could name, and the blocked-C-terminus rule only where the search did
+    /// not respect cleavage-blocking modifications itself (v0.4.34).</summary>
+    public static LibraryCleaning For(Config.Profile profile, string cmd, IEnumerable<string> databases) => For(
+        Directory.EnumerateFiles(Path.Combine(Path.GetDirectoryName(cmd)!, "Mods"), "*.txt")
+            .Concat(profile.CustomModifications is { } custom ? new[] { profile.ListPath(custom) } : Array.Empty<string>()),
+        databases, blockedCTerm: !profile.SearchRespectsCleavageBlocking);
+
     /// <summary>
     /// The rules for one organism: the modifications a full sequence may name ("Type:IdWithMotif"; mzLib's own first, then
     /// <paramref name="modFiles"/>, the MetaMorpheus Mods files and the profile's custom file), and the organism's target

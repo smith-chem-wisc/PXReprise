@@ -310,8 +310,17 @@ store that is 85 database files and about 330 searches, and aging's publish alre
   meanwhile, and a copy of it deposited under another accession is still screened out. It is taken back, and searched here
   with no second probe, when the worker is quiet (`search_quiet_hours`) or the assignment is too old
   (`search_assignment_hours`; not assigned again). DIA deposits, deposits already downloaded, and everything while STOP
-  drains stay here. `search_window` is 0 by default, and then nothing changes. **Leave it at 0 for now:** this build does not
-  yet take a finished search back in.
+  drains stay here. `search_window` is 0 by default, and then nothing changes.
+- **The controller takes a returned search in** ([decision 0115](docs/decisions/0115-a-search-worker-reads-a-frozen-library.md)).
+  A finished search from the search worker is checked, moved here, and finished and delivered as one run here.
+  - **Its paths become this machine's.** Every database the search read, and its library, must be here with the same bytes, or
+    the deposit is searched here instead. The worker's own record is kept.
+  - **Its library version is built here,** from the search's PSMs, onto the chain's current version (one chain, one writer).
+  - **A damaged package, or one from another release,** is assigned again, three times at most. A failed search or a QC refusal
+    is recorded as if it had happened here.
+  - A batch that stops half-way through taking one in goes on at its next start.
+- **Fixed: a search worker could not delete its copy of a delivered deposit,** since a search's written SDRF is read-only and
+  Windows refuses to delete a folder that holds one.
 - **aging's study layer 0.8.0** (aging DATAREPO-92, -104, -106; `DEF-AGE-EFFECT v4`, `-META v1.7`, `DEF-LIFE-COURSE v1`). See
   [study.md](docs/data/study.md).
   - A deposit's old-against-young difference is an age effect of its own kind (`effect_kind = stage_contrast`), beside the

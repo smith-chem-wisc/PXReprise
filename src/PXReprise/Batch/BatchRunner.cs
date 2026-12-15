@@ -61,6 +61,8 @@ public sealed class BatchRunner
     private readonly WorkerShare? _searchShare;
     private readonly int _searchWindow;
     private string? _searchWorkerOff;
+    private readonly List<Task> _takingIn = new();   // the walk's own, as its searches are
+    private readonly SemaphoreSlim _oneReturnedAtATime = new(1, 1);
 
     /// <summary>A deposit assigned to the probe worker, waiting for its package.</summary>
     internal const string AssignedStatus = "assigned_to_worker";
@@ -73,6 +75,9 @@ public sealed class BatchRunner
     /// <summary>Decision 0115: a deposit that passed its probe and is left whole to the search worker. No walk here takes it
     /// until it is taken back (<see cref="TendSearchWorker"/>).</summary>
     internal const string SearchAssignedStatus = "assigned_to_search_worker";
+    /// <summary>Decision 0115: the search worker's finished search is here, and is being made this machine's
+    /// (<see cref="FinishReturnedAsync"/>). A driver that stops meanwhile leaves it so, and the next start goes on.</summary>
+    internal const string SearchReturnedStatus = "returned_by_search_worker";
     /// <summary>The state key that keeps a deposit's whole search here: why it is not left to the search worker again.</summary>
     internal const string SearchHereKey = "search_here";
     private const int MaxWorkerAttempts = 3;
@@ -659,6 +664,8 @@ public sealed class BatchRunner
         {
             // STOP drains: every search under way finishes and is delivered before the walk ends.
             await Task.WhenAll(running.Select(r => r.Task)).ConfigureAwait(false);
+            await Task.WhenAll(_takingIn).ConfigureAwait(false);
+            _takingIn.Clear();
         }
         return ranOut;
     }
@@ -758,7 +765,7 @@ public sealed class BatchRunner
             while (!ct.IsCancellationRequested && !File.Exists(StopFile) && !_diskShort)
             {
                 if (_m.Workers is not null) TendWorker(queue, consumed);
-                TendSearchWorker();
+                TendSearchWorker(ct);
                 bool catchUpTurn = _m.CatchUpEvery > 0 && (_started + 1) % _m.CatchUpEvery == 0;
                 var catchUp = catchUpTurn ? CatchUpCandidate(queue, consumed, busy) : null;
                 var e = catchUp ?? PickNext(queue, consumed, busy);
@@ -902,7 +909,7 @@ public sealed class BatchRunner
             // 2026-10-22 with 81 D39 re-searches due; only deposits no longer in the queue had been caught up.
             if (File.Exists(Path.Combine(Run(x.Accession), "04_search", "provenance.json"))) continue;
             var o = Entry(x.Accession);
-            if (StatusOf(o) == SearchAssignedStatus) continue;
+            if (StatusOf(o) is SearchAssignedStatus or SearchReturnedStatus) continue;
             string settled = Settled(x.Accession, o);
             if (settled.Length > 0) { Log($"{x.Accession} skipped: {settled} on a previous pass"); consumed.Add(x.Accession); continue; }
             if (!busy.Contains(x.Organism)) return x;
@@ -924,7 +931,7 @@ public sealed class BatchRunner
         {
             if (consumed.Contains(x.Accession) || ds[x.Accession]?["n_listed"] is not JsonValue nv || !nv.TryGetValue<int>(out int listed) || listed <= 0)
                 continue;
-            if (StatusOf(ds[x.Accession]) == SearchAssignedStatus) continue;
+            if (StatusOf(ds[x.Accession]) is SearchAssignedStatus or SearchReturnedStatus) continue;
             string spectra = Path.Combine(Run(x.Accession), "02_fetch", "spectra");
             if (!Directory.Exists(spectra)) continue;
             // v0.4.45: a raw a calibrated stand-in replaces counts as here (PXD028799: 14 raws and 34 stand-ins of 48).
@@ -2182,10 +2189,12 @@ public sealed class BatchRunner
     private async Task ReconcileAsync(IReadOnlyList<QueueEntry> queue, CancellationToken ct)
     {
         RecoverInterruptedSearches(queue);
+        foreach (string acc in Assigned(SearchReturnedStatus)) await FinishReturnedAsync(acc, ct).ConfigureAwait(false);
         string manifest = _q.Publish?.Manifest is { } mf && File.Exists(mf) ? ManifestEntry.ReadLf(mf) : "";
         foreach (var e in queue)
         {
-            if (!SearchedOk(e.Accession)) continue;
+            // Decision 0115: a returned search not yet this machine's (above) is never delivered as it came.
+            if (!SearchedOk(e.Accession) || StatusOf(Entry(e.Accession)) == SearchReturnedStatus) continue;
             string d = Run(e.Accession);
             bool rawsLeft = Directory.Exists(Path.Combine(d, "02_fetch", "spectra")) && Directory.EnumerateFiles(Path.Combine(d, "02_fetch", "spectra"), "*.raw").Any();
             bool cleaned = File.Exists(Path.Combine(d, "09_cleanup", "provenance.json"));
@@ -3318,20 +3327,30 @@ public sealed class BatchRunner
 
     // ------------------------------------------------------------------ decision 0115: whole searches left to a search worker
 
-    private bool SearchWorkerQuiet() => _searchShare!.Quiet(TimeSpan.FromHours(_m.Workers!.SearchQuietHours), DateTime.UtcNow);
+    private (DateTime? Utc, string? State) _searchBeat;
+
+    /// <summary>The search worker's heartbeat says it is gone, or is too old. One that does not read (the share busy or away
+    /// for a moment) says nothing: the last one read counts, so a look at the wrong moment does not take back hours of work.</summary>
+    private bool SearchWorkerQuiet()
+    {
+        if (_searchShare!.Heartbeat() is { Utc: not null } beat) _searchBeat = beat;
+        return WorkerShare.Quiet(_searchBeat, TimeSpan.FromHours(_m.Workers!.SearchQuietHours), DateTime.UtcNow);
+    }
 
     /// <summary>
-    /// Takes back the whole searches the search worker is not going to finish: all of them when it is quiet or this machine's
+    /// Takes in what the search worker handed back, then takes back the whole searches the search worker is not going to finish: all of them when it is quiet or this machine's
     /// file assigns none any more (<c>search_window = 0</c>), and one older than <c>search_assignment_hours</c>. A deposit
     /// taken back waits as a pass does (<see cref="ProbedByWorkerStatus"/>), so it is fetched here with no second probe. One
     /// whose time ran out stays here (<see cref="SearchHereKey"/>); the others may be left to the worker again once it is back.
     /// </summary>
-    internal void TendSearchWorker()
+    internal void TendSearchWorker(CancellationToken ct = default)
     {
         bool open = _searchWindow > 0;
         var assigned = Assigned(SearchAssignedStatus);
         // Nothing is ever written to a share that assigns no whole searches.
         if (!open && assigned.Count == 0) return;
+        if (_searchShare is not null) TakeInSearches(ct);
+        assigned = Assigned(SearchAssignedStatus);
         string? off = !open ? "this machine's file assigns no whole searches" : SearchWorkerQuiet() ? "the search worker is quiet" : null;
         if (open && (off ?? "") != _searchWorkerOff)
         {
@@ -3409,9 +3428,221 @@ public sealed class BatchRunner
         return true;
     }
 
+    /// <summary>Takes in every finished package of the search worker's. A package that does not read is tried again at the next look.</summary>
+    private void TakeInSearches(CancellationToken ct)
+    {
+        try
+        {
+            foreach (string dir in _searchShare!.ReadyPackages()) TakeInSearch(dir, ct);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or InvalidDataException or UsageException)
+        {
+            Log($"workers: a returned search could not be taken in ({ex.GetType().Name}: {ex.Message}); trying again at the next look");
+        }
+    }
+
+    /// <summary>
+    /// One package of the search worker's. It is used for a deposit that still waits for its whole search, assigned to the
+    /// worker or taken back and not started here, under the profile it waits for. Which assignment it answers does not matter:
+    /// a search of the same files by the same build, question and databases is the one wanted.
+    /// <list type="bullet">
+    /// <item>Damaged, or made under another build, question or database set: set aside and assigned again, three times at most,
+    /// since the worker is then switched or the copy repeated.</item>
+    /// <item>A search that is not the one asked for, or that read a file this machine does not have: set aside and searched here.
+    /// The worker would give the same again.</item>
+    /// <item>A deposit the worker could not fetch, or a profile it does not have: searched here.</item>
+    /// <item>A search: moved here whole, in one step, then finished in the background (<see cref="FinishReturnedAsync"/>).</item>
+    /// <item>Any other end (a failed search, a QC refusal): recorded as if it had ended so here, its files with it.</item>
+    /// </list>
+    /// </summary>
+    private void TakeInSearch(string dir, CancellationToken ct)
+    {
+        string acc = Path.GetFileName(dir);
+        var o = Entry(acc);
+        var (pkg, problems) = WorkerShare.Verify(dir, WorkerShare.SearchPackageSchema);
+        bool waiting = StatusOf(o) is SearchAssignedStatus or ProbedByWorkerStatus;
+        if (!waiting || pkg is not null && pkg.Profile != o!["profile"]?.GetValue<string>())
+        {
+            Log($"{acc} the search worker's package is not used: this machine has the deposit as {StatusOf(o) ?? "unknown"}{(waiting ? $" under {o!["profile"]}, not {pkg!.Profile}" : "")}; package deleted");
+            WorkerShare.DeleteTree(dir);
+            return;
+        }
+        void SearchHere(string why)
+        {
+            string aside = SetAsideName(dir, "rejected");
+            Directory.Move(dir, aside);
+            Log($"{acc} SEARCH PACKAGE NOT USED ({why}); set aside as {Path.GetFileName(aside)}; the deposit is searched here");
+            Record(acc, ("status", ProbedByWorkerStatus), ("detail", why), (SearchHereKey, why));
+        }
+        string? again = pkg is null ? $"it fails its check: {string.Join("; ", problems.Take(5))}{(problems.Count > 5 ? $"; +{problems.Count - 5} more" : "")}"
+            : OtherRelease(pkg, "searched") ?? DatabaseSetMismatch(pkg);
+        int refusals = (o!["search_refusals"]?.GetValue<int>() ?? 0) + 1;
+        if (again is not null && (refusals >= MaxWorkerAttempts || StatusOf(o) == ProbedByWorkerStatus)) { SearchHere(again); return; }
+        if (again is not null)
+        {
+            string aside = SetAsideName(dir, "rejected");
+            Directory.Move(dir, aside);
+            int attempt = o["worker_attempt"]!.GetValue<int>() + 1;
+            Log($"{acc} SEARCH PACKAGE REFUSED ({again}); set aside as {Path.GetFileName(aside)}; assigned again (refused {refusals} of {MaxWorkerAttempts} times)");
+            Record(acc, ("search_refusals", refusals), ("worker_attempt", attempt),
+                ("assigned_utc", DateTime.UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", CultureInfo.InvariantCulture)));
+            return;
+        }
+        string outcome = pkg!.Outcome, machine = pkg.Ready["machine"]!.GetValue<string>();
+        string detail = pkg.Entry["detail"]?.GetValue<string>() is { } said ? $": {said}" : "";
+        if (outcome is "fetch_failed" or AssignmentRefusedStatus) { SearchHere($"{machine} ended it as {outcome}{detail}"); return; }
+        if (outcome == "searched")
+        {
+            var unfit = new List<string>();
+            try
+            {
+                var profile = _profiles[o["profile"]!.GetValue<string>()];
+                var search = JsonNode.Parse(File.ReadAllText(Path.Combine(dir, "04_search", "provenance.json")))!.AsObject();
+                unfit.AddRange(ReturnedSearch.Mismatches(dir, search, profile, o["search_worker_raws"]!.AsObject()));
+                unfit.AddRange(MapReturned(acc, search, profile).Problems);
+            }
+            // Its files are as the worker wrote them (the check above), so what does not read now never will.
+            catch (Exception ex) { unfit.Add($"its record does not read ({ex.GetType().Name}: {ex.Message})"); }
+            if (unfit.Count > 0) { SearchHere(string.Join("; ", unfit)); return; }
+        }
+        string held = HeldSearch(acc);
+        Directory.CreateDirectory(Path.GetDirectoryName(held)!);
+        if (Directory.Exists(held)) Directory.Move(held, SetAsideName(held, "before"));
+        WorkerShare.MoveTree(dir, held);
+        // What the worker's search recorded of the deposit, without its bookkeeping and what this machine gave it.
+        var fields = pkg.Entry.Where(kv => !NotAdopted.Contains(kv.Key) && !SearchFactKeys.Contains(kv.Key)
+                                           && kv.Key is not ("title" or "organism" or "profile" or "worker_assigned_utc" or "search_outcome" or "search_attempt" or "search_assigned_utc"))
+            .Select(kv => (kv.Key, kv.Value?.DeepClone())).ToList();
+        fields.Add(("searched_by", machine));
+        fields.Add(("search_package_utc", pkg.Ready["written_utc"]?.DeepClone()));
+        if (outcome == "searched")
+        {
+            fields.Add(("status", SearchReturnedStatus));
+            Record(acc, fields.ToArray());
+            Log($"{acc} SEARCH taken in from {machine} (attempt {pkg.Attempt}): psms={pkg.Entry["psms_1pct"]} rate={pkg.Entry["id_rate"]}; finished and delivered here");
+            _takingIn.Add(Task.Run(() => FinishReturnedAsync(acc, ct), CancellationToken.None));
+            return;
+        }
+        Unpack(acc);
+        fields.Add(("status", outcome));
+        if (outcome == IsobaricDesignStatus) fields.Add(("design_stamp", DesignStamp(acc)));
+        Record(acc, fields.ToArray());
+        AnnounceFrom(pkg, acc);
+        Log($"{acc} SEARCH PACKAGE taken in from {machine} (attempt {pkg.Attempt}): {outcome}{detail}");
+    }
+
+    /// <summary>Where a returned search waits, whole, until it is made this machine's.</summary>
+    private string HeldSearch(string acc) => Path.Combine(Run(acc), "00_worker", "search");
+
+    /// <summary>The returned search's folders into the deposit's own. What the probe left under the same name is kept in
+    /// <c>00_worker/before_search</c>. Stopped half-way, it goes on where it was.</summary>
+    private void Unpack(string acc)
+    {
+        string held = HeldSearch(acc), before = Path.Combine(Run(acc), "00_worker", "before_search");
+        foreach (string part in Directory.EnumerateDirectories(held))
+        {
+            string name = Path.GetFileName(part), to = Path.Combine(Run(acc), name);
+            if (Directory.Exists(to))
+            {
+                Directory.CreateDirectory(before);
+                Directory.Move(to, SetAsideName(Path.Combine(before, name), "probe"));
+            }
+            Directory.Move(part, to);
+        }
+    }
+
+    private (JsonObject Mapped, List<string> Problems) MapReturned(string acc, JsonObject search, Profile profile) =>
+        ReturnedSearch.Map(search, Run(acc), _m.WorkRoot, _m.SpectralLibraryRoot,
+            new[] { Path.GetDirectoryName(profile.ListPath("any"))!, Path.GetDirectoryName(Search.SearchStage.Contaminants(profile, _m).Path)! });
+
+    /// <summary>
+    /// Makes a returned search this machine's, and delivers it as one searched here: its folders into the deposit's, the paths
+    /// in its provenance this machine's (the worker's own record is kept in <c>00_worker</c>), the next version of the library
+    /// chain from its PSMs, then the stages that follow every search. One at a time. Each step is done once however often
+    /// this runs, so a driver that stopped in it goes on at the next start.
+    /// </summary>
+    internal async Task FinishReturnedAsync(string acc, CancellationToken ct)
+    {
+        await _oneReturnedAtATime.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            var o = Entry(acc)!;
+            var profile = _profiles[o["profile"]!.GetValue<string>()];
+            var e = WithQuestionSpecies(new QueueEntry(acc, o["title"]!.GetValue<string>(), o["worker_organism"]!.GetValue<string>()));
+            if (Directory.EnumerateDirectories(HeldSearch(acc)).Any())
+            {
+                DeleteProbeFiles(acc, "its whole search came back");
+                Unpack(acc);
+            }
+            string file = Path.Combine(Run(acc), "04_search", "provenance.json");
+            var search = JsonNode.Parse(File.ReadAllText(file))!.AsObject();
+            if (search[ReturnedSearch.WorkerKey] is null)
+            {
+                var (mapped, problems) = MapReturned(acc, search, profile);
+                if (problems.Count > 0) throw new InvalidDataException(string.Join("; ", problems));
+                File.Copy(file, Path.Combine(Run(acc), "00_worker", "search_provenance.json"), overwrite: true);
+                WriteProvenance(file, mapped);
+            }
+            GrowLibrary(acc, profile, file);
+            QcPayload(acc, profile);
+            Differential(acc);
+            Record(acc, ("status", "searched"));
+            await DeliverAsync(e, profile, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Log($"{acc} the returned search could not be finished ({ex.GetType().Name}: {ex.Message}); the next driver start tries again");
+            Record(acc, ("detail", $"{ex.GetType().Name}: {ex.Message}"));
+        }
+        finally { _oneReturnedAtATime.Release(); }
+    }
+
+    private static void WriteProvenance(string file, JsonObject record)
+    {
+        File.WriteAllText(file + ".tmp", record.ToJsonString(new JsonSerializerOptions { WriteIndented = true, Encoder = Envelope.Json.Encoder }));
+        File.Move(file + ".tmp", file, overwrite: true);
+    }
+
+    /// <summary>
+    /// The library chain's next version from a returned search's PSMs, onto the chain's current version, not the frozen one
+    /// the worker read: one chain, one writer (decision 0115). Never fatal: the search is delivered either way, as one here whose library could not be registered.
+    /// </summary>
+    private void GrowLibrary(string acc, Profile profile, string provenanceFile)
+    {
+        var search = JsonNode.Parse(File.ReadAllText(provenanceFile))!.AsObject();
+        if (search["spectral_library"] is not JsonObject library)
+        {
+            Log($"{acc} LIBRARY not grown: the search read none (a chain's first version comes from a search here)");
+            return;
+        }
+        if (library["written"] is not null) return;
+        string chain = library["organism"]!.GetValue<string>(), contaminants = Path.GetFileName(Search.SearchStage.Contaminants(profile, _m).Path);
+        try
+        {
+            string task = Search.DiaSearch.DdaTaskFolders(Path.Combine(Run(acc), "04_search", "mm")).Single();
+            var databases = search["inputs"]!.AsArray().Select(i => Path.Combine(_m.WorkRoot, i!["path"]!.GetValue<string>()))
+                .Where(p => ReturnedSearch.IsDatabase(p) && Path.GetFileName(p) != contaminants);
+            var cleaning = Search.LibraryCleaning.For(profile, _m.CmdFor(profile.MetaMorpheus), databases);
+            using var cloud = Search.LibraryCloud.Open(_m.SpectralLibraryRemote);
+            var (written, built, parent) = Search.SpectralLibrary.GrowFromPsms(_m.SpectralLibraryRoot, chain, task, $"{_runDate}/{acc}", acc,
+                profile.MetaMorpheus, cleaning, LibraryRouteClasses(acc), cloud);
+            library["written"] = written.DeepClone();
+            library["built_from_psms"] = built;
+            Log($"{acc} LIBRARY {chain} v{written["version"]} built here from the returned search's PSMs, on v{parent} (the search read v{library["parent_version"]}): "
+                + $"{built["added"]} added, {built["replaced"]} replaced");
+        }
+        catch (Exception ex) when (ex is Search.SearchSetupException or IOException or UsageException)
+        {
+            library["error"] = ex.Message;
+            Log($"{acc} LIBRARY {chain} not grown: {ex.Message}; delivering anyway");
+        }
+        WriteProvenance(provenanceFile, search);
+        Record(acc, ("spectral_library", library.DeepClone()));
+    }
+
     /// <summary>The deposits the search worker has, by the raw files they were assigned with, for the duplicate screen.</summary>
     private List<DuplicateScreen.Searched> SearchedElsewhere() => State()["datasets"]!.AsObject()
-        .Where(kv => StatusOf(kv.Value) == SearchAssignedStatus)
+        .Where(kv => StatusOf(kv.Value) is SearchAssignedStatus or SearchReturnedStatus)
         .Select(kv => new DuplicateScreen.Searched(kv.Key, kv.Value!["search_worker_raws"]!.AsObject().Select(f => (f.Key, f.Value!.GetValue<long>())).ToHashSet())).ToList();
 
     /// <summary>True when raw files beyond the ones the deposit's probe read are here: fetching them all again elsewhere costs more.</summary>
@@ -3501,7 +3732,7 @@ public sealed class BatchRunner
             if (File.Exists(Path.Combine(Run(x.Accession), "04_search", "provenance.json")) || Settled(x.Accession, o).Length > 0) continue;
             string? s = o?["status"]?.GetValue<string>();
             if (s is AssignedStatus or ProbedByWorkerStatus or WorkerFallbackStatus or "fetched" or "searching" or "search_interrupted" or "fetch_paused_disk") continue;
-            if (o?["probed_by"] is not null || s == SearchAssignedStatus) continue;
+            if (o?["probed_by"] is not null || s is SearchAssignedStatus or SearchReturnedStatus) continue;
             string spectra = Path.Combine(Run(x.Accession), "02_fetch", "spectra");
             if (Directory.Exists(spectra) && Directory.EnumerateFiles(spectra, "*.raw").Any()) continue;
             yield return (x, false);
@@ -3622,8 +3853,6 @@ public sealed class BatchRunner
         string? refusal = pkg is null ? $"it fails its check: {string.Join("; ", problems.Take(5))}{(problems.Count > 5 ? $"; +{problems.Count - 5} more" : "")}" : null;
         if (pkg is not null)
         {
-            string self = Provenance.RunRecord.Versions()["pxreprise"];
-            string? question = pkg.Ready["question_identity"]?.GetValue<string>();
             if (pkg.Attempt < attempt)
             {
                 Log($"{acc} probe package of attempt {pkg.Attempt} is stale (attempt {attempt} is assigned); deleted");
@@ -3632,10 +3861,7 @@ public sealed class BatchRunner
             }
             // Each of these is a worker not yet switched to what this driver runs. It stops between deposits once it sees
             // the change, so the deposit is assigned again rather than probed here at once.
-            if (pkg.Pxreprise != self) refusal = $"it was probed by pxreprise {pkg.Pxreprise}, and this machine runs {self}";
-            else if (_questionIdentity is not null && question != _questionIdentity)
-                refusal = $"it was probed under another copy of the question ({(question is null ? "none named" : question[..Math.Min(12, question.Length)])}), "
-                          + $"not the one this driver loaded ({_questionIdentity[..Math.Min(12, _questionIdentity.Length)]})";
+            if (OtherRelease(pkg, "probed") is { } other) refusal = other;
             else if (pkg.Outcome == "passed" && (pkg.Profile is not { } key || !_q.Profiles.Contains(key) || !_profiles.ContainsKey(key)))
                 refusal = $"it passed under {pkg.Profile ?? "no profile"}, which the question here does not name";
             else if (DatabaseSetMismatch(pkg) is { } db) refusal = db;
@@ -3669,6 +3895,15 @@ public sealed class BatchRunner
         fields.Add(("probed_by", pkg.Ready["machine"]?.DeepClone()));
         fields.Add(("probe_package_utc", pkg.Ready["written_utc"]?.DeepClone()));
         Record(acc, fields.ToArray());
+        AnnounceFrom(pkg, acc);
+        Log($"{acc} PROBE PACKAGE taken from {pkg.Ready["machine"]} (attempt {pkg.Attempt}): " + (pkg.Outcome == "passed"
+            ? $"passed under {pkg.Profile}; fetched whole and searched here"
+            : pkg.Outcome + (pkg.Entry["detail"]?.GetValue<string>() is { } det ? $": {det}" : "")));
+    }
+
+    /// <summary>A package's own decision rows, announced here.</summary>
+    private void AnnounceFrom(WorkerShare.Package pkg, string acc)
+    {
         foreach (string line in pkg.DecisionLines)
         {
             var c = line.Split('\t');
@@ -3676,9 +3911,17 @@ public sealed class BatchRunner
             if (DecisionsNeeded.Announce(_runRoot, acc, c[2], c[4]) is { } d)
                 Log($"{acc} DECISION NEEDED ({c[2]}): {d.Question} Listed in {DecisionsNeeded.FileName}.");
         }
-        Log($"{acc} PROBE PACKAGE taken from {pkg.Ready["machine"]} (attempt {pkg.Attempt}): " + (pkg.Outcome == "passed"
-            ? $"passed under {pkg.Profile}; fetched whole and searched here"
-            : pkg.Outcome + (pkg.Entry["detail"]?.GetValue<string>() is { } det ? $": {det}" : "")));
+    }
+
+    /// <summary>Why a package was made by a worker not yet switched to this driver's build or question, or null.</summary>
+    private string? OtherRelease(WorkerShare.Package pkg, string done)
+    {
+        string self = Provenance.RunRecord.Versions()["pxreprise"];
+        if (pkg.Pxreprise != self) return $"it was {done} by pxreprise {pkg.Pxreprise}, and this machine runs {self}";
+        string? question = pkg.Ready["question_identity"]?.GetValue<string>();
+        return _questionIdentity is not null && question != _questionIdentity
+            ? $"it was {done} under another copy of the question ({(question is null ? "none named" : question[..Math.Min(12, question.Length)])}), "
+              + $"not the one this driver loaded ({_questionIdentity[..Math.Min(12, _questionIdentity.Length)]})" : null;
     }
 
     /// <summary>Why a package's databases are not the release's set, or null when they are (or the release names none).</summary>
@@ -4082,7 +4325,7 @@ public sealed class BatchRunner
             try
             {
                 long bytes = Directory.EnumerateFiles(d, "*", SearchOption.AllDirectories).Sum(f => new FileInfo(f).Length);
-                Directory.Delete(d, recursive: true);
+                WorkerShare.DeleteTree(d);
                 Log($"{acc} local folder deleted ({why}): {bytes / 1e9:0.00} GB");
                 Record(acc, ("local_deleted", true), ("local_deleted_why", why));
             }

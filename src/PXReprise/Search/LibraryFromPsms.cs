@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Chemistry;
 using Omics.SpectrumMatch;
@@ -100,6 +101,23 @@ public static partial class LibraryFromPsms
             foreach (var s in spectra) o.WriteLine(s.ToString());
         File.Move(tmp, outputPath, overwrite: true);
         return new Result(passing, precursors, kept, replaced, added, outputPath);
+    }
+
+    /// <summary>
+    /// The chain's next version from a search's PSM table, written into its task folder under the name
+    /// <see cref="SpectralLibrary.Register"/> looks for. Returns the file and what was read and written, for provenance.
+    /// </summary>
+    public static (string Path, JsonObject Record) BuildNext(LibraryPlan plan, string searchTaskDir)
+    {
+        string filter = FilterColumnOf(File.ReadAllLines(Path.Combine(searchTaskDir, "results.txt")));
+        string name = (plan.Mode == "write" ? "SpectralLibrary_" : "updateSpectralLibrary_")
+            + DateTime.UtcNow.ToString("yyyy-MM-dd-HH-mm-ss", CultureInfo.InvariantCulture) + ".msp";
+        var built = Write(Path.Combine(searchTaskDir, "AllPSMs.psmtsv"), filter, plan.LibraryIn, Path.Combine(searchTaskDir, name));
+        return (built.Path, new JsonObject
+        {
+            ["filter_column"] = filter, ["psms_passing"] = built.PsmsPassing, ["precursors"] = built.Precursors,
+            ["parent_kept"] = built.ParentKept, ["replaced"] = built.Replaced, ["added"] = built.Added,
+        });
     }
 
     internal static LibrarySpectrum ToLibrarySpectrum(PsmFromTsv p) =>
