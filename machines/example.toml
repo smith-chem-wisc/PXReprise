@@ -125,9 +125,9 @@ min_free_gb = 50
 # gap = 5
 # quiet_hours = 2
 # assignment_hours = 24
-# A machine that runs whole searches (decision 0115; this release does not assign it any yet): how many deposits it is
-# assigned at once (0, the default, assigns none), and its own quiet and assignment limits, since a whole search takes
-# far longer than a probe.
+# A machine that runs whole searches (decision 0115): how many deposits it is assigned at once (0, the default, assigns
+# none), and its own quiet and assignment limits, since a whole search takes far longer than a probe. Deposits that passed
+# their probe are left to it while it has room; see docs/commands.md, `worker`.
 # search_window = 0
 # search_quiet_hours = 2
 # search_assignment_hours = 72

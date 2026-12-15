@@ -71,8 +71,9 @@ spend time on them again.
 | `searched` | Done. Results are in the deposit's folder. | yes |
 | `probing`, `fetched`, `searching` | In progress. | no |
 | `assigned_to_worker` | Since 0.4.26, with a probing machine (`[workers]`): waiting for that machine's probe. | no |
-| `probed_by_worker` | The probing machine passed it. It is fetched whole and searched here, after this machine's own duplicate screen, ahead of the deposits still to be probed here (since 0.4.29). | no |
+| `probed_by_worker` | The probing machine passed it, or the search worker's assignment was taken back. It is fetched whole and searched here, after this machine's own duplicate screen, ahead of the deposits still to be probed here (since 0.4.29). | no |
 | `worker_fallback` | Taken back from the probing machine: it went quiet, its package was refused, or it came from another version. Probed here. | no |
+| `assigned_to_search_worker` | With a machine that runs whole searches (`[workers] search_window`, decision 0115): it passed its probe, and that machine fetches it whole and searches it. Taken back, it becomes `probed_by_worker` and is searched here. | no |
 | `handed_off` | On the probing machine (`[worker]`): its package is on the share for the delivering machine. | yes |
 | `assigned_for_search` | On a search worker (`[worker] role = "search"`, decision 0115): taken from its assignment, before its whole fetch. | no |
 | `assignment_refused` | On a search worker: the assignment names a profile this build or the question does not have. Handed back unsearched. | yes |
