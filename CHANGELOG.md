@@ -78,6 +78,16 @@ place of the old at its publishes.
     cleavage-blocking modifications. The searches themselves follow MetaMorpheus's own mzLib.
   - **An AI reader is warned about every TMT row made before `diff-1.2`,** not only those of the peptide model
     (`p_values_too_small`).
+- **A question's curated SDRF decides what a deposit was enriched for** (G179). The screen reads the enrichment from the
+  deposit's text, which describes the whole deposit, so each group of a split took the enrichment of any other: a total
+  proteome beside a phospho arm was recorded as phospho-enriched, and a TMT profile searched it with phospho variable
+  (PXD027540-leptotal and -meptotal, PXD054205-total).
+  - Now an SDRF in `[designs]` whose `characteristics[enrichment process]` says one thing for every row wins: `no enrichment`
+    is none, `enrichment of phosphorylated protein` is phospho, and an enrichment of no named kind (isolated granules) is
+    `other`. A sheet that leaves a row open, or names two kinds, decides nothing, and the text stands as before.
+  - A value curated in the manifest entry still wins over both, so a deposit already delivered keeps its value until its
+    owner changes it. After a re-search the entry's note names the SDRF where the two differ.
+  - `state.json`, the experiment record and the run labels name the source (`curated_sdrf`).
 - **A question can keep the differential stage off one deposit** (`[exceptions.<acc>] differential = false`, or in one
   group of a split; G176, QuantProject 221 and aging REQ-QP-19). Until now only the machine file could turn the stage off,
   for every deposit. Such a deposit is searched and delivered as before, with no `06_differential`; its state entry

@@ -60,7 +60,7 @@ public static class DepositLabelReader
         double? share = prov["cysteine_peptide_share"] is JsonValue v && v.TryGetValue<double>(out var s) ? s : null;
 
         // The screen's text and the probe's measures.
-        string? text = null, textEvidence = null;
+        string? text = null, textEvidence = null, textSource = null;
         var probe = new Dictionary<string, RunShares>(StringComparer.Ordinal);
         string expFile = Path.Combine(depositDir, ExperimentRecord.Folder, ExperimentRecord.JsonFile);
         if (File.Exists(expFile))
@@ -68,6 +68,7 @@ public static class DepositLabelReader
             var exp = Parse(expFile);
             text = Str(exp["facts"]?["enrichment"]?["value"]);
             textEvidence = Str(exp["facts"]?["enrichment"]?["evidence"]);
+            textSource = Str(exp["facts"]?["enrichment"]?["source"]);
             foreach (var (file, run) in exp["runs"] as JsonObject ?? new JsonObject())
                 if (run?["probe_search"] is JsonObject p)
                     probe[file] = new(Int(p["psms_1pct"]), Num(p["phospho_share"]), Num(p["gg_share"]), Num(p["acetyl_k_share"]), Num(p["cysteine_share"]));
@@ -76,7 +77,7 @@ public static class DepositLabelReader
         if (probe.Count == 0) notes.Add("no probe measures: every run is labelled from the text alone");
 
         return new DepositLabels(dataset,
-            DepositLabeller.SampleTypes(dataset, files, text, textEvidence, probe, decisions),
+            DepositLabeller.SampleTypes(dataset, files, text, textEvidence, probe, decisions, textSource),
             DepositLabeller.Cysteine(dataset, alkylation, assumed, share, decisions),
             notes);
     }

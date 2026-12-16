@@ -197,8 +197,8 @@ public sealed class BatchRunner
     /// v0.4.38: the PTM classes a deposit enriches, whose library spectra go to chains of their own (LibraryRouting; the
     /// user, 2026-11-03). Read as the manifest writer reads enrichment: the entry's own <c>enrichment</c> (with its
     /// <c>run_enrichment</c> keys) wins over the screen's, because the owner curates it (PXD026335: screened phospho,
-    /// curated none). The probe's measurement is added either way: three probe runs that measured an enrichment are
-    /// evidence the library must not ignore. Per deposit, not per run: an entry does not say which run a library
+    /// curated none). Without an entry, the curated SDRF wins over the record's text (<see cref="SheetEnrichment"/>). The
+    /// probe's measurement is added either way: three probe runs that measured an enrichment are evidence the library must not ignore. Per deposit, not per run: an entry does not say which run a library
     /// spectrum came from, so a mixed deposit's whole-proteome runs route that class too.
     /// </summary>
     /// <summary>v0.4.39: why an enriched deposit must not be searched under this isobaric profile, or null.
@@ -219,9 +219,22 @@ public sealed class BatchRunner
         var names = new List<string>();
         var curated = _q.Publish?.Manifest is { } mf && File.Exists(mf) ? ManifestEntry.EnrichmentsOf(ManifestEntry.ReadLf(mf), acc) : null;
         if (curated is { Count: > 0 }) names.AddRange(curated);
-        else if (state?["enrichment"]?.GetValue<string>() is { } screened) names.Add(screened);
+        else if ((SheetEnrichment(acc)?.Kind ?? state?["enrichment"]?.GetValue<string>()) is { } said) names.Add(said);
         if (state?["enrichment_measured"]?.GetValue<string>() is { } measured) names.Add(measured);
         return LibraryRouting.ClassesEnrichedBy(names);
+    }
+
+    /// <summary>What the question's curated SDRF says the deposit's samples were enriched for
+    /// (<see cref="AcquisitionClassifier.EnrichmentStated"/>), or null when there is no such sheet or it does not decide.</summary>
+    private (string Kind, string Evidence)? SheetEnrichment(string acc) =>
+        _q.Designs?.For(acc) is { } path && File.Exists(path) ? AcquisitionClassifier.EnrichmentStated(new Readers.SdrfDocument(path)) : null;
+
+    /// <summary>Puts the sheet's enrichment in the deposit's state, over what the record's text gave; the manifest entry is
+    /// written from it. Nothing is recorded when no sheet decides.</summary>
+    private void RecordSheetEnrichment(string acc)
+    {
+        if (SheetEnrichment(acc) is { } s)
+            Record(acc, ("enrichment", s.Kind), ("enrichment_evidence", s.Evidence), ("enrichment_source", ChemistrySource.CuratedSdrf));
     }
 
     /// <summary>
@@ -1135,6 +1148,14 @@ public sealed class BatchRunner
             Log($"{acc} screen: the record reads non-specific cleavage, but the curated SDRF names {curatedProtease} for every file; screened as digested by it");
             acq = acq with { NonspecificCleavage = false };
         }
+        // G179 (2026-12-16): the same for enrichment. The record describes the whole deposit, so each group of a split took the
+        // enrichment of any other (PXD054205's total proteome, beside its phospho arm, was searched and delivered as phospho).
+        var sheetEnrichment = SheetEnrichment(acc);
+        if (sheetEnrichment is { } stated && stated.Kind != acq.Enrichment)
+        {
+            Log($"{acc} screen: the record reads enrichment {acq.Enrichment}, but the curated SDRF says '{stated.Evidence}' for every file; screened as {stated.Kind}");
+            acq = acq with { Enrichment = stated.Kind, EnrichmentEvidence = stated.Evidence };
+        }
         var route = Router.Assign(SearchKey.Accession(acc), acq, new RelevanceResult(RelevanceVerdict.DecidedInclude, "queued"), _q, _profiles);
         // D30/D32: what experiment this is, fact by fact with sources, written at every exit of this stage.
         var xr = new ExperimentRecord(acc);
@@ -1142,11 +1163,13 @@ public sealed class BatchRunner
             ? $"question exception (the queue, from the PRIDE project record, says {queued})"
             : "queue (the census reads it from the PRIDE project record)");
         xr.Screen(acq);
-        if (acq.Enrichment != "none")
+        if (sheetEnrichment is { } fromSheet) xr.Fact("enrichment", fromSheet.Kind, ChemistrySource.CuratedSdrf, fromSheet.Evidence);
+        RecordSheetEnrichment(acc);
+        if (acq.Enrichment != "none" && sheetEnrichment is null)
         {
             // Searched, and ANNOTATED: an enrichment is not a whole proteome, and its intensities must never be pooled as one.
             Log($"{acc} screened as enriched ({acq.Enrichment}); searching and annotating: ...{acq.EnrichmentEvidence}...");
-            Record(acc, ("enrichment", acq.Enrichment), ("enrichment_evidence", acq.EnrichmentEvidence), ("screen_evidence", acq.Evidence));
+            Record(acc, ("enrichment", acq.Enrichment), ("enrichment_evidence", acq.EnrichmentEvidence), ("enrichment_source", "pride_record_text"), ("screen_evidence", acq.Evidence));
         }
         if (route.Kind != RouteKind.Search)
         {
@@ -2326,6 +2349,7 @@ public sealed class BatchRunner
         try
         {
             ManifestEntry.EnsureExists(manifest, _q.Name, _m.WorkRoot);
+            RecordSheetEnrichment(e.Accession);   // a deposit screened before its sheet was placed, or by an earlier release
             var split = _q.ExceptionFor(e.Accession)?.Split;
             // G144: the log says what was written. Until 2026-11-27 it said "appended" also when an earlier search's entry was
             // kept, and the ingest then read that search's outputs (PXD027318, PXD036557: "unchanged").
