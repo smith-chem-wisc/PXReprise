@@ -84,6 +84,11 @@ place of the old at its publishes.
   records `differential_off` with the entry's reason, and its manifest note says `differential off`. A stage already on
   disk from before is never registered, at delivery or by the publish's catch-up. `differential = true` is refused, since
   it changes nothing. A question with this key loads only on this release.
+- **A question can give one deposit its own protein databases** (`[exceptions.<acc>] extra_xml`, or in one group of a split; aging
+  PXR-A237). Mice that carry a human gene were searched with no human sequence, so its peptides went to the mouse protein or were
+  lost, and `[overlays.mouse]` would add the gene to every mouse search. The files are searched beside the profile's databases and
+  the organism's overlays, for that deposit only, and provenance and the manifest note name each with its sha256. While a file is
+  missing the deposit waits and downloads nothing. A question with this key loads only on this release.
 - **Statistics run again can replace the ones registered** (`datarepo run differential.register --replace`). A catalog serves
   one differential stage per bundle, so a stage run again over the same search was refused until the operator moved the old
   artefact out of the store by hand. With `--replace` it is registered, and no build serves the old one. Nothing is deleted:

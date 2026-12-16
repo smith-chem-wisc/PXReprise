@@ -151,6 +151,8 @@ public sealed record DesignSettings(string Dir, IReadOnlyList<string> ConditionC
 /// <see cref="Strata"/> (2026-12-08; QuantProject 221 and 227, PXR-T40 and PXR-T43): the deposit's own strata for the
 /// differential stage, in place of GR-5's default list: SDRF columns (<c>characteristics[...]</c>, <c>factor value[...]</c>) or
 /// <c>plex</c>; an empty list analyses every sample together.
+/// <see cref="ExtraXml"/> (2026-12-15; aging PXR-A237): protein databases searched beside the profile's and the question's
+/// overlays for this deposit only, such as the human genes its mice carry. Named as <c>[overlays.&lt;organism&gt;] extra_xml</c> names them.
 /// </summary>
 public sealed record DepositException(
     string Accession,
@@ -168,7 +170,8 @@ public sealed record DepositException(
     double? MinIdentificationRate = null,
     int? MinMs2 = null,
     bool? Differential = null,
-    IReadOnlyList<string>? Strata = null)
+    IReadOnlyList<string>? Strata = null,
+    IReadOnlyList<string>? ExtraXml = null)
 {
     public const string NoAlkylation = "none";
 
@@ -205,6 +208,7 @@ public sealed record DepositException(
         if (MinIdentificationRate is { } floor) parts.Add($"min_identification_rate {floor.ToString(System.Globalization.CultureInfo.InvariantCulture)}");
         if (MinMs2 is { } minMs2) parts.Add($"min_ms2 {minMs2}");
         if (Differential == false) parts.Add("differential off");
+        if (ExtraXml is { } extra) parts.Add($"extra_xml {string.Join(", ", extra)}");
         if (Strata is { } strata) parts.Add(strata.Count == 0 ? "strata none" : $"strata {string.Join(", ", strata)}");
         return $"{string.Join(", ", parts)} ({Reason})";
     }
