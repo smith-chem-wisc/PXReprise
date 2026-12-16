@@ -266,6 +266,9 @@ place of the old at its publishes.
 - **A QC report names the filter its identifications passed:** the payload's `dataset.identification_filter`, e.g. `pep q-value` at
   0.01, as results.txt prints it. A search that names no filter (MetaMorpheus 1.1.14 and earlier) has none, and neither has a DIA
   search. **It needs qctemplates 0.5.0:** an earlier one refuses a payload with this field, so update it before the pin.
+- **A file's contaminant share follows the search's own filter too** (`aging:DEF-CONTAM-PSM-RUN v3`, PXR-A276), where MetaMorpheus
+  names one other than the notch. It was counted by the q-value and the notch together, so it described other PSMs than the counts
+  beside it. Searches by MetaMorpheus 1.1.14 and earlier, and notch searches, keep v2.
 - **Fixed: the QC payload of a search by MetaMorpheus 1.1.15 or later had no whole-search counts** (PXR-C16): no `dataset_psms`,
   `dataset_peptides` or `dataset_protein_groups`, so the report showed a dash for each. MetaMorpheus names the search's
   identification filter on those lines, and the builder knew only the older wording. It reads each wording now, and
