@@ -63,7 +63,7 @@ public class ProteaseModsTests
             Assert.That(p18.GptmdExtraMods, Does.Not.Contain(Gg));
             Assert.That(p18.ProteaseMods!["Asp-N"], Is.EqualTo(new[] { Sumo1, Sumo23 }));
             Assert.That(p18.ProteaseMods.Where(kv => kv.Key != "Asp-N").SelectMany(kv => kv.Value), Is.All.EqualTo(Gg));
-            Assert.That(All.Where(kv => kv.Value.ProteaseMods is not null).Select(kv => kv.Key), Is.EqualTo(new[] { "label-free-dda@18" }));
+            Assert.That(All.Where(kv => kv.Value.ProteaseMods is not null).Select(kv => kv.Key), Is.EqualTo(new[] { "label-free-dda@18", "label-free-dda@19" }));
         });
     }
 

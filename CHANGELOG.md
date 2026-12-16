@@ -22,7 +22,7 @@ peptides and precursors (format 19), with or without its protein groups, gives e
 site that was covered and never seen modified as a bound, not a measured zero (schema 0.0.19). aging's study layer moves
 to 0.8.0.
 
-**MetaMorpheus:** unchanged (1.1.16).
+**MetaMorpheus:** 1.1.17 for the three new profile versions (below); 1.1.16 for the ones PXReprise 1.1.0 runs.
 
 **Machine file:** new optional keys: `temp_dir`, and the search worker's `[worker] role` and `[workers] search_window`,
 `search_quiet_hours` and `search_assignment_hours` (below). Nothing to change: by default temporary files go to a `temp`
@@ -78,6 +78,11 @@ place of the old at its publishes.
     cleavage-blocking modifications. The searches themselves follow MetaMorpheus's own mzLib.
   - **An AI reader is warned about every TMT row made before `diff-1.2`,** not only those of the peptide model
     (`p_values_too_small`).
+- **Three profile versions on MetaMorpheus 1.1.17: `label-free-dda@19`, `label-free-dda-lowres@13` and `tmt-dda@9`.** Each
+  changes only the release. GPTMD keeps its one filter
+  ([decision 0122](docs/decisions/0122-gptmd-keeps-the-improved-score-filter-alone.md)): also asking for fragment ions that
+  pin each modification to its residue was measured, and it cost 11% to 31% of the modified peptidoforms, most of them real.
+  A question takes the new versions by name; results already searched keep their version.
 - **A question can keep the differential stage off one deposit** (`[exceptions.<acc>] differential = false`, or in one
   group of a split; G176, QuantProject 221 and aging REQ-QP-19). Until now only the machine file could turn the stage off,
   for every deposit. Such a deposit is searched and delivered as before, with no `06_differential`; its state entry

@@ -309,13 +309,38 @@ public class ConfigTests
         });
     }
 
+    /// <summary>
+    /// label-free-dda@19, label-free-dda-lowres@13 and tmt-dda@9 are @18, @12 and @8 on MetaMorpheus 1.1.17 and nothing
+    /// else: GPTMD keeps the ImprovedScore filter alone (D122, decision 0122). Lines, not parsed fields. The release must be
+    /// in releases.tsv, with its zip's sha256.
+    /// </summary>
+    [TestCase("label-free-dda", 19)]
+    [TestCase("label-free-dda-lowres", 13)]
+    [TestCase("tmt-dda", 9)]
+    public void TheMetaMorpheus1117VersionsChangeOnlyTheRelease(string id, int version)
+    {
+        static List<string> Settings(string name) => File.ReadAllLines(Path.Combine(TestSupport.ProfilesDir, name))
+            .Select(l => System.Text.RegularExpressions.Regex.Replace(l, @"\s+#.*$", "").TrimEnd())
+            .Where(l => l.Length > 0 && !l.StartsWith('#'))
+            .Where(l => !System.Text.RegularExpressions.Regex.IsMatch(l, @"^(id|version|description) = "))
+            .ToList();
+        static string Moved(string l) => l == "metamorpheus = \"1.1.16\"" ? "metamorpheus = \"1.1.17\"" : l;
+        var previous = Settings($"{id}-{version - 1}.toml");
+        Assert.That(Settings($"{id}-{version}.toml"), Is.EqualTo(previous.Select(Moved)), "nothing else differs");
+        Assert.That(previous.Count(l => Moved(l) != l), Is.EqualTo(1));
+
+        var releases = File.ReadAllLines(Path.Combine(LibraryFromPsmsTests.RepoRoot(), "tests", "metamorpheus-output", "releases.tsv"))
+            .Skip(1).Select(l => l.Split('\t')).ToDictionary(c => c[0], c => c);
+        Assert.That(releases.GetValueOrDefault("1.1.17")?[2], Does.Match("^[0-9a-f]{64}$"), "releases.tsv lists 1.1.17 with its CommandLine zip's sha256");
+    }
+
     [Test]
     public void ShippedProfilesLoadWithTheAgingV1Settings()
     {
         var profiles = ProfileLoader.LoadDirectory(TestSupport.ProfilesDir);
         Assert.That(profiles.Keys, Is.EquivalentTo(new[] { "label-free-dda@1", "label-free-dda@2", "label-free-dda@3", "label-free-dda@4",
-            "label-free-dda@5", "label-free-dda@6", "label-free-dda@7", "label-free-dda@8", "label-free-dda@9", "label-free-dda@10", "label-free-dda@11", "label-free-dda@12", "label-free-dda@13", "label-free-dda@14", "label-free-dda@15", "label-free-dda@16", "label-free-dda@17", "label-free-dda@18", "label-free-dda-uniprot@1", "label-free-dda-lowres@1", "label-free-dda-lowres@2",
-            "label-free-dda-lowres@3", "label-free-dda-lowres@4", "label-free-dda-lowres@5", "label-free-dda-lowres@6", "label-free-dda-lowres@7", "label-free-dda-lowres@8", "label-free-dda-lowres@9", "label-free-dda-lowres@10", "label-free-dda-lowres@11", "label-free-dda-lowres@12", "tmt-dda@1", "tmt-dda@2", "tmt-dda@3", "tmt-dda@4", "tmt-dda@5", "tmt-dda@6", "tmt-dda@7", "tmt-dda@8", "dia@1" }));
+            "label-free-dda@5", "label-free-dda@6", "label-free-dda@7", "label-free-dda@8", "label-free-dda@9", "label-free-dda@10", "label-free-dda@11", "label-free-dda@12", "label-free-dda@13", "label-free-dda@14", "label-free-dda@15", "label-free-dda@16", "label-free-dda@17", "label-free-dda@18", "label-free-dda@19", "label-free-dda-uniprot@1", "label-free-dda-lowres@1", "label-free-dda-lowres@2",
+            "label-free-dda-lowres@3", "label-free-dda-lowres@4", "label-free-dda-lowres@5", "label-free-dda-lowres@6", "label-free-dda-lowres@7", "label-free-dda-lowres@8", "label-free-dda-lowres@9", "label-free-dda-lowres@10", "label-free-dda-lowres@11", "label-free-dda-lowres@12", "label-free-dda-lowres@13", "tmt-dda@1", "tmt-dda@2", "tmt-dda@3", "tmt-dda@4", "tmt-dda@5", "tmt-dda@6", "tmt-dda@7", "tmt-dda@8", "tmt-dda@9", "dia@1" }));
 
         // D44 (2026-10-17): @8 is @7 on agingPTM-v4; nothing else. No lowres version on v4: it cost an ion-trap run 4% of its PSMs.
         foreach (var (newer, older) in new[] { ("label-free-dda@8", "label-free-dda@7") })
