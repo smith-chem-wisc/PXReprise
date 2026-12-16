@@ -861,9 +861,12 @@ public static class QcPayloadBuilder
         };
         // Valid under /1 and /2. Written with /2 only, so a /1 payload stays the proven port of aging's builder.
         if (v2 && SearchDatabases(searchProvenance) is { Count: > 0 } dbs) dataset["search_databases"] = dbs;
+        // The search's own filter, by the name results.txt prints (qc D17, qctemplates 0.5.0). A search that names none has no key.
+        string? ownFilter = SearchSummary.Read(results, metamorpheusVersion) is { Psms1Pct: null, Filter: { } named } ? named : null;
+        if (v2 && ownFilter is not null) dataset["identification_filter"] = new JsonObject { ["filter"] = ownFilter, ["threshold"] = 0.01 };
         dataset["notes"] = notes;
         var definitions = Definitions(schema);
-        if (SearchSummary.Read(results, metamorpheusVersion) is { Filter: not null, Psms1Pct: null }) NameCountsByFilter(definitions, schema);
+        if (ownFilter is not null) NameCountsByFilter(definitions, schema);
         var payload = new JsonObject
         {
             ["schema"] = schema,

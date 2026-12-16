@@ -164,6 +164,9 @@ public class QcPayloadTests
             Assert.That(new[] { "psms", "peptides", "protein_groups" }.Select(k => payload["definitions"]![k]!["version"]!.GetValue<string>()), Is.All.EqualTo(version));
             Assert.That(notes, Does.Contain(note));
             Assert.That(notes.Contains("A PSM whose notch is ambiguous counts"), Is.EqualTo(version == "v2"));
+            // qc D17: the filter by the name results.txt prints, and no key where the search names none.
+            Assert.That(payload["dataset"]!["identification_filter"]?.ToJsonString(),
+                Is.EqualTo(filter is null ? null : $$"""{"filter":"{{filter}}","threshold":0.01}"""));
             // aging's definition, whatever the filter: b's contaminant passes QValue alone, so neither file has one.
             Assert.That((double)files["a"]["contaminant_psm_share"]!, Is.Zero);
         });

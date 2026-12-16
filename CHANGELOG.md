@@ -258,6 +258,9 @@ place of the old at its publishes.
   together, which such a search does not use: on PXD053698 the files summed to 170,958 PSMs of the search's 208,222. The
   metrics and distributions describe the same PSMs. `definitions` names v2 of the three `pxreprise:DEF-*-1PCT-RUN`. Searches
   by earlier versions are unchanged.
+- **A QC report names the filter its identifications passed:** the payload's `dataset.identification_filter`, e.g. `pep q-value` at
+  0.01, as results.txt prints it. A search that names no filter (MetaMorpheus 1.1.14 and earlier) has none, and neither has a DIA
+  search. **It needs qctemplates 0.5.0:** an earlier one refuses a payload with this field, so update it before the pin.
 - **Fixed: the QC payload of a search by MetaMorpheus 1.1.15 or later had no whole-search counts** (PXR-C16): no `dataset_psms`,
   `dataset_peptides` or `dataset_protein_groups`, so the report showed a dash for each. MetaMorpheus names the search's
   identification filter on those lines, and the builder knew only the older wording. It reads each wording now, and
