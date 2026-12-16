@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using Readers;
 using UsefulProteomicsDatabases;
 
 namespace PXReprise.Discovery;
@@ -170,6 +171,41 @@ public static class AcquisitionClassifier
         ("immunoprecipitation", new(@"immunoprecipitat|\bco-?ip\b|\bip-ms\b|\blyso-?ip\b", Opt)),
         ("affinity_purification", new(@"affinity (purif|enrich|capture)|pull-?down|gfp-?trap|streptavidin|\bflag\b|" + AntiTagResin, Opt)),
     };
+
+    /// <summary>The column in which an SDRF says what each sample was enriched for.</summary>
+    public const string SdrfEnrichmentColumn = "characteristics[enrichment process]";
+
+    // How an SDRF cell words a PTM enrichment ("enrichment of phosphorylated protein"), read before the prose patterns above.
+    private static readonly (string Kind, Regex Pattern)[] SdrfEnrichmentKinds =
+    {
+        ("phospho", new("phosphorylated|phosphopeptide", Opt)),
+        ("ubiquitin_GG", new("ubiquitin|k-?(epsilon|\u03B5)-?gg", Opt)),
+        ("acetyl", new("\\bacetylated", Opt)),
+        ("succinyl", new("succinylated", Opt)),
+        ("glyco", new("glycosylated|glycopeptide", Opt)),
+    };
+
+    /// <summary>
+    /// What <paramref name="doc"/> says its samples were enriched for, in the screen's vocabulary, with the cell that says it:
+    /// "none" for "no enrichment", "other" for an enrichment of no named kind (isolated granules). Null when the sheet does not
+    /// decide for the whole search: it has no such column, a row leaves it empty or not available, or two rows name two kinds.
+    /// </summary>
+    internal static (string Kind, string Evidence)? EnrichmentStated(SdrfDocument doc)
+    {
+        (string Kind, string Evidence)? stated = null;
+        foreach (var row in doc.Results)
+        {
+            string cell = row[SdrfEnrichmentColumn]?.Trim() ?? "";
+            string words = ChemistryDetector.Field(cell, "NT") ?? cell;
+            if (words.Length == 0 || words.StartsWith("not a", StringComparison.OrdinalIgnoreCase)) return null;
+            string kind = words.Equals("no enrichment", StringComparison.OrdinalIgnoreCase) || words.Equals("none", StringComparison.OrdinalIgnoreCase) ? "none"
+                : SdrfEnrichmentKinds.Concat(EnrichmentKinds).FirstOrDefault(k => k.Pattern.IsMatch(words)).Kind
+                  ?? (words.Contains("biotinylated", StringComparison.OrdinalIgnoreCase) ? "affinity_purification" : "other");
+            if (stated is { } s && s.Kind != kind) return null;
+            stated ??= (kind, words);
+        }
+        return stated;
+    }
 
     private static readonly Regex OrbitrapOnly = new("Q Exactive|Exploris", Opt);
     private static readonly Regex Hybrid = new("Velos|Elite|Fusion|Lumos|Eclipse|Orbitrap XL|Orbitrap Tribrid|Orbitrap", Opt);

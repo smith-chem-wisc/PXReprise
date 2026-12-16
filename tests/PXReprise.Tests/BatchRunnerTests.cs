@@ -2401,6 +2401,44 @@ public class BatchRunnerTests
             Does.Contain("PXD000422 screen: the record reads non-specific cleavage, but the curated SDRF names trypsin for every file"));
     }
 
+    // G179 (2026-12-16): the record describes the whole deposit, so PXD054205's total proteome, searched apart from its
+    // phospho arm, was screened, searched and delivered as phospho-enriched. The curated SDRF says what each group's samples are, and it
+    // outranks the words, also over a state an earlier release left.
+    [TestCase("no enrichment", "none", null)]
+    [TestCase("NT=enrichment of biotinylated protein", "affinity_purification", null)]
+    [TestCase("enrichment of phosphorylated protein", "phospho", "phospho")]
+    [TestCase("not available", "phospho", "phospho")]
+    public async Task ACuratedSdrfNamingTheEnrichmentOutranksTheRecordsText(string cell, string kind, string? held)
+    {
+        const string text = "digested with trypsin; phosphopeptide enrichment with TiO2 for the phosphoproteome, flow-through for the total proteome";
+        const string acc = "PXD000423";
+        var (runner, search, _, dir) = DepositChemistryRunner("\"label-free-dda@3\"", designs: true);
+        // An instrument no profile takes: the deposit parks at its route, after the screen, with its experiment record written.
+        search.Results[acc] = new() { TestSupport.Record(acc, "Leptin", text, instruments: new[] { "timsTOF Pro" }, files: new[] { "run1.raw" }) };
+        search.Projects[acc] = new PrideProject { Accession = acc, Title = "Leptin", SampleProcessingProtocol = text };
+        TestSupport.WriteFile(Path.Combine(dir, "designs"), $"{acc}.sdrf.tsv", "source name\tcharacteristics[enrichment process]\tcomment[data file]\n"
+            + string.Concat(Enumerable.Range(1, 6).Select(i => $"s{i}\t{cell}\trun{i}.raw\n")));
+        runner.Record(acc, ("enrichment", "phospho"), ("enrichment_evidence", "phosphopeptide enrichment"));
+        bool decides = cell != "not available";
+        Assert.That(runner.IsobaricEnrichedHold(acc, Profiles["tmt-dda@2"]), held is null ? Is.Null : Does.Contain($"enriched for {held}"),
+            "the classes a search takes as variable read the sheet before the state");
+
+        await runner.ProbeAsync(new QueueEntry(acc, "t", "human"), CancellationToken.None);
+        var st = runner.State()["datasets"]![acc]!;
+        var fact = JsonNode.Parse(File.ReadAllText(Path.Combine(dir, "runs", acc, ExperimentRecord.Folder, ExperimentRecord.JsonFile)))!["facts"]!["enrichment"]!;
+        string log = File.ReadAllText(Path.Combine(dir, "state", "batch.log"));
+        Assert.Multiple(() =>
+        {
+            Assert.That(st["enrichment"]!.GetValue<string>(), Is.EqualTo(kind));
+            Assert.That(st["enrichment_source"]!.GetValue<string>(), Is.EqualTo(decides ? ChemistrySource.CuratedSdrf : "pride_record_text"));
+            Assert.That((fact["value"]!.GetValue<string>(), fact["source"]!.GetValue<string>()),
+                Is.EqualTo((kind, decides ? ChemistrySource.CuratedSdrf : "pride_record_text")));
+            Assert.That(log, kind == "phospho" ? Does.Not.Contain("the record reads enrichment")
+                : Does.Contain($"{acc} screen: the record reads enrichment phospho, but the curated SDRF says '{cell.Replace("NT=", "")}' for every file; screened as {kind}"));
+            Assert.That(log, decides ? Does.Not.Contain("screened as enriched") : Does.Contain($"{acc} screened as enriched (phospho)"));
+        });
+    }
+
     // G18: a reboot mid-search left the deposit at "searching" with a half-written 04_search/mm, which MetaMorpheus refuses
     // to reuse; the restart would have settled it as search_failed.
     [Test]
@@ -2660,6 +2698,8 @@ public class BatchRunnerTests
             Does.Contain("the deposit's own text says '...IP'd with anti-FLAG M2 resin...'"));
         Assert.That(Note(new JsonObject { ["enrichment"] = "immunoprecipitation", ["screen_evidence"] = null }),
             Does.Contain("the deposit's own text names an enrichment.").And.Not.Contain("'......'"), "a state from before 0.4.17");
+        Assert.That(Note(new JsonObject { ["enrichment"] = "phospho", ["enrichment_evidence"] = "enrichment of phosphorylated protein", ["enrichment_source"] = ChemistrySource.CuratedSdrf }),
+            Does.Contain("ENRICHED (phospho): the question's curated SDRF says 'enrichment of phosphorylated protein' for every file."), "G179");
     }
 
     // PXR-A88 (aging 082): a probe-measured enrichment the text did not state used to stop at state.json; the entry now
@@ -2829,6 +2869,26 @@ public class BatchRunnerTests
             .And.Contain("PXD000211 MANIFEST entry kept: it already describes this search"));
         Assert.That(log, Does.Not.Contain("PXD000211 MANIFEST entry appended"));
         Assert.That(File.ReadAllText(Path.Combine(dir, "q", "manifest.yaml")).ReplaceLineEndings("\n"), Does.Contain("run: runs/PXD000211\n"));
+    }
+
+    // G179: a deposit screened by an earlier release (its state says phospho, from the record's text) is delivered with what its
+    // curated SDRF says.
+    [Test]
+    public async Task ADeliveryTakesTheEnrichmentFromTheCuratedSdrf()
+    {
+        var (runner, _, _, dir) = Runner("[designs]\ndir = \"designs\"\n[publish]\nmanifest = \"q/manifest.yaml\"\n");
+        string run = Path.Combine(dir, "runs", "PXD000212");
+        Directory.CreateDirectory(Path.Combine(run, "02b_qc"));
+        Directory.CreateDirectory(Path.Combine(run, "04_search"));
+        File.WriteAllText(Path.Combine(run, "02b_qc", "qc_report.json"), Report(("a.raw", true, Array.Empty<string>())).ToJsonString());
+        File.WriteAllText(Path.Combine(run, "04_search", "provenance.json"), "{\"success\": true, \"tools\": {\"MetaMorpheus\": {\"release\": \"1.1.16\"}}}");
+        TestSupport.WriteFile(Directory.CreateDirectory(Path.Combine(dir, "designs")).FullName, "PXD000212.sdrf.tsv",
+            "source name\tcharacteristics[enrichment process]\tcomment[data file]\ns1\tno enrichment\ta.raw\n");
+        runner.Record("PXD000212", ("enrichment", "phospho"), ("enrichment_evidence", "phosphopeptide enrichment"));
+
+        await runner.DeliverAsync(new QueueEntry("PXD000212", "t", "human"), Profiles["label-free-dda@1"], CancellationToken.None);
+
+        Assert.That(File.ReadAllText(Path.Combine(dir, "q", "manifest.yaml")), Does.Contain("enrichment: [none]").And.Not.Contain("ENRICHED ("));
     }
 
     /// <summary>
@@ -3733,8 +3793,8 @@ public class BatchRunnerTests
         Directory.CreateDirectory(Path.Combine(run, "04_search"));
         File.WriteAllText(Path.Combine(run, "02b_qc", "qc_report.json"), Report(("a.raw", true, Array.Empty<string>())).ToJsonString());
         File.WriteAllText(Path.Combine(run, "04_search", "provenance.json"), """{"tools":{"MetaMorpheus":{"release":"1.1.12"}}}""");
-        string manifest = TestSupport.WriteFile(dir, "manifest.yaml",
-            "datasets:\n\n  - accession: PXD057407\n    status: include\n    enrichment: [none]\n    flags: [no_design_file]\n    notes: global arm only (PXR-A97)\n");
+        const string entry = "datasets:\n\n  - accession: PXD057407\n    status: include\n    enrichment: [none]\n    flags: [no_design_file]\n    notes: global arm only (PXR-A97)\n";
+        string manifest = TestSupport.WriteFile(dir, "manifest.yaml", entry);
         var state = new JsonObject
         {
             ["enrichment"] = "phospho", ["enrichment_evidence"] = "used for phospho enrichment",
@@ -3746,6 +3806,12 @@ public class BatchRunnerTests
         Assert.That(System.Text.RegularExpressions.Regex.Match(text, @"(?m)^    flags: \[(.*)\]$").Groups[1].Value, Does.Not.Contain("enriched"));
         Assert.That(text, Does.Not.Contain("ENRICHED (phospho)"));
         Assert.That(text, Does.Contain("ENRICHMENT KEPT: this entry said [none] before the re-search and keeps it; the screen of the deposit's text reads [phospho]."));
+
+        // G179: the note names the curated SDRF when that is what differs.
+        state["enrichment_source"] = ChemistrySource.CuratedSdrf;
+        TestSupport.WriteFile(dir, "manifest.yaml", entry);
+        ManifestEntry.Append(manifest, new QueueEntry("PXD057407", "Liver", "mouse"), Profiles["label-free-dda@3"], run, state, dir);
+        Assert.That(File.ReadAllText(manifest), Does.Contain("and keeps it; the question's curated SDRF says [phospho]."));
     }
 
     // aging 042 (PXR-A36): keys the batch does not write are the owner's, and survive a re-search verbatim. The two

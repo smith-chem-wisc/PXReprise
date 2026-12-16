@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using PXReprise.Config;
+using PXReprise.Discovery;
 
 namespace PXReprise.Batch;
 
@@ -138,6 +139,7 @@ public static class ManifestEntry
         // global arm 'none', and v0.4.23's re-search wrote back the screen's 'none' and 'phospho'.
         string screened = state?["enrichment"]?.GetValue<string>() ?? "none";
         string enrichment = earlier?.Enrichment is { Length: > 0 } curated ? curated : screened;
+        bool sheetSaysIt = state?["enrichment_source"]?.GetValue<string>() == ChemistrySource.CuratedSdrf;   // G179: not the record's text
         // v0.4.26: an overlay keeps its name when its content changes, so the note gives
         // each one's sha256 prefix from the search's own inputs: that is what tells two versions apart.
         string Sha12(string name) =>
@@ -187,6 +189,7 @@ public static class ManifestEntry
             // state written before 0.4.17 holds instead, usually empty.
             string ev = (state?["enrichment_evidence"]?.GetValue<string>() ?? state?["screen_evidence"]?.GetValue<string>() ?? "").Replace('"', '\'');
             string says = enrichment != screened ? "this entry said so before the re-search (ENRICHMENT KEPT below)"
+                : sheetSaysIt ? $"the question's curated SDRF says '{ev}' for every file"
                 : ev.Length > 0 ? $"the deposit's own text says '...{ev}...'" : "the deposit's own text names an enrichment";
             notes.Add($"ENRICHED ({enrichment}): {says}. Intensities describe the enriched material, not the whole proteome; never pool them with whole proteomes as abundance.");
             flags.Add("enriched");
@@ -236,7 +239,7 @@ public static class ManifestEntry
             // The two the search decides are the NEW search's, never carried over.
             foreach (string f in was.Flags) if (!flags.Contains(f) && f is not ("no_design_file" or "no_output_sdrf")) flags.Add(f);
             if (enrichment != screened)
-                notes.Add($"ENRICHMENT KEPT: this entry said [{enrichment}] before {since} and keeps it; the screen of the deposit's text reads [{screened}]. Change `enrichment` here if the screen is right.");
+                notes.Add($"ENRICHMENT KEPT: this entry said [{enrichment}] before {since} and keeps it; {(sheetSaysIt ? "the question's curated SDRF says" : "the screen of the deposit's text reads")} [{screened}]. Change `enrichment` here if the screen is right.");
             if (was.Notes.Length > 0) notes.Add($"BEFORE {since.ToUpperInvariant()} this entry said: \"{was.Notes.Replace('"', '\'')}\"");
         }
 

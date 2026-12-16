@@ -138,11 +138,15 @@ public static class DepositLabeller
     /// <param name="files">The search's spectra files, by file name.</param>
     /// <param name="text">The screen's enrichment for the deposit (null when it was never screened).</param>
     /// <param name="probe">The probe's measures, by file name; most deposits have three probe runs.</param>
+    /// <param name="textSource">Where <paramref name="text"/> came from: the record's text, or the question's curated SDRF (G179).</param>
     public static IReadOnlyList<RunSampleType> SampleTypes(string dataset, IReadOnlyList<string> files, string? text,
-        string? textEvidence, IReadOnlyDictionary<string, RunShares> probe, IReadOnlyList<LabelDecision> decisions)
+        string? textEvidence, IReadOnlyDictionary<string, RunShares> probe, IReadOnlyList<LabelDecision> decisions, string? textSource = null)
     {
         var (textValue, textTarget) = FromText(text);
-        string said = text is null ? "the record was never screened" : text == "none" ? "the record's text names no enrichment" : $"the record's text names {text}";
+        // A curated SDRF is a person's word, as for the cysteines below; the record's own words are its text.
+        bool sheet = textSource == ChemistrySource.CuratedSdrf;
+        string stated = sheet ? LabelSource.Person : LabelSource.RepositoryText, who = sheet ? "the curated SDRF" : "the record's text";
+        string said = text is null ? "the record was never screened" : text == "none" ? $"{who} names no enrichment" : $"{who} names {text}";
         var labelled = new Dictionary<string, RunSampleType>(StringComparer.Ordinal);
         bool disagreed = false;
         string RunId(string file) => $"{dataset}:{Path.GetFileNameWithoutExtension(file)}";
@@ -161,19 +165,19 @@ public static class DepositLabeller
             string? joined = captured.Count == 0 ? null : string.Join("+", captured);
             (string Value, string? Target, string[] Sources, bool Disagree) r = textValue switch
             {
-                SampleType.WholeProteome when captured.Count == 0 => (SampleType.WholeProteome, null, [LabelSource.RepositoryText, LabelSource.DataCheck], false),
-                SampleType.WholeProteome => (SampleType.Unknown, joined, [LabelSource.RepositoryText, LabelSource.DataCheck], true),
+                SampleType.WholeProteome when captured.Count == 0 => (SampleType.WholeProteome, null, [stated, LabelSource.DataCheck], false),
+                SampleType.WholeProteome => (SampleType.Unknown, joined, [stated, LabelSource.DataCheck], true),
                 SampleType.PtmCapture when Measurable.Contains(textTarget!) => captured.Contains(textTarget!)
-                    ? (SampleType.PtmCapture, textTarget, [LabelSource.RepositoryText, LabelSource.DataCheck], false)
-                    : (SampleType.Unknown, textTarget, [LabelSource.RepositoryText, LabelSource.DataCheck], true),
+                    ? (SampleType.PtmCapture, textTarget, [stated, LabelSource.DataCheck], false)
+                    : (SampleType.Unknown, textTarget, [stated, LabelSource.DataCheck], true),
                 SampleType.PtmCapture => captured.Count == 0
-                    ? (SampleType.PtmCapture, textTarget, [LabelSource.RepositoryText], false)
-                    : (SampleType.Unknown, textTarget, [LabelSource.RepositoryText, LabelSource.DataCheck], true),
-                SampleType.ProteinPulldown when captured.Count == 0 => (SampleType.ProteinPulldown, textTarget, [LabelSource.RepositoryText, LabelSource.DataCheck], false),
-                SampleType.ProteinPulldown when textTarget == "chemical_probe" => (SampleType.PtmCapture, joined, [LabelSource.RepositoryText, LabelSource.DataCheck], false),
-                SampleType.ProteinPulldown => (SampleType.Unknown, textTarget, [LabelSource.RepositoryText, LabelSource.DataCheck], true),
-                _ when captured.Count > 0 => (SampleType.PtmCapture, joined, [LabelSource.RepositoryText, LabelSource.DataCheck], false),
-                _ => (SampleType.Unknown, textTarget, [LabelSource.RepositoryText, LabelSource.DataCheck], false),
+                    ? (SampleType.PtmCapture, textTarget, [stated], false)
+                    : (SampleType.Unknown, textTarget, [stated, LabelSource.DataCheck], true),
+                SampleType.ProteinPulldown when captured.Count == 0 => (SampleType.ProteinPulldown, textTarget, [stated, LabelSource.DataCheck], false),
+                SampleType.ProteinPulldown when textTarget == "chemical_probe" => (SampleType.PtmCapture, joined, [stated, LabelSource.DataCheck], false),
+                SampleType.ProteinPulldown => (SampleType.Unknown, textTarget, [stated, LabelSource.DataCheck], true),
+                _ when captured.Count > 0 => (SampleType.PtmCapture, joined, [stated, LabelSource.DataCheck], false),
+                _ => (SampleType.Unknown, textTarget, [stated, LabelSource.DataCheck], false),
             };
             disagreed |= r.Disagree;
             string reason = r switch
@@ -191,7 +195,7 @@ public static class DepositLabeller
         {
             var m = probe.GetValueOrDefault(file);
             string why = m is null ? "the probe did not search this run" : $"the probe found {m.Psms} PSMs in this run, under {MinCheckedPsms}";
-            labelled[file] = new(RunId(file), file, textValue, textTarget, [LabelSource.RepositoryText],
+            labelled[file] = new(RunId(file), file, textValue, textTarget, [stated],
                 $"{said}; not checked: {why}", text, textEvidence, m, null);
         }
 
