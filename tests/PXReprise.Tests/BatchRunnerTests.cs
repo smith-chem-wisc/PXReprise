@@ -1572,6 +1572,51 @@ public class BatchRunnerTests
         Assert.That(runner.Settled("PXD000217"), Is.EqualTo("search_failed"), "a third: settled like any failed search");
     }
 
+    // Decision 0123 (the maintainer, 2026-12-15: "I'd rather have you immediately go after the missing file"): searched again at
+    // once from its finished calibrations, once; then a person is told. A STOP leaves the second search to the next driver.
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task ASearchWithoutItsMethodsFileIsSearchedAgainAtOnceAndOnlyOnce(bool stop)
+    {
+        var (runner, _, _, dir) = Runner();
+        const string acc = "PXD000217";
+        var e = new QueueEntry(acc, "Human", "t");
+        var profile = Profiles["label-free-dda@1"];
+        var did = new List<string>();
+        runner.FetchWholeForTest = (q, p, ct) => { did.Add("fetch " + q.Accession); return Task.FromResult(true); };
+        runner.SearchForTest = (q, p, ct) => { did.Add("search " + q.Accession); return Task.CompletedTask; };
+        string run = Path.Combine(dir, "runs", acc), search = Path.Combine(run, "04_search"), cal = Path.Combine(search, "mm", "Task1CalibrationTask");
+        Directory.CreateDirectory(cal);
+        File.WriteAllText(Path.Combine(search, "provenance.json"), "{}");
+        File.WriteAllText(Path.Combine(search, "params.json"), "{}");
+        TestSupport.WriteFile(Directory.CreateDirectory(Path.Combine(search, "tasks")).FullName, "1_CalibrationTask.toml", "");
+        File.WriteAllText(Path.Combine(cal, "r1-calib.mzML"), "<indexedmzML><mzML/></indexedmzML>");
+        File.WriteAllText(Path.Combine(cal, "r1-calib.toml"), "");
+        string stopFile = Path.Combine(dir, "state", "STOP");
+        if (stop) File.WriteAllText(stopFile, "test");
+
+        Assert.That(await runner.SearchAgainForMethodsAsync(e, profile, CancellationToken.None), Is.True);
+        var entry = runner.State()["datasets"]![acc]!;
+        Assert.Multiple(() =>
+        {
+            Assert.That(did, Is.EqualTo(stop ? Array.Empty<string>() : new[] { "fetch " + acc, "search " + acc }));
+            Assert.That(Directory.Exists(search), Is.False);
+            Assert.That(Directory.GetDirectories(run, "04_search.interrupted-*").Select(Path.GetFileName), Is.EqualTo(new[] { entry["methods_file_again"]!.GetValue<string>() }));
+            Assert.That(PXReprise.Search.CalibratedStandIns.In(Path.Combine(run, "02_fetch", "spectra")).Select(s => s.RawName), Is.EqualTo(new[] { "r1.raw" }), "not calibrated again");
+            Assert.That(runner.Retriable(acc), Is.True, "a driver that stops here leaves it to the next one");
+        });
+
+        Directory.CreateDirectory(search);
+        did.Clear();
+        Assert.That(await runner.SearchAgainForMethodsAsync(e, profile, CancellationToken.None), Is.False);
+        Assert.Multiple(() =>
+        {
+            Assert.That(did, Is.Empty);
+            Assert.That(Directory.Exists(search), Is.True, "the second search stays for whoever looks");
+            Assert.That(File.ReadAllText(Path.Combine(dir, "runs", Notices.FileName)), Does.Contain($"{acc}\tno_quantification_methods\t"));
+        });
+    }
+
     // G19 (D22-D27): under a profile that reads each deposit's chemistry, the probe reads it before any download, records
     // it, and holds back a deposit it cannot search as read.
     // The user, 2026-10-07: "start a second search immediately following any complete download", "just try to alternate

@@ -1889,7 +1889,7 @@ public sealed class BatchRunner
     /// its library only, and stops after the search: it tidies the search for the hand-off (<see cref="TidyForHandOff"/>),
     /// and the controller delivers it.
     /// </summary>
-    private async Task SearchAndDeliverAsync(QueueEntry e, Profile profile, CancellationToken ct)
+    internal async Task SearchAndDeliverAsync(QueueEntry e, Profile profile, CancellationToken ct)
     {
         string acc = e.Accession, d = Run(acc);
         string spectraDir = Path.Combine(d, "02_fetch", "spectra");
@@ -1978,6 +1978,7 @@ public sealed class BatchRunner
             return;
         }
         if (!outcome.Success && InterruptedByRuntime(acc, runtimesBefore, runtimeRoot)) return;
+        if (outcome.NoQuantificationMethods && await SearchAgainForMethodsAsync(e, profile, ct).ConfigureAwait(false)) return;
         var prov = JsonNode.Parse(File.ReadAllText(outcome.ProvenanceFile))!;
         var lib = prov["spectral_library"];
         Log($"{acc} SEARCH rc={outcome.ExitCode} success={outcome.Success} psms={outcome.Psms1Pct} rate={prov["id_rate"]?["rate"]} lib={lib?["mode"]}/v{lib?["written"]?["version"]}");
@@ -1991,8 +1992,39 @@ public sealed class BatchRunner
             Cleanup(acc);
             await DeliverAsync(e, profile, ct).ConfigureAwait(false);
         }
+        // A search without its methods file says nothing against the library it read.
+        else if (outcome.NoQuantificationMethods) Record(acc, ("detail", NoMethodsFile + ", twice"));
         else SwitchOffLibraryAfterFailure(acc, outcome, lib);
     }
+
+    /// <summary>
+    /// Decision 0123 (QuantProject PXR-M1): a search that ended well but wrote no <c>QuantificationMethods.md</c> is searched
+    /// again at once, in its own slot, not on a later pass. Only MetaMorpheus can write the file truthfully: one made from the
+    /// saved settings would say what should have happened. The search is set aside like an interrupted one, so its finished
+    /// calibrations are used again. Once only: without the file a second time, the deposit settles as <c>search_failed</c>
+    /// and a notice asks for a person. Returns whether the first search was set aside.
+    /// </summary>
+    internal async Task<bool> SearchAgainForMethodsAsync(QueueEntry e, Profile profile, CancellationToken ct)
+    {
+        string acc = e.Accession;
+        if (Entry(acc)?["methods_file_again"] is not null)
+        {
+            Log($"{acc} {NoMethodsFile}, a second time: not delivered, not searched again. INVESTIGATE NOW ({Notices.FileName})");
+            Notices.Announce(_runRoot, acc, Notices.NoQuantificationMethods, $"{NoMethodsFile}, twice: MetaMorpheus or its output folder needs a look");
+            return false;
+        }
+        string d = Path.Combine(Run(acc), "04_search"), aside = Aside(d);
+        Directory.Move(d, aside);
+        Log($"{acc} {NoMethodsFile}. Output moved to {Path.GetFileName(aside)}; searched again now, from its finished calibrations");
+        Record(acc, ("status", "search_interrupted"), ("methods_file_again", Path.GetFileName(aside)), ("detail", NoMethodsFile));
+        HarvestCalibrations(acc);
+        if (File.Exists(StopFile)) Log($"{acc} STOP is present: the next driver searches it again");
+        else if (await (FetchWholeForTest ?? FetchWholeAsync)(e, profile, ct).ConfigureAwait(false))
+            await (SearchForTest ?? SearchAndDeliverAsync)(e, profile, ct).ConfigureAwait(false);
+        return true;
+    }
+
+    private const string NoMethodsFile = "the search ended well but wrote no " + SearchStage.QuantificationMethodsFile;
 
     /// <summary>
     /// G46: a search that failed while updating a library may be the library's fault, so this driver stops reading that

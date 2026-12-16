@@ -16,6 +16,9 @@ public static class Notices
     /// <summary>A search file that lost every match-between-runs transfer (<see cref="Differential.DifferentialStage.LostTransfers"/>).</summary>
     public const string LostTransfers = "lost_transfers";
 
+    /// <summary>A search that wrote no <c>QuantificationMethods.md</c>, twice (decision 0123): somebody must find out why.</summary>
+    public const string NoQuantificationMethods = "no_quantification_methods";
+
     private const string Header = "utc\taccession\tnotice\tdetail";
 
     /// <summary>

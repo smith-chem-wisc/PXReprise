@@ -65,6 +65,12 @@ place of the old at its publishes.
   records them (`enriched_variable`). A deposit enriching nothing is searched exactly as under @11; nothing else in it
   differs. A question takes it by naming `label-free-dda-lowres@12`; results already searched keep their version.
 
+- **A search that does not say how it made its quantities is searched again at once**
+  ([decision 0123](docs/decisions/0123-a-search-without-its-methods-file-is-searched-again.md)). The MetaMorpheus release after
+  1.1.16 writes `QuantificationMethods.md` beside every search's quantities. If a batch's search ends without it, the batch
+  sets that search aside and runs it again in the same slot, from the files it had already calibrated. If the file is
+  missing again, the deposit is not delivered, and `notices.tsv` (`no_quantification_methods`) asks for a person. A search on
+  1.1.16 or earlier, and a DIA search, is not asked for the file.
 - **mzLib 1.0.602** (from 1.0.601), in the engine and datarepo.
   - **Differential statistics are `diff-1.2`** (mzLib #1648). The p-values of 1.0.600 and 1.0.601 were too small: on
     label-free samples that do not differ, 10.6% of proteins had p < 0.05, and now 5.1% do. Each protein is summarized to

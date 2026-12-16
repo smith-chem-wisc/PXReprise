@@ -12,6 +12,7 @@
 // FAKE_MM_WARN=<text> prints that line during the first task (MetaMorpheus's warnings, e.g. "Unrecognized mod ...");
 // FAKE_MM_CALIBRATE=all|<name>,<name> writes <name>-calib.mzML and -calib.toml in the Calibration task's folder;
 // FAKE_MM_RESULTS=<file> makes the search task's results.txt a copy of that file (a later release's lines).
+// A release after 1.1.16 writes QuantificationMethods.md beside the quantities (MetaMorpheus #3019); FAKE_MM_NO_METHODS=1 omits it.
 // FAKE_MM_REPLAY=<dir> copies every file of <dir>, a real MetaMorpheus search task's folder as it wrote it, over the
 // search task's tables, so a test downstream of the search (datarepo's ingest, tests/PXReprise.Seam.Tests) reads
 // MetaMorpheus's own grammar. The release the banner names should be the one that wrote <dir>.
@@ -122,6 +123,8 @@ if (Environment.GetEnvironmentVariable("FAKE_MM_NO_PROTEIN_GROUPS") != "1")
         $"Protein Accession\tProtein Full Name\tOrganism\tProtein Decoy/Contaminant/Target\tProtein QValue\t{cols}\n"
         + Row("Q8WZ42", "Titin", "Homo sapiens", "T", "0.001", "90") + Row("P02769", "Serum albumin", "Bos taurus", "C", "0.001", "10")
         + Row("P20929", "Nebulin", "Homo sapiens", "T", "0.5", "900"));
+if (Version.TryParse(Release, out var writes) && writes > new Version(1, 1, 16) && Environment.GetEnvironmentVariable("FAKE_MM_NO_METHODS") != "1")
+    File.WriteAllText(Path.Combine(sd, "QuantificationMethods.md"), "# Quantification methods\n");
 File.WriteAllText(Path.Combine(sd, "AllQuantifiedPeaks.tsv"),
     "Peak Detection Type\tRandom RT\tPIP Q-Value\tDecoy Peptide\nMSMS\t\t\tFalse\nMSMS\t\t\tFalse\nMSMS\t\t\tFalse\nMBR\tFalse\t0.001\tFalse\nMBR\tTrue\t0.001\tFalse\nMBR\tFalse\t0.2\tFalse\n");
 if (Environment.GetEnvironmentVariable("FAKE_MM_RESULTS") is { Length: > 0 } results) File.Copy(results, Path.Combine(sd, "results.txt"), overwrite: true);

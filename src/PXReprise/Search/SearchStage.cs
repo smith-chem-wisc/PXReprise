@@ -30,7 +30,11 @@ public sealed record SearchRequest(
     string? DiaLibrary = null,   // decision 0072: the prepared .msl a DIA profile searches (search --dia-library); refused for DDA
     bool LibraryReadOnly = false);   // decision 0115: read the chain's current version and never write one (search --library read)
 
-public sealed record SearchOutcome(bool Success, int ExitCode, bool TimedOut, int? Psms1Pct, IReadOnlyList<string> Flags, string ProvenanceFile);
+public sealed record SearchOutcome(bool Success, int ExitCode, bool TimedOut, int? Psms1Pct, IReadOnlyList<string> Flags, string ProvenanceFile)
+{
+    /// <summary>The search failed only because it did not write <see cref="SearchStage.QuantificationMethodsFile"/> (decision 0123).</summary>
+    public bool NoQuantificationMethods { get; init; }
+}
 
 /// <summary>
 /// One dataset's MetaMorpheus search under a profile: the QC gate, the pinned engine's default task files edited with
@@ -690,6 +694,14 @@ public static class SearchStage
             var gaps = MetaMorpheusResults.DesignGaps(log.Split('\n'));
             if (gaps.Count > 0) prov.Set("design_gaps", new JsonArray(gaps.Select(g => (JsonNode?)g).ToArray()));
         }
+        // Decision 0123: asked last, so it alone failed the search and the batch may search again at once. Before the library
+        // below is registered: the search that replaces this one adds to the same parent.
+        bool noMethods = ok && !dia && WritesQuantificationMethods(p.MetaMorpheus) && !File.Exists(Path.Combine(sd!, QuantificationMethodsFile));
+        if (noMethods)
+        {
+            ok = false;
+            prov.Note($"FAILED (decision 0123): MetaMorpheus {p.MetaMorpheus} writes {QuantificationMethodsFile} beside every search's quantities, and this search has none, so nothing says how its quantities were made");
+        }
         prov.Set("success", (JsonNode)ok);
         if (run.ExitCode == 0 && kit is null && !dia && key.GetValueOrDefault("AllQuantifiedProteinGroups.tsv") is null)
             prov.Note("exit 0 but no AllQuantifiedProteinGroups.tsv: FlashLFQ failed silently (pyMM 003 Q4)");
@@ -853,7 +865,7 @@ public static class SearchStage
             ["avg_cores_used"] = avgCores, ["peak_rss_gb"] = run.PeakRssGb,
         });
         string provFile = prov.Write(outDir);
-        return new SearchOutcome(ok, run.ExitCode, run.TimedOut, psms, flags, provFile);
+        return new SearchOutcome(ok, run.ExitCode, run.TimedOut, psms, flags, provFile) { NoQuantificationMethods = noMethods };
     }
 
     /// <summary>
@@ -911,6 +923,14 @@ public static class SearchStage
         prov.Note($"enriched for {string.Join(", ", enrichedClasses)}: {string.Join("; ", enrichedMods.Select(x => x.Replace("\t", " / ")))} variable in every task, MaxModsForPeptide {Profile.EnrichedMaxModsForPeptide}");
         return settings with { EnrichedVariableMods = enrichedMods, MaxModsForPeptide = Profile.EnrichedMaxModsForPeptide };
     }
+
+    /// <summary>How a search made its quantities, in MetaMorpheus's own words (MetaMorpheus #3019), in the search task's folder.</summary>
+    public const string QuantificationMethodsFile = "QuantificationMethods.md";
+
+    /// <summary>A released MetaMorpheus that writes <see cref="QuantificationMethodsFile"/> for every search asked to
+    /// quantify: the first after 1.1.16. A commit pin is not held to it, and the DIA task writes none.</summary>
+    internal static bool WritesQuantificationMethods(string metamorpheus) =>
+        Version.TryParse(metamorpheus, out var v) && v > new Version(1, 1, 16);
 
     /// <summary>A released MetaMorpheus older than 1.1.13, which refuses a design with a numbering gap. A commit pin is not.</summary>
     internal static bool RefusesDesignGaps(string metamorpheus) =>

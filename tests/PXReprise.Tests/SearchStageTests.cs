@@ -541,6 +541,98 @@ public class SearchStageTests
         }
     }
 
+    // Decision 0123 (QuantProject PXR-M1): from the release after 1.1.16 every search asked to quantify writes how it did. One
+    // without the file fails, says so apart from any other failure, and its library never becomes the next search's parent.
+    [Test]
+    public async Task ASearchWithoutItsQuantificationMethodsFailsForThatAlone()
+    {
+        var rig = Setup(mm: "1.1.17");
+        Environment.SetEnvironmentVariable("FAKE_MM_RELEASE", "1.1.17");
+        try
+        {
+            Environment.SetEnvironmentVariable("FAKE_MM_NO_METHODS", "1");
+            var without = await SearchStage.RunAsync(Req(rig, "04_search"), CancellationToken.None);
+            Environment.SetEnvironmentVariable("FAKE_MM_NO_PROTEIN_GROUPS", "1");
+            var noQuant = await SearchStage.RunAsync(Req(rig, "04_search_2"), CancellationToken.None);
+            Environment.SetEnvironmentVariable("FAKE_MM_NO_PROTEIN_GROUPS", null);
+            Environment.SetEnvironmentVariable("FAKE_MM_NO_METHODS", null);
+            var with = await SearchStage.RunAsync(Req(rig, "04_search_3"), CancellationToken.None);
+
+            string record = File.ReadAllText(without.ProvenanceFile);
+            Assert.Multiple(() =>
+            {
+                Assert.That((without.Success, without.ExitCode, without.NoQuantificationMethods), Is.EqualTo((false, 0, true)));
+                Assert.That(record, Does.Contain("MetaMorpheus 1.1.17 writes QuantificationMethods.md").And.Contain("spectral library NOT registered"));
+                Assert.That((noQuant.Success, noQuant.NoQuantificationMethods), Is.EqualTo((false, false)), "FlashLFQ failed: not for the file");
+                Assert.That((with.Success, with.NoQuantificationMethods), Is.EqualTo((true, false)));
+                Assert.That((int)JsonNode.Parse(File.ReadAllText(with.ProvenanceFile))!["spectral_library"]!["written"]!["version"]!, Is.EqualTo(1),
+                    "the first library version is the first search's that had the file");
+            });
+        }
+        finally
+        {
+            foreach (string v in new[] { "FAKE_MM_RELEASE", "FAKE_MM_NO_METHODS", "FAKE_MM_NO_PROTEIN_GROUPS" }) Environment.SetEnvironmentVariable(v, null);
+        }
+    }
+
+    // The same through the batch's own path, from the search that lacks the file to its end. Each raw is a finished calibration,
+    // so the full QC keeps its verdict and neither search calibrates anything.
+    [TestCase(true)]
+    [TestCase(false)]
+    public async Task TheBatchSearchesItAgainFromItsCalibrationsAndDeliversNothingWithoutTheFile(bool secondHasIt)
+    {
+        const string acc = "PXD000301";
+        var rig = Setup(mm: "1.1.17");
+        string argsLog = Path.Combine(rig.Root, "args.log"), run = Path.Combine(rig.Root, "runs", acc);
+        void Env(string name, string? value) => Environment.SetEnvironmentVariable(name, value);
+        Env("FAKE_MM_RELEASE", "1.1.17");
+        try
+        {
+            Env("FAKE_MM_CALIBRATE", "all");
+            Assume.That((await SearchStage.RunAsync(Req(rig, "04_search"), CancellationToken.None)).Success);
+            Directory.CreateDirectory(Path.GetDirectoryName(run)!);
+            Directory.Move(Path.Combine(rig.Root, "run"), run);
+            Directory.Move(Path.Combine(run, "04_search"), Path.Combine(run, "04_search.interrupted-20261111T133322Z"));
+            Assume.That(CalibratedStandIns.Harvest(run), Has.Count.EqualTo(2));
+
+            var question = QuestionLoader.Load(TestSupport.WriteFile(rig.Root, "question.toml",
+                TestSupport.MinimalQuestion.Replace("\"label-free-dda@1\", \"tmt-dda@1\"", "\"test-dda@1\"")
+                + "\n[batch]\nrun_root = \"runs\"\nstate_dir = \"state\"\nqueue = \"queue.json\"\n"));
+            var runner = new BatchRunner(question, new Dictionary<string, Profile> { ["test-dda@1"] = rig.Profile }, rig.Machine, new DifferentialStageTests.NoFiles(), new FakeSearch(), "2026-12-15")
+            {
+                FetchWholeForTest = (e, p, ct) => { if (secondHasIt) Env("FAKE_MM_NO_METHODS", null); return Task.FromResult(true); },
+            };
+            Env("FAKE_MM_NO_METHODS", "1");
+            Env("FAKE_MM_ARGS_LOG", argsLog);
+            await runner.SearchAndDeliverAsync(new QueueEntry(acc, "t", "human"), rig.Profile, CancellationToken.None);
+
+            var entry = runner.State()["datasets"]![acc]!;
+            string notices = Path.Combine(rig.Root, "runs", PXReprise.Discovery.Notices.FileName);
+            Assert.Multiple(() =>
+            {
+                Assert.That(File.ReadAllLines(argsLog), Has.Length.EqualTo(2).And.All.Not.Contains("CalibrationTask.toml"), "two searches, no calibration");
+                Assert.That(Directory.Exists(Path.Combine(run, entry["methods_file_again"]!.GetValue<string>())), Is.True, "the first search is kept aside");
+                Assert.That((bool)JsonNode.Parse(File.ReadAllText(Path.Combine(run, "04_search", "provenance.json")))!["success"]!, Is.EqualTo(secondHasIt));
+                Assert.That(File.Exists(notices), Is.EqualTo(!secondHasIt));
+                if (secondHasIt) return;
+                Assert.That(entry["status"]!.GetValue<string>(), Is.EqualTo("search_failed"));
+                Assert.That(entry["detail"]!.GetValue<string>(), Does.EndWith("wrote no QuantificationMethods.md, twice"));
+                Assert.That(runner.LibraryChainsOff, Is.Empty, "the library is not at fault");
+            });
+        }
+        finally
+        {
+            foreach (string v in new[] { "FAKE_MM_RELEASE", "FAKE_MM_CALIBRATE", "FAKE_MM_NO_METHODS", "FAKE_MM_ARGS_LOG" }) Env(v, null);
+        }
+    }
+
+    [TestCase("1.1.16", false)]
+    [TestCase("1.1.17", true)]
+    [TestCase("1.2.0", true)]
+    [TestCase("master@609df503d", false)]
+    public void OnlyAReleaseAfter1116IsHeldToTheMethodsFile(string metamorpheus, bool writes) =>
+        Assert.That(SearchStage.WritesQuantificationMethods(metamorpheus), Is.EqualTo(writes));
+
     [TestCase("master@fedcba9876", null, "built from commit 0123456789abcdef")]
     [TestCase("1.1.11", "Not a release version.", "MetaMorpheus is unknown, test-dda@1 expects 1.1.11")]
     public void ABuildOtherThanTheOnePinnedIsRefused(string mm, string? banner, string message)

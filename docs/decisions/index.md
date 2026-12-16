@@ -89,3 +89,4 @@ Records marked *provisional* are good guesses, made fast on purpose. Each says w
 | [0110](0110-protease-remnants-go-to-gptmd-by-protease.md) | GPTMD is offered a protease's own remnant modifications only where the deposit's protease leaves them | accepted | 2026-12-09 |
 | [0112](0112-enriched-ion-trap-deposits-search-their-enriched-class.md) | An enriched deposit whose MS2 is read in the ion trap is searched with its enriched PTM classes variable | accepted | 2026-12-10 |
 | [0115](0115-a-search-worker-reads-a-frozen-library.md) | A search worker runs full searches for its controller, and reads a frozen copy of the spectral library chain | accepted | 2026-12-12 |
+| [0123](0123-a-search-without-its-methods-file-is-searched-again.md) | A search that wrote no QuantificationMethods.md is searched again at once | accepted | 2026-12-15 |

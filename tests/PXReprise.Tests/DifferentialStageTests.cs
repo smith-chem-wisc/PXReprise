@@ -1018,7 +1018,7 @@ public class DifferentialStageTests
         foreach (string d in Directory.EnumerateDirectories(from)) CopyDirectory(d, Path.Combine(to, Path.GetFileName(d)));
     }
 
-    private sealed class NoFiles : IPrideFiles
+    internal sealed class NoFiles : IPrideFiles
     {
         public Task<List<PrideArchiveFile>> ListFilesAsync(string a, CancellationToken ct) => throw new InvalidOperationException("offline");
         public Task<List<string>> ListFtpNamesAsync(string a, CancellationToken ct) => throw new InvalidOperationException("offline");
