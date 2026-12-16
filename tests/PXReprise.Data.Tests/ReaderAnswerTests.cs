@@ -157,6 +157,9 @@ public class ReaderAnswerTests
     /// <summary>The peptide model's p-values are known to be too small (DATAREPO-108), and nothing in a row says so.</summary>
     [TestCase("lfq", "peptide_mixed_model", "diff-1.0", true)]
     [TestCase("tmt", "peptide_mixed_model_reduced", "diff-1.1", true)]
+    [TestCase("dia", "peptide_mixed_model", "diff-1.0", true)]
+    [TestCase("tmt", "moderated_t", "diff-1.0", true)]
+    [TestCase("tmt", "moderated_t", "diff-1.2", false)]
     [TestCase("lfq", "moderated_t", "diff-1.0", false)]
     [TestCase("tmt", "protein_summary", "diff-1.2", false)]
     [TestCase("lfq", "peptide_mixed_model", "diff-2.0", false)]

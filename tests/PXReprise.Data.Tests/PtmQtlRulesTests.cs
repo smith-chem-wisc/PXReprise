@@ -88,7 +88,10 @@ public class PtmQtlRulesTests
     [TestCase("UniProt:N6-methacryllysine on K", PtmQtlRules.BlockingByMzLib)]
     [TestCase("UniProt:N6-palmitoyl lysine on K", PtmQtlRules.BlockingByMzLib)]
     [TestCase("Common Biological:Methylation on K", null)]
-    [TestCase("UniProt:N6,N6,N6-trimethyllysine on K", null)]
+    // On mzLib's list since #1647 (1.0.602). Mono- and dimethyl-lysine are not: trypsin can still cut there.
+    [TestCase("UniProt:N6,N6,N6-trimethyllysine on K", PtmQtlRules.BlockingByMzLib)]
+    [TestCase("Common Biological:Trimethylation on K", PtmQtlRules.BlockingByMzLib)]
+    [TestCase("Common Biological:Dimethylation on K", null)]
     [TestCase("Common Biological:Phosphorylation on S", null)]
     [TestCase("PXReprise:NBF on C", null)]
     public void TheBlockingModificationsAreMzLibsListAndFiveAcylAmides(string name, string? source) =>
