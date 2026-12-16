@@ -1250,6 +1250,12 @@ public sealed class BatchRunner
             if (exception.SelectsFiles) listing = listing.Where(f => exception.Keeps(f.FileName)).ToList();
             Log($"{acc} EXCEPTION (question): {exception.Describe()}" + (exception.SelectsFiles ? $"; {listing.Count} of {before} raw files selected" : ""));
             Record(acc, ("exception", _q.ExceptionStamp(acc)));
+            // A database of its own that is not there would stop the search after the whole download, so nothing is fetched until it is.
+            if (MissingExtraDatabases(exception) is { Count: > 0 } missing)
+            {
+                Log($"{acc} WAITS for its extra_xml: {string.Join(", ", missing)} not found; put it there and the next pass takes the deposit");
+                return null;
+            }
             // v0.4.43 (plan rule 1): a split's groups are files, so a raw file is in one group only. Checked here, against
             // PRIDE's own list, because the question file alone does not know the deposit's file names.
             if (exception.Split is { } split && SplitOverlap(split, all) is { } overlap)
@@ -1909,7 +1915,7 @@ public sealed class BatchRunner
         var chainsOff = LibraryChainsOff;
         Log($"{acc} SEARCH starting (profile={profile.Key}, organism={e.Organism}, library=True{(chainsOff.Count == 0 ? "" : $" except {string.Join(", ", chainsOff)}")})");
         Record(acc, ("status", "searching"));
-        var overlays = _q.Overlays.TryGetValue(e.Organism, out var ov) ? ov : Array.Empty<string>();
+        var overlays = ExtraDatabases(e);
         string? curated = _q.Designs?.For(acc);
         // An isobaric search always takes its channel design from an SDRF (SearchStage, DesignStage.PrepareIsobaric), whatever
         // the profile's label-free `design` says; v0.4.46 logged this note for those too, wrongly (PXD035689, 2026-11-13).
@@ -2071,6 +2077,16 @@ public sealed class BatchRunner
             Record(acc, ("differential_error", $"{ex.GetType().Name}: {ex.Message}"));
         }
     }
+
+    /// <summary>The databases the question adds to the profile's for this deposit: its organism's overlays, then its own
+    /// exception's or split group's <c>extra_xml</c> (PXR-A237), a file both name once.</summary>
+    internal IReadOnlyList<string> ExtraDatabases(QueueEntry e) =>
+        (_q.Overlays.TryGetValue(e.Organism, out var ov) ? ov : Array.Empty<string>())
+            .Concat(_q.ExceptionFor(e.Accession)?.ExtraXml ?? Array.Empty<string>()).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+
+    /// <summary>The exception's own databases that are not on disk, as the search stage looks for them.</summary>
+    internal IReadOnlyList<string> MissingExtraDatabases(DepositException exception) =>
+        (exception.ExtraXml ?? Array.Empty<string>()).Select(x => Path.IsPathRooted(x) ? x : Path.Combine(_m.DatabaseDir, x)).Where(x => !File.Exists(x)).ToList();
 
     /// <summary>
     /// G176 (QuantProject 221 item 5): the question's reason when its <c>[exceptions]</c> entry or split group says

@@ -145,8 +145,8 @@ public static class QuestionLoader
                 t.RefuseUnknownKeys();
                 if (!e.SelectsFiles && e.MaxFiles is null && e.MaxFileMb is null && e.MaxEstimatedMs2 is null && e.DeferIfMedianFileMb is null
                     && e.Alkylation is null && e.Species is null && e.ReplaceFiles is null && e.MinIdentificationRate is null && e.MinMs2 is null
-                    && e.Differential is null && e.Strata is null)
-                    throw new ConfigException(file, $"exceptions.{acc} changes nothing: give a cap, include_files / exclude_files, alkylation, species, replace_files, min_identification_rate, min_ms2, differential = false or strata");
+                    && e.Differential is null && e.Strata is null && e.ExtraXml is null)
+                    throw new ConfigException(file, $"exceptions.{acc} changes nothing: give a cap, include_files / exclude_files, alkylation, species, replace_files, min_identification_rate, min_ms2, differential = false, strata or extra_xml");
                 exceptions[acc] = e;
             }
             ex.RefuseUnknownKeys();
@@ -326,9 +326,20 @@ public static class QuestionLoader
             if (strata.Distinct(StringComparer.OrdinalIgnoreCase).Count() < strata.Count)
                 throw new ConfigException(file, $"{where}.strata names a column twice");
         }
+        // 2026-12-15 (aging PXR-A237): protein databases for this deposit alone, beside the profile's and the organism's overlays
+        // (the human genes a mouse line carries). Whether a file is there is the batch's to check: this file knows no database_dir.
+        IReadOnlyList<string>? extraXml = null;
+        if (t.Has("extra_xml"))
+        {
+            extraXml = t.StringList("extra_xml");
+            if (extraXml.Count == 0 || extraXml.Any(string.IsNullOrWhiteSpace))
+                throw new ConfigException(file, $"{where}.extra_xml names no file");
+            if (extraXml.Distinct(StringComparer.OrdinalIgnoreCase).Count() < extraXml.Count)
+                throw new ConfigException(file, $"{where}.extra_xml names a file twice");
+        }
         return new DepositException(key, reason, Rx("include_files"), Rx("exclude_files"),
             Int("max_files"), Int("max_file_mb"), t.OptionalInteger("max_est_ms2"), Int("defer_if_median_file_mb"), alkylation, species, replace, split,
-            minIdRate, minMs2, differential, strata);
+            minIdRate, minMs2, differential, strata, extraXml);
     }
 
     /// <summary>
