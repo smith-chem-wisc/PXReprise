@@ -297,10 +297,11 @@ public class CensusTests
     public async Task AQuestionNamingAnUnknownProfileIsAUsageError()
     {
         var (s, q, outDir) = Setup();
-        File.WriteAllText(q, File.ReadAllText(q).Replace("tmt-dda@1", "tmt-dda@9"));
+        // A version no profile will ever reach: tmt-dda@9 was this test's unknown profile until it became a real one.
+        File.WriteAllText(q, File.ReadAllText(q).Replace("tmt-dda@1", "tmt-dda@999"));
         var (exit, data) = await Run(s, "census", q, "--profiles", TestSupport.ProfilesDir, "--out", outDir);
         Assert.That(exit, Is.EqualTo(Envelope.ExitUsage));
-        Assert.That(data.GetProperty("error").GetProperty("message").GetString(), Does.Contain("tmt-dda@9"));
+        Assert.That(data.GetProperty("error").GetProperty("message").GetString(), Does.Contain("tmt-dda@999"));
         Assert.That(s.Calls, Is.Empty, "no PRIDE call is made before the question is known to be valid");
     }
 

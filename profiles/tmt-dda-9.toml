@@ -1,4 +1,4 @@
-# tmt-dda/9 (DRAFT 2026-12-15): tmt-dda/8 on MetaMorpheus 1.1.17; nothing else changes (the guard test checks it line by line).
+# tmt-dda/9 (2026-12-15; MetaMorpheus 1.1.17 released 2026-12-21): tmt-dda/8 on MetaMorpheus 1.1.17; nothing else changes (the guard test checks it line by line).
 # See label-free-dda/19's header for what the release moves; this profile runs no GPTMD, so neither GPTMD filter applies to
 # it. The databases stay agingPTM-v10.
 #

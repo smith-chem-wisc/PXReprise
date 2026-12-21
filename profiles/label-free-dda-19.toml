@@ -1,4 +1,4 @@
-# label-free-dda/19 (DRAFT 2026-12-15, D122, decision 0122): label-free-dda/18 on MetaMorpheus 1.1.17; nothing else changes
+# label-free-dda/19 (2026-12-15; MetaMorpheus 1.1.17 released 2026-12-21; D122, decision 0122): label-free-dda/18 on MetaMorpheus 1.1.17; nothing else changes
 # (the guard test checks it line by line).
 #  - gptmd_filters stays ImprovedScoreFilter alone (/10). Adding FlankingIonCoverageFilter was tried on this release's GPTMD,
 #    with #3016 (a modification on a peptide's first or last residue can pass), on three deposits with entrapment
@@ -8,7 +8,17 @@
 #    uses. What else moves in a search:
 #    - mzLib #1647: trimethyl-K blocks the protease, as acetyl-K does, so with RespectCleavageBlockingModifications (/12) no
 #      peptide ends on it and GPTMD puts none there;
-#    - #3006: a peptide whose best match parsimony resolved after the FDR step gets its own q-values, where it read 2.
+#    - #3006: a peptide whose best match parsimony resolved after the FDR step gets its own q-values, where it read 2;
+#    - #3065: one PEP tree's output is limited to 1, so a few poor matches can no longer rank first. Where good matches are
+#      scarce, the PEP q-value kept almost nothing on 1.1.16 (PXD057544, label-free-dda-lowres/12: 105 target peptides at
+#      1%; 4,718 on lowres/13), and every search that trains PEP moves a little;
+#    - #3053: the PEP column prints an error probability estimated from the targets and decoys. PEP_QValue, the q-values
+#      and every count are unchanged;
+#    - #3042: GPTMD tests a modification on a fixed-modified residue in place of the fixed one, as the search builds it.
+#      Carbamyl and nitrosyl on a carbamidomethylated Cys were scored on top of the carbamidomethyl, 57 Da off;
+#    - #3019: each search that quantifies writes QuantificationMethods.md beside its quantities.
+#    Checked on master 428986af2, the commit released as 1.1.17, beside 1.1.16 on four deposits
+#    (PXReprise trial, 2026-12-17 to 2026-12-20): no arm lost peptides or protein groups at 1%.
 #
 #
 # label-free-dda/18 (2026-12-09, D110): label-free-dda/17 with the protease's own remnant modifications offered to GPTMD

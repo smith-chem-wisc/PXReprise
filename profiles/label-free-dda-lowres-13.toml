@@ -1,5 +1,7 @@
-# label-free-dda-lowres/13 (DRAFT 2026-12-15): label-free-dda-lowres/12 on MetaMorpheus 1.1.17; nothing else changes (the guard
+# label-free-dda-lowres/13 (2026-12-15; MetaMorpheus 1.1.17 released 2026-12-21): label-free-dda-lowres/12 on MetaMorpheus 1.1.17; nothing else changes (the guard
 # test checks it line by line). See label-free-dda/19's header for what the release moves; this profile runs no GPTMD. The databases stay agingPTM-v3 (D44).
+# It keeps the PEP q-value filter because 1.1.17 contains MetaMorpheus #3065 (merge commit a30214596 is an ancestor of the
+# 1.1.17 tag, 428986af2). Without #3065 it would have taken the q-value notch (D126).
 #
 # label-free-dda-lowres/12 (2026-12-10, decision 0112): lowres/11 with engine.enriched_variable = true, so an enriched
 # deposit's PTM classes are variable in its search; nothing else changes (the guard test checks it line by line). The
