@@ -232,7 +232,7 @@ table. The next `build` writes the restrictions to `dataset_restrictions` and on
 bears on is told of it in the answer, reason included, so write the reason for that reader. `datarepo manifest` lists
 them as `restricted <use>: <reason>`.
 
-A **DIA** dataset can be stored without its protein groups (unreleased). MetaMorpheus writes `AllDiaProteinGroups.tsv` for
+A **DIA** dataset can be stored without its protein groups (from 1.2.0). MetaMorpheus writes `AllDiaProteinGroups.tsv` for
 every DIA search, so say so where they are not wanted, and why:
 
 ```yaml
@@ -261,7 +261,7 @@ A deposit whose runs differ in species, enrichment, labelling, chemistry or tiss
 ```
 
 `split_reason` is one of `species`, `enrichment`, `label` and `chemistry`, from 1.5.0 `tissue` and `plex`, from PXReprise
-1.1.0 `acquisition`, and (unreleased) `cohort`. The groups of one deposit may give different reasons. Loading the manifest refuses
+1.1.0 `acquisition`, and from 1.2.0 `cohort`. The groups of one deposit may give different reasons. Loading the manifest refuses
 any other value, and refuses one on a key with no `-<group>`. It is not identity, so no bundle id moves
 when it changes. Write nothing else about the split (no `split_group`, no separate accession): the key
 already says both. From 1.4.5 the catalog names each part's deposit (`dataset_overview.accession`,
