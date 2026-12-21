@@ -55,6 +55,7 @@ public static class SchemaContract
         ("0.0.19", "precursors", "ms1_quantity"),
         ("0.0.19", "precursors", "ms1_quantity_kind"),
         ("0.0.19", "precursors", "ms1_quantity_floor"),
+        ("0.0.19", "ptm_pairs", "max_share_right"),
     ];
 
     /// <summary>Every value added to an existing core enum after Python 0.32.0's schema 0.0.13, with the version that
@@ -67,6 +68,7 @@ public static class SchemaContract
         ("0.0.14", "OccupancyState", "covered_zero"),
         ("0.0.17", "PairFlag", "depth_like"),
         ("0.0.18", "FeatureType", "precursor"),
+        ("0.0.19", "PairFlag", "doubtful_modification"),
     ];
 
     /// <summary>Whether <paramref name="value"/> of <paramref name="enumName"/> exists in the schema in force here.</summary>

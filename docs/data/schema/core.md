@@ -747,6 +747,7 @@ A relationship between two PTM features -- sites or peptidoforms, as `feature_ty
 | `protein_accessions_b` | [Protein](#protein) [ ] | yes | Every accession of side B's protein group. |
 | `same_protein` | `boolean` | yes | The two sides share a protein group. |
 | `flags` | [PairFlag](#pairflag) [ ] |  | Structural flags. Empty means none apply. |
+| `max_share_right` | `float` |  | Set only with the flag `doubtful_modification`: the share of such modifications that can be right, at most, the lower one where both sides are doubtful. It was measured for the kind of modification, over other datasets, by where its peptides elute (predictSpectra, 2026-12-08); it is not the chance that this pair is right. NULL means neither side is doubtful, or a row written before schema 0.0.19. (range 0..1) |
 | `class_pair` | `string` | yes | Modification classes of the two sides, e.g. `biological x biological`. |
 | `trait_id` | `string` |  | Consumer-defined trait. NULL for types that do not involve one. |
 | `stratum` | `string` |  | The stratum; set only for result_type B, binned by the consumer. |
@@ -1023,13 +1024,14 @@ What kind of relationship a ptm_pairs row reports (ptmQtl 002 section 5).
 
 ### PairFlag
 
-Facts about a pair that change how it may be read: structural ones (`overlapping`, `same_residue_exclusive`), and `depth_like`, a label of the deposit's null.
+Facts about a pair that change how it may be read: structural ones (`overlapping`, `same_residue_exclusive`); `depth_like`, a label of the deposit's null; and `doubtful_modification`, a label of the modifications themselves.
 
 | Value | Meaning |
 |---|---|
 | `overlapping` | The two peptidoforms overlap in sequence or site. Excluded from A and B, where the unmodified form would anti-correlate with its own modified form by construction. |
 | `same_residue_exclusive` | The two modifications compete for one residue, e.g. O-GlcNAc versus phospho. |
 | `depth_like` | The deposit's co-varying calls are depth-like: a null that keeps each site's relation to run depth and breaks every link between sites made at least 10 % as many calls at q <= 0.1 (ptmQtl D78). Set on every type A row of such a deposit, and on a pooled row when any dataset behind it is; the rows are kept. The null's counts are in the site_pairs run record. |
+| `doubtful_modification` | At least one of the two modifications is of a kind that is often a wrong identification when the search itself proposes it: citrulline, hydroxylysine, hydroxyproline not before a collagen repeat's glycine, methyl- and dimethylarginine, dimethyllysine, trimethyllysine off histones, and six lysine acylations (ptmQtl D99). `max_share_right` says how many of that kind can be right. The rows are kept: count and quote pairs without this flag first. A site UniProt annotates is never flagged. Schema 0.0.19; a row written before it was never checked. |
 
 ### GlycanType
 
