@@ -1,0 +1,65 @@
+== evidence (2026-12-21, about 03:50Z)
+live catalog 390105ef13b8d951: 314 deposits served, 43 views
+added the newest kept bundle of 62 deposits the catalog does not serve: 59 exclude, 3 hold
+  not added: PXD000572 (dropped: dimethyl-labelled, searched label-free: its dimethyl sites are the label, not biology)
+  not added: PXD002479 (dropped: held: iodoTMT6plex (a cysteine tag) searched as TMT6 on K and the N-terminus, 0.1% of spectra identified)
+  not added: PXD016932 (dropped: held: tmt-dda@4 found 0.5% of spectra, cause under diagnosis)
+  not added: PXD020462 (dropped: ancient bone collagen from Pompeii and Herculaneum, 1.2% of spectra identified)
+  not added: PXD022888 (dropped: held: iodoTMT6plex searched as TMT6 on K and the N-terminus, 0.4% of spectra identified)
+  not added: PXD027526 (split into served parts)
+  not added: PXD037896 (dropped: held: SPS-MS3 with ion-trap CID MS2 under tmt-dda@4, 1.9% of spectra identified)
+  not added: PXD044773 (dropped: 15 of its runs are mouse, searched against the human proteome (aging 063, A55))
+  not added: _companion (no bundle)
+  not added: _engine (no bundle)
+  not added: _study (no bundle)
+  62 added bundles have no assay_runs.parquet
+  61 added bundles have no peptidoform_ions.parquet
+  8 added bundles have no ptm_stoichiometry.parquet
+  54 added bundles have no sample_characteristics.parquet
+psms_1pct over 376 bundles; catalog_id 390105ef13b8d951+kept62; wrote F:/pxreprise_ptmdb_v11/evidence_v11.duckdb and F:\pxreprise_ptmdb_v11\evidence_bundles.tsv
+== exclusions (rerun 2026-12-21 at 15:12Z to check: the output equals the committed enriched_ptm_exclusions_2026-12-21.tsv byte for byte, sha256 936c655a0c8a74c1fd0606d44036b4bbc2ed17743739b22c5058c526a5969644)
+391 manifest entries; 62 deposits with an excluded class: GG 11, acetylK 14, phospho 37 -> F:/pxreprise_ptmdb_v11/exclusions_rerun.tsv
+== proteomes
+2026-12-21T14:43:12Z proteomes start
+human: UniProt modified residues kept 14882 of 56255
+human: 0 sites moved to their gene's current entry (F:/pxreprise_ptmdb_v11/sites\sites_moved_human.tsv)
+human: 167 sites dropped whose evidence is a peptide cut at the blocked lysine (F:/pxreprise_ptmdb_v11/sites\blocked_cut_sites_human.tsv)
+human: 6252 sites written to F:/pxreprise_ptmdb_v11/out\UP000005640_all_genecentric_2026_04_agingPTM-v11.xml; dropped {"already_in_uniprot":102,"evidence_only_from_peptides_cut_at_the_blocked_lysine":167,"not_before_a_collagen_glycine":3260,"not_in_canonical_xml":400,"not_on_a_histone":537}
+mouse: UniProt modified residues kept 18242 of 50583
+mouse: 221 sites moved to their gene's current entry (F:/pxreprise_ptmdb_v11/sites\sites_moved_mouse.tsv)
+mouse: 96 sites dropped whose evidence is a peptide cut at the blocked lysine (F:/pxreprise_ptmdb_v11/sites\blocked_cut_sites_mouse.tsv)
+mouse: 10300 sites written to F:/pxreprise_ptmdb_v11/out\UP000000589_all_genecentric_2026_04_agingPTM-v11.xml; dropped {"already_in_uniprot":76,"evidence_only_from_peptides_cut_at_the_blocked_lysine":96,"not_before_a_collagen_glycine":6310,"not_in_canonical_xml":259,"not_on_a_histone":791,"nterm_acetyl_not_at_1_or_2":1,"replaced_sequence_around_site_found_twice":4,"replaced_sequence_around_site_not_found":7}
+rat: UniProt modified residues kept 5073 of 27355
+rat: 2 sites moved to their gene's current entry (F:/pxreprise_ptmdb_v11/sites\sites_moved_rat.tsv)
+rat: 22 sites dropped whose evidence is a peptide cut at the blocked lysine (F:/pxreprise_ptmdb_v11/sites\blocked_cut_sites_rat.tsv)
+rat: 1663 sites written to F:/pxreprise_ptmdb_v11/out\UP000002494_all_genecentric_2026_04_agingPTM-v11.xml; dropped {"already_in_uniprot":9,"evidence_only_from_peptides_cut_at_the_blocked_lysine":22,"not_before_a_collagen_glycine":1095,"not_in_canonical_xml":77,"not_on_a_histone":89,"replaced_no_current_entry_for_its_gene":6,"replaced_sequence_around_site_not_found":1}
+provenance: F:/pxreprise_ptmdb_v11/out\provenance_agingPTM-v11.json
+rc=0
+2026-12-21T14:47:53Z proteomes end
+== isoforms
+2026-12-21T14:49:24Z isoforms (drop) start
+human ENSP00000572008 (SORBS1, ENSG00000095637): canonical Q9BX66 by ensembl_gene_id
+mouse ENSMUSP00000133389 (Nrxn1, ENSMUSG00000024109): canonical Q9CS84 by ensembl_gene_id
+mouse ENSMUSP00000141730 (Ncam1, ENSMUSG00000039542): canonical P13595 by gene_name
+mouse ENSMUSP00000292642 (Atp2a1, ENSMUSG00000030730): canonical Q8R429 by ensembl_gene_id
+mouse ENSMUSP00000314297 (Clstn1, ENSMUSG00000039953): canonical Q9EPL2 by ensembl_gene_id
+  human ambiguous_group: 60
+  human isoform_by_parsimony: 367
+  human isoform_group_but_canonical_also_identified: 755
+  human no_1pct_group: 453
+  mouse ambiguous_group: 65
+  mouse isoform_by_parsimony: 68
+  mouse isoform_group_but_canonical_also_identified: 1011
+  mouse no_1pct_group: 606
+  rat ambiguous_group: 10
+  rat isoform_by_parsimony: 2
+  rat isoform_group_but_canonical_also_identified: 150
+  rat no_1pct_group: 42
+sites >= 5 PSMs: rule only (loose) 676; with the canonical-absent guard (strict) 144
+human: 187 isoform sites written to F:/pxreprise_ptmdb_v11/out_iso\aging_isoforms_union_human_agingPTM-v11.xml
+mouse: 159 isoform sites written to F:/pxreprise_ptmdb_v11/out_iso\aging_isoforms_union_mouse_agingPTM-v11.xml
+rat: 40 isoform sites written to F:/pxreprise_ptmdb_v11/out_iso\aging_isoforms_union_rat_agingPTM-v11.xml
+7 isoform sites dropped whose evidence is a peptide cut at the blocked lysine (F:/pxreprise_ptmdb_v11/sites_iso\blocked_cut_isoform_sites.tsv)
+provenance: F:/pxreprise_ptmdb_v11/out_iso\isoform_provenance_agingPTM-v11.json
+rc=0
+2026-12-21T14:50:58Z isoforms (drop) end

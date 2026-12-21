@@ -90,3 +90,4 @@ Records marked *provisional* are good guesses, made fast on purpose. Each says w
 | [0112](0112-enriched-ion-trap-deposits-search-their-enriched-class.md) | An enriched deposit whose MS2 is read in the ion trap is searched with its enriched PTM classes variable | accepted | 2026-12-10 |
 | [0115](0115-a-search-worker-reads-a-frozen-library.md) | A search worker runs full searches for its controller, and reads a frozen copy of the spectral library chain | accepted | 2026-12-12 |
 | [0122](0122-gptmd-keeps-the-improved-score-filter-alone.md) | GPTMD keeps the ImprovedScore filter alone; the Flanking filter is not added | proposed | 2026-12-15 |
+| [0134](0134-a-site-on-a-blocked-lysine-does-not-count-a-peptide-cut-at-it.md) | A PTM database site on a blocked lysine does not count a peptide cut at it | accepted | 2026-12-21 |
