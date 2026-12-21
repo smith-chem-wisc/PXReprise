@@ -438,6 +438,10 @@ public class ProbeSearchTests
         var noOffsets = await Run("search", "--profile", "label-free-dda@1", "--profiles", TestSupport.ProfilesDir, "--organism", "no-such-organism",
             "--machine", machine, "--spectra", root, "--qc", Path.Combine(root, "qc.json"), "--out", Path.Combine(root, "out2"));
         Assert.That(noOffsets.Out, Does.Contain("has no database for 'no-such-organism'"), "--probe-offsets is optional");
+        var alkylation = await Run("search", "--profile", "label-free-dda@1", "--profiles", TestSupport.ProfilesDir, "--organism", "no-such-organism",
+            "--machine", machine, "--spectra", root, "--qc", Path.Combine(root, "qc.json"), "--out", Path.Combine(root, "out3"), "--alkylation", "none");
+        Assert.That((alkylation.Exit, alkylation.Out.Contains("label-free-dda@1 keeps its own")), Is.EqualTo((2, true)),
+            "search reads --alkylation, and refuses it for a profile that keeps its own chemistry");
 
         var fetch = await Run("fetch", "PXD000001", "--out", Path.Combine(root, "fetch"), "--machine", Path.Combine(root, "none.toml"), "--include", @"\.raw$");
         Assert.That((fetch.Exit, fetch.Out.Contains("none.toml")), Is.EqualTo((2, true)), "it stops at the missing machine file, after reading --include");

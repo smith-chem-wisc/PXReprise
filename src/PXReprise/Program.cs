@@ -386,7 +386,8 @@ public static class Program
             {
                 Positional(args, 0);
                 args.AllowOnly("spectra", "qc", "out", "organism", "profile", "profile-file", "profiles", "machine",
-                    "extra-db", "exclude", "run-date", "accession", "design", "condition-columns", "enriched", "probe-offsets", "dia-library", "library");
+                    "extra-db", "exclude", "run-date", "accession", "design", "condition-columns", "enriched", "probe-offsets", "dia-library", "library",
+                    "alkylation");
                 var profile = ResolveProfile(args);
                 if (args.Option("design") is { } given && !File.Exists(given)) throw new UsageException($"--design {given} does not exist");
                 // D84: a probe's measured precursor offsets, as the batch passes them to a profile with
@@ -402,8 +403,9 @@ public static class Program
                     args.Required("spectra"), args.Required("out"), args.Required("qc"), List(args.Option("extra-db")),
                     List(args.Option("exclude")), args.Option("run-date"), args.Option("accession"),
                     CuratedDesign: args.Option("design"), DesignConditionColumns: args.Option("condition-columns") is null ? null : List(args.Option("condition-columns")),
-                    // v0.4.45: a profile that reads each deposit's chemistry takes it from --design's SDRF here.
-                    Chemistry: Search.SearchStage.ChemistryOutsideTheBatch(profile, args.Required("spectra"), args.Option("design")),
+                    // v0.4.45: a profile that reads each deposit's chemistry takes it from --design's SDRF here; --alkylation
+                    // none says the cysteines were never alkylated, as a question's exception does in the batch.
+                    Chemistry: Search.SearchStage.ChemistryOutsideTheBatch(profile, args.Required("spectra"), args.Option("design"), args.Option("alkylation")),
                     LibraryRouteClasses: enriched.Count > 0 ? enriched : null, ProbePrecursorOffsets: probeOffsets,
                     // Decision 0072: the prepared .msl a DIA profile (dia@1) searches.
                     DiaLibrary: args.Option("dia-library"),

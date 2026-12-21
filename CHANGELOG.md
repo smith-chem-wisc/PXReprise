@@ -129,6 +129,12 @@ place of the old at its publishes.
   lost, and `[overlays.mouse]` would add the gene to every mouse search. The files are searched beside the profile's databases and
   the organism's overlays, for that deposit only, and provenance and the manifest note name each with its sha256. While a file is
   missing the deposit waits and downloads nothing. A question with this key loads only on this release.
+- **A search run by hand can be told the cysteines were never alkylated** (`pxreprise search --alkylation none`; aging PXR-A294).
+  The batch searches such a deposit with no cysteine modification under the question's `[exceptions]` `alkylation = "none"`,
+  which `pxreprise search` cannot read, and an SDRF can name a reagent but not its absence. The option outranks the SDRF and
+  the defaults, as the exception does, and provenance records the exception's source with the option as its evidence. Only
+  `none` is taken, and only under a profile that reads each deposit's chemistry. Found on PXD035171: its reagent probe counted
+  79.4% of 717 cysteines unmodified, while its protocol names chloroacetamide.
 - **Statistics run again can replace the ones registered** (`datarepo run differential.register --replace`). A catalog serves
   one differential stage per bundle, so a stage run again over the same search was refused until the operator moved the old
   artefact out of the store by hand. With `--replace` it is registered, and no build serves the old one. Nothing is deleted:
