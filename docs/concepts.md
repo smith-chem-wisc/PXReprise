@@ -249,7 +249,8 @@ one deposit at a time. It downloads the next deposit while the current one is be
 
 1. **Discover.** Search PRIDE for each keyword, and apply the question's relevance rules to each deposit's title,
    description, protocols and keywords.
-2. **Screen and route.** Read the deposit's live PRIDE record: acquisition mode, labelling, instrument, enrichment.
+2. **Screen and route.** Read the deposit's live PRIDE record: acquisition mode, labelling, instrument, enrichment. Where
+   the question has its own SDRF for the deposit, that SDRF decides the enrichment ([Questions](questions.md), `[designs]`).
    Send it to the first of the question's profiles that accepts it, or record what it waits on.
 3. **Size gates.** Whole deposits only: a deposit with more raw files than the profile allows is *deferred*, never
    subsampled, because choosing which runs to keep is a scientific decision.

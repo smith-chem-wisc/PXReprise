@@ -79,10 +79,29 @@ place of the old at its publishes.
   - **An AI reader is warned about every TMT row made before `diff-1.2`,** not only those of the peptide model
     (`p_values_too_small`).
 - **Three profile versions on MetaMorpheus 1.1.17: `label-free-dda@19`, `label-free-dda-lowres@13` and `tmt-dda@9`.** Each
-  changes only the release. GPTMD keeps its one filter
+  changes only the release, which came out on 2026-12-21. What 1.1.17 moves in their searches:
+  - **the PEP q-value holds up on low-resolution data** (MetaMorpheus #3065): on PXD057544, nine mouse ion-trap files, 1.1.16
+    keeps 105 target peptides at 1% and 1.1.17 keeps 4,718, where the q-value keeps 2,623. So `label-free-dda-lowres@13`
+    keeps the PEP q-value filter;
+  - **the PEP column prints an estimated error probability** (#3053). `PEP_QValue`, the q-values and every count are unchanged;
+  - **GPTMD tests a modification on a fixed-modified residue in place of the fixed one**, as the search builds it (#3042).
+    Until now carbamyl and nitrosyl on a carbamidomethylated Cys were scored on top of the carbamidomethyl, 57 Da off;
+  - **every quantified search writes `QuantificationMethods.md`** beside its quantities (#3019).
+
+  GPTMD keeps its one filter
   ([decision 0122](docs/decisions/0122-gptmd-keeps-the-improved-score-filter-alone.md)): also asking for fragment ions that
   pin each modification to its residue was measured, and it cost 11% to 31% of the modified peptidoforms, most of them real.
   A question takes the new versions by name; results already searched keep their version.
+- **A question's curated SDRF decides what a deposit was enriched for** (G179). The screen reads the enrichment from the
+  deposit's text, which describes the whole deposit, so each group of a split took the enrichment of any other: a total
+  proteome beside a phospho arm was recorded as phospho-enriched, and a TMT profile searched it with phospho variable
+  (PXD027540-leptotal and -meptotal, PXD054205-total).
+  - Now an SDRF in `[designs]` whose `characteristics[enrichment process]` says one thing for every row wins: `no enrichment`
+    is none, `enrichment of phosphorylated protein` is phospho, and an enrichment of no named kind (isolated granules) is
+    `other`. A sheet that leaves a row open, or names two kinds, decides nothing, and the text stands as before.
+  - A value curated in the manifest entry still wins over both, so a deposit already delivered keeps its value until its
+    owner changes it. After a re-search the entry's note names the SDRF where the two differ.
+  - `state.json`, the experiment record and the run labels name the source (`curated_sdrf`).
 - **A question can keep the differential stage off one deposit** (`[exceptions.<acc>] differential = false`, or in one
   group of a split; G176, QuantProject 221 and aging REQ-QP-19). Until now only the machine file could turn the stage off,
   for every deposit. Such a deposit is searched and delivered as before, with no `06_differential`; its state entry
