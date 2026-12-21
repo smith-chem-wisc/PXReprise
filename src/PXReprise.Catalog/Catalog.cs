@@ -2604,6 +2604,10 @@ public static partial class CatalogBuilder
         return rowCounts;
     }
 
+    /// <summary>logs' v2 agreement in <c>protein_genes</c>, beside v1's boolean, whose false is both <c>silent</c> and
+    /// <c>disagrees</c> (LOGS-X1). Python 0.32.0 had no such column.</summary>
+    private static string XrefAgreementColumn => SchemaContract.IsPython0320 ? "" : " g.ensembl_xref_agreement,";
+
     /// <summary><c>dataset_databases</c> from the bundle manifests, then <c>protein_genes</c> over it (G64).</summary>
     private static void BuildEngineDerived(DuckDBConnection con, IReadOnlyList<BundleRef> bundles)
     {
@@ -2622,11 +2626,11 @@ public static partial class CatalogBuilder
                     SourcesPy.Str(db["sha256"]),
                     SourcesPy.Get(db, "entries"));
             }
-        Exec(con, @"
+        Exec(con, $@"
         CREATE TABLE protein_genes AS
         SELECT p.dataset_id, p.bundle_id, p.protein_accession, dd.database,
                g.outcome, g.n_genes, g.gene_id, g.gene_symbol, g.gene_biotype, g.source,
-               g.ensembl_xref_agrees, g.gene_set_release, g.search_database_sha256,
+               g.ensembl_xref_agrees,{XrefAgreementColumn} g.gene_set_release, g.search_database_sha256,
                g.definition_id, g.artefact_id
         FROM proteins p
         JOIN dataset_databases dd ON dd.dataset_id = p.dataset_id AND dd.role = 'target'
