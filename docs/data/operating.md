@@ -340,7 +340,7 @@ and any dataset the census does not include, in `catalog_checks` (kind `census`)
     datarepo run go.annotate_databases PXD011740 PXD034564 --store store --input ontology=go.obo
     datarepo run go.resolve_members PXD011740 PXD034564 --store store
     ```
-  - **Reactome, in two engines** (from 1.5.0; kegg's `kegg:DEF-REACTOME-MEMBERSHIP v1`). Reactome is stored once per
+  - **Reactome, in two engines** (from catalog format 19; kegg's `kegg:DEF-REACTOME-MEMBERSHIP v2`). Reactome is stored once per
     database file and per release, never per bundle, and `build` joins the two with `go.resolve_members`' member
     resolution into `protein_reactome`, `reactome_group_status` and `reactome_group_pathways`
     ([build.md](build.md#cross-dataset-tables)). So run `go.resolve_members` over the same datasets, even for a catalog
@@ -352,7 +352,9 @@ and any dataset the census does not include, in `catalog_checks` (kind `census`)
     - `kegg.reactome_membership <PXD...>`: no `--input`. Each TARGET database file the datasets searched (never a
       contaminant panel), its entries' Reactome pathways and KEGG gene ids: one artefact per file, shared by every
       dataset that searched it, as `go.annotate_databases`. The build applies the definition's species code and isoform
-      inheritance across each search's files.
+      inheritance across each search's files. Its run record (`engine_summary`) counts each file's entries by status
+      (`annotated`, `no_reference`, `species_not_covered`, `shuffled_entrapment`) and records what the file's species
+      check dropped, per organism and per entry, which the build needs for those two rules.
 
     ```bash
     datarepo run kegg.reactome_release --store store --input pathways=ReactomePathways.txt --input relation=ReactomePathwaysRelation.txt

@@ -1151,7 +1151,7 @@ public static partial class CatalogBuilder
             }),
         [ReactomeMembershipTable] = new(
             "Every entry of each target database file a served search read, with the Reactome pathways UniProt lists on it "
-            + "(`kegg:DEF-REACTOME-MEMBERSHIP v1`, `kegg.reactome_membership`, mzLib's `ReactomeAccessionAnnotation` over the "
+            + "(`kegg:DEF-REACTOME-MEMBERSHIP v2`, `kegg.reactome_membership`, mzLib's `ReactomeAccessionAnnotation` over the "
             + "file alone). Stored once per FILE and shared by every search that read it, never per bundle, as "
             + "`go_accession_terms` is. Membership is UniProt's statement, verbatim; ancestors are not rows (join to "
             + "`reactome_ancestors`). **Every entry has at least one row**: an entry with no pathway has one pathway-less row "
@@ -1175,11 +1175,15 @@ public static partial class CatalogBuilder
                 ["inherited"] = "True when the entry is a UniProt isoform with no reference of its own and the row is its entry's "
                     + "whole-entry row, the entry being in the same file (kegg's rule, as GO's D37); NULL on a pathway-less row.",
                 ["status"] = "In this file: `annotated` (the row carries a pathway), `no_reference` (UniProt lists no Reactome "
-                    + "reference for the entry, while its organism is covered: NOT 'in no pathway') or `species_not_covered` (no "
-                    + "entry of its organism in the file carries any).",
+                    + "reference for the entry, while its organism is covered: NOT 'in no pathway'), `species_not_covered` (no "
+                    + "entry of its organism in the file carries any) or `shuffled_entrapment` (an entrapment entry other than a "
+                    + "foreign-proteome one, e.g. a shuffled partner: it owns none of the references it holds, since a generator may "
+                    + "have copied its target's, so it carries no pathway and never inherits). A member that takes a "
+                    + "`shuffled_entrapment` entry reads `no_reference` or `species_not_covered` in `protein_reactome`, as an entry "
+                    + "with no reference would.",
                 ["isoform_of"] = "For a UniProt isoform accession (`P04406-2`), its entry (`P04406`), by mzLib's accession parser; "
                     + "NULL otherwise. The catalog applies the inheritance rule across a search's files through it.",
-                ["definition_id"] = "`kegg:DEF-REACTOME-MEMBERSHIP v1`, from mzLib's file.",
+                ["definition_id"] = "`kegg:DEF-REACTOME-MEMBERSHIP v2`, from mzLib's file.",
                 ["artefact_id"] = "The `kegg.reactome_membership` artefact (`catalog_engine_artefacts`).",
             }),
         [ReactomeSpeciesTable] = new(
@@ -1202,7 +1206,8 @@ public static partial class CatalogBuilder
             "Every KEGG GENES id UniProt lists on an entry of each database file, verbatim, for link-outs only "
             + "(`kegg.reactome_membership`, mzLib's `KeggGeneLinksTsv`). No KEGG pathway, orthology or module is stored, and "
             + "nothing calls KEGG. There are no status rows: for a file served here, an entry with no row is one UniProt lists "
-            + "no KEGG id for. The ids are UniProt's (CC BY 4.0).",
+            + "no KEGG id for, or an entrapment entry other than a foreign-proteome one, which has none: a shuffled partner's "
+            + "copied id names its target's gene (kegg D26). The ids are UniProt's (CC BY 4.0).",
             new Dictionary<string, string>(StringComparer.Ordinal)
             {
                 ["database_sha256"] = "The database file (`reactome_membership.database_sha256`).",
@@ -1229,7 +1234,9 @@ public static partial class CatalogBuilder
                     + "from any enrichment, hit list and background alike.",
                 ["reactome_status"] = "`annotated` (it takes at least one pathway), `no_entry` (the search's databases do not hold "
                     + "it), `no_reference` (UniProt lists no Reactome reference for its entry, or only ones scoped to other "
-                    + "isoforms) or `species_not_covered` (no entry of its organism in the set carries any).",
+                    + "isoforms) or `species_not_covered` (no entry of its organism in the set carries any). A shuffled entrapment "
+                    + "entry (`reactome_membership.status = 'shuffled_entrapment'`) takes no pathway and reads as an entry with "
+                    + "no reference: `no_reference`, or `species_not_covered` when its organism is not covered.",
                 ["pathway_id"] = "A Reactome pathway it takes directly; NULL on its pathway-less row.",
                 ["inherited"] = "True when it takes the pathway only as its UniProt entry's (an isoform with no Reactome reference "
                     + "of its own, kegg's rule as GO's D37); NULL on a pathway-less row.",

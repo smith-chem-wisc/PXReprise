@@ -7,8 +7,8 @@ using DuckDB.NET.Data;
 namespace PXReprise.Catalog;
 
 /// <summary>Reactome pathways and KEGG gene links as repository-wide reference data: stored once per database file and
-/// per release, never per bundle, and joined by the catalog (kegg's <c>kegg:DEF-REACTOME-MEMBERSHIP v1</c>; mzLib #1536,
-/// #1537 and #1576).</summary>
+/// per release, never per bundle, and joined by the catalog (kegg's <c>kegg:DEF-REACTOME-MEMBERSHIP v2</c>; mzLib #1536,
+/// #1537 and #1576, and #1667 and #1670 in 1.0.602).</summary>
 /// <remarks>
 /// <para><b>GO's pattern</b> (<c>CatalogGo.cs</c>), applied to kegg's two engines:</para>
 /// <list type="number">
@@ -27,7 +27,7 @@ namespace PXReprise.Catalog;
 /// each group's pathways with how many of its members carry each.</item>
 /// <item><b>Checks</b> that fail the build: every member has a status, every entry a member takes is in its search's
 /// files, each artefact's rows are all there, one release per catalog, one Reactome code per organism (dataRepo
-/// KEGG-D6), and the two exactness conditions below.</item>
+/// KEGG-D6), and the exactness condition below.</item>
 /// </list>
 /// <para><b>Per file, with the definition's two set-wide rules applied here, over every file the search read</b> (kegg
 /// 010; GO's inheritance is applied the same way). mzLib's <c>ReactomeAccessionAnnotation</c> reads the target proteins
@@ -39,21 +39,24 @@ namespace PXReprise.Catalog;
 /// union is exact). A file's rows are then kept only when their prefix is that code.</item>
 /// <item><b>An isoform with no reference of its own</b> takes its entry's whole-entry rows, flagged inherited. Here: over
 /// the union, through <c>reactome_membership.isoform_of</c> (mzLib's accession parser), so an isoform held in another file
-/// than its entry inherits as it does over the whole set. The rows a file inherited within itself are left out, and every
-/// entry's status is read again over the union: <c>species_not_covered</c> only when no file of the search gives its
-/// organism any reference.</item>
+/// than its entry inherits as it does over the whole set. An isoform a file's species check left with no reference of its
+/// own had one, so it inherits nothing: each artefact lists those entries (mzLib #1667's
+/// <c>AccessionsWithAllReferencesDropped</c>, in its run record). An entry that reads <c>shuffled_entrapment</c> in every
+/// file owns none of its references and never inherits (mzLib #1670). The rows a file inherited within itself are left
+/// out, and every entry's status is read again over the union: <c>species_not_covered</c> only when no file of the search
+/// gives its organism any reference of its own.</item>
 /// </list>
-/// <para><b>Exact, or refused.</b> The per-file artefacts give the same rows as mzLib over the whole set except in two
-/// cases they cannot see into, and a check fails the build in each rather than guess: an organism whose code one file
-/// read while another file's references of other prefixes could change the set's majority (the code file's dropped count
-/// is an upper bound), and an isoform that inherits here but whose file's species check dropped references, its entry
-/// being in another file (it may have had references of its own). Neither arises in a UniProt proteome.</para>
+/// <para><b>Exact, or refused.</b> The per-file artefacts give the same rows as mzLib over the whole set except in one case
+/// they cannot see into, and a check fails the build there rather than guess: an organism whose code one file read while
+/// another file's references of other prefixes could change the set's majority (the code files' dropped counts for that
+/// organism, in their run records, are an upper bound). It does not arise in a UniProt proteome.</para>
 /// <para><b>The member join is the definition's "Per member" and "Group level" text, with equality joins only</b> (mzLib's
 /// <c>TestReactomePerDatabaseTables.JoinMembers</c> and <c>JoinGroup</c>, ported to SQL): a member takes its entry's
 /// whole-entry rows (on <c>annotated_as</c>) and every isoform row whose <c>sequence_accession</c> is its own, DISTINCT. It
 /// reads <c>no_entry</c> when the member resolution says so, <c>annotated</c> when it takes a pathway, and otherwise its
 /// entry's status, except that an entry reading <c>annotated</c> gives <c>no_reference</c> (kegg D20: its references are
-/// scoped to other isoforms). A group reads the highest of <c>annotated &gt; contaminant &gt; no_entry &gt;
+/// scoped to other isoforms), and a shuffled entrapment entry gives what an entry with no reference gives (kegg D28): the
+/// join reads its status from its organism, never T1's <c>shuffled_entrapment</c>. A group reads the highest of <c>annotated &gt; contaminant &gt; no_entry &gt;
 /// species_not_covered &gt; no_reference</c>, over one member set for everything; entrapment is a label, never a count
 /// change. Ancestors are not expanded: join a pathway to <c>reactome_ancestors</c> to roll it up.</para>
 /// </remarks>
@@ -160,8 +163,16 @@ public static partial class CatalogBuilder
         (SourcesPy.Get(ReactomeSummary(a), "species_codes") as IReadOnlyDictionary<string, object?> ?? new Dictionary<string, object?>())
             .Where(kv => kv.Value is string).ToDictionary(kv => kv.Key, kv => (string)kv.Value!, StringComparer.Ordinal);
 
-    /// <summary>How many references a membership artefact's file dropped for a prefix other than its organism's code.</summary>
-    private static long DroppedOf(ArtefactRef a) => PyInt(SourcesPy.Get(ReactomeSummary(a), "dropped_foreign_references") ?? 0L);
+    /// <summary>How many references a membership artefact's file dropped, per organism with a code, for a prefix other than
+    /// that code (its run record's <c>dropped_foreign_references_by_organism</c>, mzLib #1667).</summary>
+    internal static IReadOnlyDictionary<string, long> DroppedByOrganismOf(ArtefactRef a) =>
+        (SourcesPy.Get(ReactomeSummary(a), "dropped_foreign_references_by_organism") as IReadOnlyDictionary<string, object?> ?? new Dictionary<string, object?>())
+            .ToDictionary(kv => kv.Key, kv => PyInt(kv.Value), StringComparer.Ordinal);
+
+    /// <summary>The entries of a membership artefact's file with Reactome references of their own that its species check
+    /// left with none (its run record's <c>accessions_with_all_references_dropped</c>, mzLib #1667).</summary>
+    internal static IReadOnlyList<string> AllReferencesDroppedOf(ArtefactRef a) =>
+        (SourcesPy.Get(ReactomeSummary(a), "accessions_with_all_references_dropped") as IEnumerable<object?> ?? []).Select(PyStr).ToList();
 
     /// <summary>kegg's artefacts for these bundles, the member artefacts of the searches they serve, and three coverage
     /// checks that always pass and say what is not served.</summary>
@@ -303,8 +314,10 @@ public static partial class CatalogBuilder
     /// <summary>One served search, as the build derives its rows.</summary>
     /// <param name="DatabaseSha256s">Every target database file the search read: the files its rows are read from.</param>
     /// <param name="MembersPath">The search's <c>go.resolve_members</c> Parquet: the entry each member takes.</param>
+    /// <param name="AllReferencesDropped">Every entry one of those files' species checks left with none of its own references
+    /// (each artefact's <c>accessions_with_all_references_dropped</c>): it had a reference of its own, so it never inherits.</param>
     internal sealed record ReactomeSearch(string DatasetId, string BundleId, string AnnotationDbSha256, IReadOnlyList<string> DatabaseSha256s,
-        string MembersPath, string SourceId, string SourceVersion, string ReactomeRelease);
+        string MembersPath, string SourceId, string SourceVersion, string ReactomeRelease, IReadOnlyList<string> AllReferencesDropped);
 
     /// <summary>What a build serves: the release artefact, the membership artefacts by file, and the served searches.</summary>
     private sealed record ReactomePlan(ArtefactRef? Release, IReadOnlyDictionary<string, ArtefactRef> Memberships,
@@ -348,8 +361,10 @@ public static partial class CatalogBuilder
             var set = search.AnnotationDbSha256!;
             var version = $"Reactome release {number}; mzLib {string.Join(", ", mzlib)}; {release.Record.GetValueOrDefault("definition_id")}; "
                 + $"annotation db {set}; artefacts {string.Join(", ", used.Select(a => $"{a.Engine}/{a.ArtefactId}"))}";
-            served.Add((b, new ReactomeSearch(b.DatasetId, b.BundleId, set, search.Targets.Select(t => t.Sha256).Distinct(StringComparer.Ordinal).ToList(),
-                ArtefactTable(matched[0], GoGroupMembersTable), sourceId, version, number), matched[0]));
+            var shas = search.Targets.Select(t => t.Sha256).Distinct(StringComparer.Ordinal).ToList();
+            var allDropped = shas.SelectMany(s => AllReferencesDroppedOf(byFile[s])).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
+            served.Add((b, new ReactomeSearch(b.DatasetId, b.BundleId, set, shas,
+                ArtefactTable(matched[0], GoGroupMembersTable), sourceId, version, number, allDropped), matched[0]));
         }
         // Every membership artefact given is served, a search's or not: a database's membership is reference data.
         return new ReactomePlan(release, byFile, served);
@@ -401,9 +416,13 @@ public static partial class CatalogBuilder
     /// definition's rule over the union (a strict majority of at least 10, each (entry, pathway) once). <c>own</c>: the
     /// references whose prefix is that code, or all of them when the organism has none.</item>
     /// <item><c>eff</c>: the rows each entry takes: its own, and for a UniProt isoform with no reference of its own in any
-    /// file (<c>has_own</c>, which also counts one a file's species check removed beside its entry), its entry's
-    /// whole-entry rows, inherited. <c>entry</c>: its status over the set: <c>annotated</c> with a row, else
-    /// <c>no_reference</c> when any file gives its organism a reference, else <c>species_not_covered</c>.</item>
+    /// file, its entry's whole-entry rows, inherited. <c>has_own</c> is the entries with a kept reference and those a
+    /// file's species check left with none (<c>{dropped}</c>, mzLib's <c>AccessionsWithAllReferencesDropped</c>): mzLib reads
+    /// inheritance before the check, so neither inherits. An entry every file reads <c>shuffled_entrapment</c>
+    /// (<c>shuffled</c>: an entrapment entry other than a foreign-proteome one, which owns none of its references) never
+    /// inherits either. <c>entry</c>: its status over the set: <c>annotated</c> with a row, else <c>no_reference</c> when
+    /// any file gives its organism a reference of its own, else <c>species_not_covered</c>. A shuffled entry reads what an
+    /// entry with no reference reads (kegg 014, D28): <c>shuffled_entrapment</c> is T1's status, never a member's.</item>
     /// </list>
     /// <para>Then the member join (mzLib's <c>JoinMembers</c>, kegg's "Per member"):</para>
     /// <list type="number">
@@ -422,7 +441,7 @@ public static partial class CatalogBuilder
         res AS (SELECT accession, annotated_as, resolution, entrapment, sequence_accession FROM read_parquet({members})),
         db AS (
             SELECT database_sha256, accession, organism, coalesce(organism, 'unknown') AS org, pathway_id, pathway_species,
-                   sequence_accession, inherited, isoform_of
+                   sequence_accession, inherited, status, isoform_of
             FROM reactome_membership WHERE database_sha256 IN ({files})
         ),
         own_raw AS (
@@ -449,17 +468,15 @@ public static partial class CatalogBuilder
         ),
         entries AS (SELECT accession, coalesce(min(organism), 'unknown') AS org, min(isoform_of) AS isoform_of FROM db GROUP BY accession),
         own_whole AS (SELECT DISTINCT accession, pathway_id FROM own WHERE sequence_accession IS NULL),
-        dropped_own AS (
-            SELECT DISTINCT i.accession FROM db i JOIN db e ON e.database_sha256 = i.database_sha256 AND e.accession = i.isoform_of
-            WHERE i.pathway_id IS NULL AND e.pathway_id IS NOT NULL AND e.sequence_accession IS NULL AND NOT e.inherited
-        ),
-        has_own AS (SELECT accession FROM own_raw UNION SELECT accession FROM dropped_own),
+        has_own AS (SELECT accession FROM own_raw UNION SELECT unnest({dropped}::VARCHAR[]) AS accession),
+        shuffled AS (SELECT accession FROM db GROUP BY accession HAVING bool_and(status = 'shuffled_entrapment')),
         eff AS (
             SELECT accession, pathway_id, sequence_accession, false AS inherited FROM own
             UNION ALL
             SELECT e.accession, w.pathway_id, NULL AS sequence_accession, true AS inherited
             FROM entries e JOIN own_whole w ON w.accession = e.isoform_of
             WHERE e.isoform_of IS NOT NULL AND e.accession NOT IN (SELECT accession FROM has_own)
+              AND e.accession NOT IN (SELECT accession FROM shuffled)
         ),
         entry AS (
             SELECT e.accession,
@@ -547,6 +564,7 @@ public static partial class CatalogBuilder
             .Replace("{groups}", groups)
             .Replace("{members}", Quote(AsPosix(search.MembersPath)))
             .Replace("{files}", string.Join(", ", search.DatabaseSha256s.Select(Quote)))
+            .Replace("{dropped}", "[" + string.Join(", ", search.AllReferencesDropped.Select(Quote)) + "]")
         + "\n" + select
             .Replace("{dataset}", Quote(search.DatasetId))
             .Replace("{bundle}", Quote(search.BundleId))
@@ -601,33 +619,31 @@ public static partial class CatalogBuilder
 
     // --- checks --------------------------------------------------------------------------------------------
 
-    /// <summary>The two cases in which per-file artefacts cannot give mzLib's rows over the whole set, for one served
-    /// search: each organism whose code a file read, with how many of the set's references carry it and how many carry
-    /// another prefix in the files that read none; and each isoform that inherits here although a file holding it, without
-    /// its entry, read its organism's code (that file's species check may have dropped references of its own).</summary>
+    /// <summary>The one case in which per-file artefacts cannot give mzLib's rows over the whole set, for one served
+    /// search: an organism whose code a file read, while the references of other prefixes in the files that read none,
+    /// with the ones the code's files dropped for that organism, could outvote it over the set.</summary>
+    /// <remarks>An isoform's inheritance needs no such check from mzLib 1.0.602: each file lists the entries its species
+    /// check left with none of their own references (<see cref="ReactomeSearch.AllReferencesDropped"/>), so the join knows
+    /// which isoforms had a reference of their own wherever their entry is.</remarks>
     /// <param name="groups">The search's groups (<see cref="GoGroupsOf"/>; a test passes its own).</param>
-    /// <param name="droppedByFile">Each file's count of references its species check dropped (its artefact's
-    /// <c>dropped_foreign_references</c>).</param>
-    /// <returns>One sentence per case the build cannot make exact; empty when the search's rows are mzLib's.</returns>
-    internal static List<string> ReactomeInexact(DuckDBConnection con, ReactomeSearch search, string groups, IReadOnlyDictionary<string, long> droppedByFile)
+    /// <param name="droppedByFile">Each file's count of references its species check dropped, per organism (its artefact's
+    /// <c>dropped_foreign_references_by_organism</c>). A file's total would mix its organisms, so a file holding two
+    /// organisms would wrongly put a code in doubt.</param>
+    /// <returns>One sentence per organism whose code the build cannot make exact; empty when the search's rows are
+    /// mzLib's.</returns>
+    internal static List<string> ReactomeInexact(DuckDBConnection con, ReactomeSearch search, string groups,
+        IReadOnlyDictionary<string, IReadOnlyDictionary<string, long>> droppedByFile)
     {
-        var (codes, isoforms) = ReactomeExactness(con, search, groups);
         var inexact = new List<string>();
-        foreach (var row in codes)
+        foreach (var row in ReactomeCodeCounts(con, search, groups))
         {
+            var organism = PyStr(row[0]);
             var codedIn = (row[4] as System.Collections.IEnumerable)?.Cast<object?>().Select(PyStr).ToList() ?? [];
-            var dropped = codedIn.Sum(f => droppedByFile.GetValueOrDefault(f));
+            var dropped = codedIn.Sum(f => droppedByFile.GetValueOrDefault(f)?.GetValueOrDefault(organism) ?? 0);
             var (nCode, nOther) = (PyInt(row[2]), PyInt(row[3]));
             if (nCode <= nOther + dropped)
-                inexact.Add($"{search.DatasetId}: {PyStr(row[0])}'s code {PyStr(row[1])} has {nCode} references against {nOther} of other "
+                inexact.Add($"{search.DatasetId}: {organism}'s code {PyStr(row[1])} has {nCode} references against {nOther} of other "
                     + $"prefixes and up to {dropped} the code's files dropped, so the whole set's majority cannot be read from the files");
-        }
-        foreach (var row in isoforms)
-        {
-            var file = PyStr(row[1]);
-            if (droppedByFile.GetValueOrDefault(file) > 0)
-                inexact.Add($"{search.DatasetId}: {PyStr(row[0])} inherits its entry's rows, but {file[..Math.Min(12, file.Length)]}, which holds it "
-                    + "without its entry, dropped references whose prefix was not its organism's code, so it may have had references of its own");
         }
         return inexact;
     }
@@ -638,25 +654,16 @@ public static partial class CatalogBuilder
         Query(con, ReactomeSql(search, groups, "SELECT org, species_code FROM setcode ORDER BY org"))
             .Select(r => (PyStr(r[0]), PyStr(r[1]))).ToList();
 
-    private static (List<object?[]> Codes, List<object?[]> Isoforms) ReactomeExactness(DuckDBConnection con, ReactomeSearch search, string groups)
-    {
-        var codes = Query(con, ReactomeSql(search, groups, @"
+    /// <summary>Each organism whose code a file of the search read: the code, how many of the set's references carry it
+    /// and how many carry another prefix, and the files that read it.</summary>
+    private static List<object?[]> ReactomeCodeCounts(DuckDBConnection con, ReactomeSearch search, string groups) =>
+        Query(con, ReactomeSql(search, groups, @"
             SELECT f.org, f.species_code, count(*) FILTER (WHERE r.pathway_species = f.species_code) AS n_code,
                    count(*) FILTER (WHERE r.pathway_species IS DISTINCT FROM f.species_code) AS n_other,
                    (SELECT list(DISTINCT s.database_sha256) FROM reactome_species s
                     WHERE s.database_sha256 IN ({files}) AND s.organism = f.org AND s.species_code IS NOT NULL) AS coded_in
             FROM filecodes f JOIN refs r ON r.org = f.org GROUP BY f.org, f.species_code ORDER BY f.org"
             .Replace("{files}", string.Join(", ", search.DatabaseSha256s.Select(Quote)))));
-        var isoforms = Query(con, ReactomeSql(search, groups, @"
-            SELECT DISTINCT e.accession, x.database_sha256 FROM entries e
-            JOIN db x ON x.accession = e.accession
-            JOIN reactome_species s ON s.database_sha256 = x.database_sha256 AND s.organism = e.org AND s.species_code IS NOT NULL
-            WHERE e.isoform_of IS NOT NULL AND e.accession NOT IN (SELECT accession FROM has_own)
-              AND e.isoform_of IN (SELECT accession FROM own_whole)
-              AND NOT EXISTS (SELECT 1 FROM db y WHERE y.database_sha256 = x.database_sha256 AND y.accession = e.isoform_of)
-            ORDER BY 1, 2"));
-        return (codes, isoforms);
-    }
 
     /// <summary>The Reactome tables hold every row of every served artefact and agree with each other.</summary>
     /// <remarks>
@@ -668,9 +675,9 @@ public static partial class CatalogBuilder
     /// otherwise the member resolution and the membership were built from different databases.</item>
     /// <item>One Reactome code per organism over every served search, the codes the catalog read over a search's files
     /// included (dataRepo KEGG-D6; <c>unknown</c> excepted).</item>
-    /// <item>The per-file artefacts are exact for every served search (<see cref="ReactomeExactness"/>): an organism's code
-    /// a file read is the set's whenever its references outnumber every other prefix's, those the code files dropped
-    /// included; and no inheriting isoform is one a file's species check may have stripped.</item>
+    /// <item>The per-file artefacts are exact for every served search (<see cref="ReactomeInexact"/>): an organism's code
+    /// a file read is the set's whenever its references outnumber every other prefix's, those the code files dropped for
+    /// that organism included.</item>
     /// <item>No search's group is in <c>reactome_group_status</c> twice.</item>
     /// <item>Release drift (kegg's definition): how many of the served files' pathway ids the release has. It always
     /// passes: an id UniProt cites and the release lacks reads <c>not_in_release</c>, with no name or ancestors.</item>
@@ -736,7 +743,7 @@ public static partial class CatalogBuilder
         // KEGG-D6 over the codes the build read too, and the two exactness conditions, one served search at a time.
         var codesByOrganism = new SortedDictionary<string, SortedSet<string>>(StringComparer.Ordinal);
         var inexact = new List<string>();
-        var droppedByFile = plan.Memberships.ToDictionary(kv => kv.Key, kv => DroppedOf(kv.Value), StringComparer.Ordinal);
+        var droppedByFile = plan.Memberships.ToDictionary(kv => kv.Key, kv => DroppedByOrganismOf(kv.Value), StringComparer.Ordinal);
         foreach (var (_, search, _) in plan.Served)
         {
             var groups = GoGroupsOf(search.BundleId);

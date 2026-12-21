@@ -163,21 +163,24 @@ public class ReactomeCatalogTests
 
     /// <summary>A catalog holding the given files' membership artefacts, each annotated alone by the engine's code, and the
     /// search over all of them; the search, ready to derive.</summary>
-    private (DuckDBConnection Con, CatalogBuilder.ReactomeSearch Search, Dictionary<string, long> Dropped) Catalog(IReadOnlyList<Protein[]> files)
+    private (DuckDBConnection Con, CatalogBuilder.ReactomeSearch Search, Dictionary<string, IReadOnlyDictionary<string, long>> Dropped) Catalog(IReadOnlyList<Protein[]> files)
     {
         var con = CatalogBuilder.Open(":memory:", readOnly: false);
         CatalogBuilder.CreateGoTables(con);
         CatalogBuilder.CreateReactomeTables(con);
         var shas = new List<string>();
-        var dropped = new Dictionary<string, long>(StringComparer.Ordinal);
+        var dropped = new Dictionary<string, IReadOnlyDictionary<string, long>>(StringComparer.Ordinal);
+        var allDropped = new SortedSet<string>(StringComparer.Ordinal);
         for (var i = 0; i < files.Count; i++)
         {
             var sha = $"{i:x2}{new string('f', 62)}";
             shas.Add(sha);
             var work = Path.Combine(_root, $"file{i}");
             Directory.CreateDirectory(work);
-            var (membership, _, links, _) = ReactomeEngines.AnnotateFile(files[i], sha, work, $"file {i}");
-            dropped[sha] = long.Parse(membership.Header.GetValueOrDefault("dropped_foreign_references") ?? "0", CultureInfo.InvariantCulture);
+            var (membership, _, links, _, annotation) = ReactomeEngines.AnnotateFile(files[i], sha, work, $"file {i}");
+            // What the engine records in run.json, as the build reads it back.
+            dropped[sha] = annotation.DroppedForeignReferencesByOrganism.ToDictionary(kv => kv.Key, kv => (long)kv.Value, StringComparer.Ordinal);
+            allDropped.UnionWith(annotation.AccessionsWithAllReferencesDropped);
             CatalogBuilder.LoadReactomeMembership(con,
                 Parquet(CatalogBuilder.ReactomeMembershipTable, ReactomeEngines.Columns, ReactomeEngines.MembershipRows(membership)),
                 Parquet(CatalogBuilder.KeggGeneLinksTable, ReactomeEngines.Columns, ReactomeEngines.KeggRows(links)),
@@ -190,7 +193,7 @@ public class ReactomeCatalogTests
         var resolutionPath = Path.Combine(_root, "c.tsv");
         using (var w = new StreamWriter(resolutionPath)) MemberResolutionTsv.Write(w, resolved, set);
         var members = Parquet(CatalogBuilder.GoGroupMembersTable, GoReferenceEngines.Columns, GoReferenceEngines.MemberRows(MemberResolutionTsv.Read(resolutionPath)));
-        return (con, new CatalogBuilder.ReactomeSearch("PXD000000", "bundle", set, shas, members, "source", "version", "96"), dropped);
+        return (con, new CatalogBuilder.ReactomeSearch("PXD000000", "bundle", set, shas, members, "source", "version", "96", allDropped.ToList()), dropped);
     }
 
     /// <summary>The fixture groups as the derivation reads them.</summary>
@@ -296,7 +299,8 @@ public class ReactomeCatalogTests
                 .Select(r => string.Join("|", r)).Order(StringComparer.Ordinal).ToList();
             TestContext.Out.WriteLine($"{files[0].Length} + {files[1].Length} entries; {rows.Count} pathway rows; {status.Count} statuses; "
                 + $"{rows.Count(r => r.EndsWith("|true", StringComparison.Ordinal))} inherited rows on "
-                + $"{rows.Where(r => r.EndsWith("|true", StringComparison.Ordinal)).Select(r => r.Split('|')[0]).Distinct().Count()} isoforms; dropped {string.Join(", ", dropped.Values)}");
+                + $"{rows.Where(r => r.EndsWith("|true", StringComparison.Ordinal)).Select(r => r.Split('|')[0]).Distinct().Count()} isoforms; dropped "
+                + string.Join("; ", dropped.Values.Select(d => string.Join(", ", d.Select(kv => $"{kv.Key}={kv.Value}")))) + $"; stripped {search.AllReferencesDropped.Count}");
             Assert.Multiple(() =>
             {
                 Assert.That(rows, Has.Count.GreaterThan(40_000));
@@ -311,9 +315,10 @@ public class ReactomeCatalogTests
         }
     }
 
-    /// <summary>The two cases per-file artefacts cannot settle are named, never guessed: an organism whose code one file
-    /// read while another file's references of other prefixes, with the ones the code's file dropped, could outvote it;
-    /// and an isoform a file's species check may have stripped, held apart from its entry.</summary>
+    /// <summary>The one case per-file artefacts cannot settle is named, never guessed: an organism whose code one file
+    /// read while another file's references of other prefixes, with the ones the code's file dropped for that organism,
+    /// could outvote it. An isoform its file's species check stripped is settled from the file's record wherever its entry
+    /// is (mzLib #1667), so it is never refused.</summary>
     [Test]
     public void WhatPerFileArtefactsCannotSettleIsNamed()
     {
@@ -325,7 +330,7 @@ public class ReactomeCatalogTests
         var (con, search, dropped) = Catalog([[Many("P00001", "HSA", 10), Many("P00002", "MMU", 9)], [Many("P00003", "MMU", 2)]]);
         using (con)
         {
-            Assert.That(dropped.Values, Is.EqualTo(new[] { 9L, 0L }));
+            Assert.That(dropped.Values.Select(d => d.GetValueOrDefault("NCBITaxon:9606")), Is.EqualTo(new[] { 9L, 0L }));
             var inexact = CatalogBuilder.ReactomeInexact(con, search, GroupsSql(con), dropped);
             Assert.That(inexact.Single(), Does.Contain("NCBITaxon:9606's code HSA has 10 references against 2 of other prefixes and up to 9"));
         }
@@ -334,23 +339,27 @@ public class ReactomeCatalogTests
         (con, search, dropped) = Catalog([[Many("P00001", "HSA", 12), Many("P00002", "MMU", 1)], [Many("P00003", "MMU", 1)]]);
         using (con) Assert.That(CatalogBuilder.ReactomeInexact(con, search, GroupsSql(con), dropped), Is.Empty);
 
-        // P00009-2's only reference is foreign, so its file drops it; over the set it would not inherit, but here its entry
-        // is in the other file and the file cannot say it had a reference.
-        (con, search, dropped) = Catalog([[Many("P00001", "HSA", 12), P("P00009-2", Human, Reactome("R-MMU-9001"))], [P("P00009", Human, Reactome("R-HSA-9001"))]]);
-        using (con)
+        // P00009-2's only reference is foreign, so its file drops it. Its entry is in the other file, and the file's record
+        // says it had a reference of its own, so it inherits nothing, as over the set, beside its entry or apart from it.
+        string[][] apart = [["P00001", "P00009-2"], ["P00009"]];
+        string[][] beside = [["P00001", "P00009-2", "P00009"]];
+        foreach (var layout in new[] { apart, beside })
         {
-            var inexact = CatalogBuilder.ReactomeInexact(con, search, GroupsSql(con), dropped);
-            Assert.That(inexact.Single(), Does.Contain("P00009-2 inherits its entry's rows"));
-        }
-
-        // Beside its entry, the same isoform is settled from the file itself: it had a reference, so it does not inherit.
-        (con, search, dropped) = Catalog([[Many("P00001", "HSA", 12), P("P00009-2", Human, Reactome("R-MMU-9001")), P("P00009", Human, Reactome("R-HSA-9001"))]]);
-        using (con)
-        {
-            var groups = GroupsSql(con);
-            Assert.That(CatalogBuilder.ReactomeInexact(con, search, groups, dropped), Is.Empty);
-            Assert.That(CatalogBuilder.Query(con, CatalogBuilder.ReactomeSql(search, groups, "SELECT status FROM entry WHERE accession = 'P00009-2'")).Single()[0],
-                Is.EqualTo("no_reference"), "as mzLib over the set: its reference was foreign, so it inherits nothing");
+            var proteins = new Dictionary<string, Protein>(StringComparer.Ordinal)
+            {
+                ["P00001"] = Many("P00001", "HSA", 12),
+                ["P00009-2"] = P("P00009-2", Human, Reactome("R-MMU-9001")),
+                ["P00009"] = P("P00009", Human, Reactome("R-HSA-9001")),
+            };
+            (con, search, dropped) = Catalog(layout.Select(f => f.Select(k => proteins[k]).ToArray()).ToList());
+            using (con)
+            {
+                var groups = GroupsSql(con);
+                Assert.That(search.AllReferencesDropped, Is.EqualTo(new[] { "P00009-2" }));
+                Assert.That(CatalogBuilder.ReactomeInexact(con, search, groups, dropped), Is.Empty, "nothing refused");
+                Assert.That(CatalogBuilder.Query(con, CatalogBuilder.ReactomeSql(search, groups, "SELECT status FROM entry WHERE accession = 'P00009-2'")).Single()[0],
+                    Is.EqualTo("no_reference"), "as mzLib over the set: its reference was foreign, so it inherits nothing");
+            }
         }
     }
 }

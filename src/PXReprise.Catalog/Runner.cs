@@ -100,7 +100,7 @@ public static class Runner
     public const string GoDatabaseRole = "annotation_database";
 
     /// <summary>kegg (T1 and T4): one database file's Reactome membership and KEGG gene links
-    /// (<c>kegg:DEF-REACTOME-MEMBERSHIP v1</c>, mzLib #1576). One artefact per (file, mzLib, definition), shared by every
+    /// (<c>kegg:DEF-REACTOME-MEMBERSHIP v2</c>, mzLib #1576 and #1670). One artefact per (file, mzLib, definition), shared by every
     /// search that read the file, as <see cref="GoAnnotateDatabases"/>; the catalog applies the definition's two set-wide
     /// rules over a search's files (<c>CatalogReactome.cs</c>).</summary>
     public const string ReactomeMembership = "kegg.reactome_membership";

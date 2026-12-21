@@ -17,7 +17,8 @@ namespace PXReprise.Runner;
 public sealed record ReactomeReleaseFiles(string Release, string PathwaysSha256, string RelationSha256, string Attribution);
 
 /// <summary>kegg's two engines: Reactome stored once per target set and once per release, never per bundle, and joined
-/// by the catalog (<c>kegg:DEF-REACTOME-MEMBERSHIP v1</c>; mzLib #1536, #1537 and #1576, released in 1.0.598).</summary>
+/// by the catalog (<c>kegg:DEF-REACTOME-MEMBERSHIP v2</c>; mzLib #1536, #1537 and #1576, released in 1.0.598, and #1667
+/// and #1670, released in 1.0.602).</summary>
 /// <remarks>
 /// <para>go's pattern (<see cref="GoReferenceEngines"/>): each engine computes nothing about Reactome. It decides what to
 /// run on, checks every input against what the bundles recorded, runs mzLib, reads mzLib's own files back with mzLib's
@@ -31,7 +32,8 @@ public sealed record ReactomeReleaseFiles(string Release, string PathwaysSha256,
 /// entry's rows, are applied again by the catalog over every file the search read (<c>CatalogReactome.cs</c>), as GO's
 /// inheritance is. So each row also carries <c>isoform_of</c> (mzLib's accession parser, as GO's) and
 /// <c>pathway_species</c> (the id's species code, read as mzLib's species rule reads it), and the artefact records the
-/// file's species codes and how many references the file's own species check dropped.</item>
+/// file's species codes, how many references the file's own species check dropped for each organism, and which entries it
+/// left with none of their own (mzLib #1667): the catalog's two rules need both, and the rows cannot say either.</item>
 /// <item><see cref="ReleaseEngine"/> (T2, T3 and the closure): one Reactome release's pathways, hierarchy and ancestors
 /// (<c>ReactomeRelease</c>, <c>ReactomeReleaseTsv</c>), one artefact per (the two files, mzLib, definition). It takes no
 /// bundle, and only a release listed in <see cref="Releases"/>.</item>
@@ -49,8 +51,12 @@ public static class ReactomeEngines
     public const string ReleaseEngine = PXReprise.Catalog.Runner.ReactomeRelease;
 
     /// <summary>kegg's definition: what membership means, and the release tables' rules. mzLib writes the same id in T1's
-    /// header (<c>ReactomeAccessionAnnotation.DefinitionId</c> and <c>DefinitionVersion</c>).</summary>
-    public const string DefinitionId = "kegg:DEF-REACTOME-MEMBERSHIP v1";
+    /// header (<c>ReactomeAccessionAnnotation.DefinitionId</c> and <c>DefinitionVersion</c>), and the engine refuses a file
+    /// that names another.</summary>
+    /// <remarks>v2 from mzLib 1.0.602 (mzLib #1670; go's D39 applied to Reactome): an entrapment entry other than a
+    /// foreign-proteome one owns none of its references, reads <c>shuffled_entrapment</c> and never inherits. mzLib's reader
+    /// refuses a v1 file, and the id is in the artefact id, so every membership artefact is written again under v2.</remarks>
+    public const string DefinitionId = "kegg:DEF-REACTOME-MEMBERSHIP v2";
 
     /// <summary>The input roles of <see cref="ReleaseEngine"/>: Reactome's two flat files.</summary>
     public static readonly IReadOnlyList<string> ReleaseRoles = ["pathways", "relation"];
@@ -202,8 +208,11 @@ public static class ReactomeEngines
 
     // --- kegg.reactome_membership ------------------------------------------------------------------------------
 
-    /// <summary>"annotated", "no_reference" or "species_not_covered", as mzLib's file spells them.</summary>
+    /// <summary>"annotated", "no_reference", "species_not_covered" or "shuffled_entrapment", as mzLib's file spells them.</summary>
     public static string StatusName(ReactomeMembershipStatus status) => ReactomeMembershipTsv.StatusName(status);
+
+    /// <summary>Every status of T1, in mzLib's order: the keys of a run record's <c>entries_by_status</c>.</summary>
+    public static IReadOnlyList<string> StatusNames { get; } = Enum.GetValues<ReactomeMembershipStatus>().Select(StatusName).ToList();
 
     /// <summary>A Reactome stable id and its species code, as mzLib's species rule reads it
     /// (<c>ReactomeAccessionAnnotation</c>'s <c>^R-(?&lt;species&gt;[A-Z]{3})-\d+$</c>).</summary>
@@ -276,7 +285,11 @@ public static class ReactomeEngines
     /// <summary>One database file's T1 and T4: mzLib's annotation of its proteins, written by mzLib and read back.</summary>
     /// <param name="annotationDbSha256">The file's sha256: the key mzLib writes in both headers.</param>
     /// <param name="work">Where mzLib's files are written.</param>
-    public static (AnnotationTable<ReactomeMembershipRow> Membership, string MembershipPath, AnnotationTable<KeggGeneLinkRow> Links, string LinksPath)
+    /// <returns>The two tables as mzLib's readers give them, their files, and the annotation itself, which alone holds what
+    /// the file's species check dropped per organism and which entries it left with none of their own (T1's format is
+    /// unchanged, so its header does not).</returns>
+    public static (AnnotationTable<ReactomeMembershipRow> Membership, string MembershipPath, AnnotationTable<KeggGeneLinkRow> Links, string LinksPath,
+        ReactomeAccessionAnnotation Annotation)
         AnnotateFile(IReadOnlyList<Protein> proteins, string annotationDbSha256, string work, string where)
     {
         ReactomeAccessionAnnotation annotation;
@@ -304,8 +317,21 @@ public static class ReactomeEngines
         RequireHeader(membership, "definition", DefinitionId, where);
         var links = Accept(() => KeggGeneLinksTsv.Read(linksPath), where);
         RequireHeader(links, "annotation_db_sha256", annotationDbSha256, where);
-        return (membership, membershipPath, links, linksPath);
+        return (membership, membershipPath, links, linksPath, annotation);
     }
+
+    /// <summary>The run record's account of what one file's species check dropped (mzLib #1667): each organism whose code
+    /// was read and how many of its references were dropped, and each entry with references of its own that kept none.
+    /// Organisms and accessions in ordinal order, as mzLib gives them.</summary>
+    /// <remarks>The catalog reads both across a search's files: an organism's count tells whether a code one file read is
+    /// the whole set's (a file's total would mix its organisms), and an isoform listed here had a reference of its own, so
+    /// it never inherits its entry's pathways, wherever the entry is.</remarks>
+    public static Dictionary<string, object?> DroppedRecord(ReactomeAccessionAnnotation annotation) => new(StringComparer.Ordinal)
+    {
+        ["dropped_foreign_references_by_organism"] = annotation.DroppedForeignReferencesByOrganism
+            .ToDictionary(kv => kv.Key, kv => (object?)(long)kv.Value, StringComparer.Ordinal),
+        ["accessions_with_all_references_dropped"] = annotation.AccessionsWithAllReferencesDropped.Select(a => (object?)a).ToList(),
+    };
 
     /// <summary>Annotates every target database FILE the bundles searched not already annotated under this definition, one
     /// artefact per file, as <c>go.annotate_databases</c> does.</summary>
@@ -358,7 +384,8 @@ public static class ReactomeEngines
             var proteins = Specificity.LoadProteins([(file.Path, sha, false)]);
             result.Written.Add(InScratch(work =>
             {
-                var (membership, membershipPath, links, linksPath) = AnnotateFile(proteins, sha, work, where);
+                var (membership, membershipPath, links, linksPath, annotation) = AnnotateFile(proteins, sha, work, where);
+                var dropped = DroppedRecord(annotation);
                 var rows = MembershipRows(membership);
                 var keggRows = KeggRows(links);
                 var species = SpeciesRows(membership);
@@ -375,7 +402,7 @@ public static class ReactomeEngines
                     {
                         ["database"] = file.Name,
                         ["entries"] = (long)entries.Count,
-                        ["entries_by_status"] = new[] { "annotated", "no_reference", "species_not_covered" }.ToDictionary(
+                        ["entries_by_status"] = StatusNames.ToDictionary(
                             k => k, k => (object?)(long)entries.Count(g => StatusName(g.First().Status) == k), StringComparer.Ordinal),
                         ["pathway_rows"] = (long)membership.Rows.Count(r => r.PathwayId is not null),
                         ["isoform_rows"] = (long)membership.Rows.Count(r => r.Molecule is not null),
@@ -384,6 +411,8 @@ public static class ReactomeEngines
                         ["unvalidated_organisms"] = HeaderMap(membership, "unvalidated_organisms")
                             .ToDictionary(kv => kv.Key, kv => (object?)long.Parse(kv.Value, System.Globalization.CultureInfo.InvariantCulture), StringComparer.Ordinal),
                         ["dropped_foreign_references"] = long.Parse(membership.Header.GetValueOrDefault("dropped_foreign_references") ?? "0", System.Globalization.CultureInfo.InvariantCulture),
+                        ["dropped_foreign_references_by_organism"] = dropped["dropped_foreign_references_by_organism"],
+                        ["accessions_with_all_references_dropped"] = dropped["accessions_with_all_references_dropped"],
                         ["kegg_links"] = (long)links.Rows.Count,
                         ["definition"] = membership.Header["definition"],
                         ["mzlib_release"] = membership.Header.GetValueOrDefault("mzlib_release"),

@@ -444,7 +444,7 @@ accession has no gene.
 
 ### The Reactome pathways of a protein, and the proteins of a pathway
 
-From catalog format 17 Reactome is reference data too, in GO's shape (kegg's `kegg:DEF-REACTOME-MEMBERSHIP v1`).
+From catalog format 19 Reactome is reference data too, in GO's shape (kegg's `kegg:DEF-REACTOME-MEMBERSHIP v2`).
 `reactome_membership` holds each searched database file's entries and the lowest-level pathways UniProt lists on them,
 once per file; `reactome_pathways`, `reactome_hierarchy` and `reactome_ancestors` hold the one Reactome release a catalog
 serves; and `protein_reactome` is the definition's answer for each member of each search's groups, derived at build over
@@ -463,7 +463,9 @@ ORDER BY r.dataset_id, r.pathway_id;
 
 A member with no pathway has one row whose `reactome_status` says why: `no_reference` (UniProt lists none for its entry,
 which is not "in no pathway"), `species_not_covered` (no entry of its organism in the search's files carries one) or
-`no_entry` (the search's databases do not hold it). `release_status = 'not_in_release'` is an id UniProt cites that the
+`no_entry` (the search's databases do not hold it). A shuffled entrapment member takes no pathway, whatever its target's
+were, and reads `no_reference` or `species_not_covered` as an entry with no reference would; `entrapment` still names it.
+`release_status = 'not_in_release'` is an id UniProt cites that the
 served release lacks: it has no name and no ancestors. Mouse and rat pathways are Reactome's inference from human through
 orthology, not evidence observed in that species.
 
