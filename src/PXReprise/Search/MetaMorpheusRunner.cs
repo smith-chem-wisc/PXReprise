@@ -85,9 +85,43 @@ public sealed class MetaMorpheusRunner(string cmd, string dotnet, string? dotnet
     /// <paramref name="stall"/> (zero: off) kills a search whose CPU time has not grown for that long. MetaMorpheus
     /// 1.1.11's PEP step writes nothing for hours on a busy box while 31 of 32 threads wait on Chronologer's lock
     /// (2026-09-29, PXD069093), so silence is not a hang; a process that uses no CPU at all is.
+    ///
+    /// G214: each run gets a temporary folder of its own (<see cref="OwnTempFolderPrefix"/>), under this process's, and it is
+    /// removed when the run ends. MetaMorpheus's PEP step writes Chronologer's weights to one fixed file name in the temporary
+    /// folder (mzLib 1.0.602, <c>Chronologer.ExtractEmbedded</c>), so two searches reaching PEP together overwrote each
+    /// other's, and one went on with SSRCalc3 instead, without an error (pep 005 and 007: five of 44 runs, about 2% of their
+    /// PSMs). Needed until a MetaMorpheus release loads the weights from the assembly (mzLib #1685).
     /// </summary>
     public async Task<RunResult> RunAsync(IReadOnlyList<string> args, string logPath, TimeSpan timeout, CancellationToken ct,
         TimeSpan stall = default)
+    {
+        string ownTemp = Path.Combine(Path.GetTempPath(), OwnTempFolderPrefix + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(ownTemp);
+        try
+        {
+            return await RunInAsync(ownTemp, args, logPath, timeout, ct, stall).ConfigureAwait(false);
+        }
+        finally
+        {
+            RemoveOwnTemp(ownTemp);
+        }
+    }
+
+    /// <summary>
+    /// Removes a run's own temporary folder. One already gone, or one a file still holds, stays where the machine's
+    /// <c>temp_dir</c> keeps it: a finished search never fails over its scratch.
+    /// </summary>
+    internal static void RemoveOwnTemp(string dir)
+    {
+        try { Directory.Delete(dir, recursive: true); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+    }
+
+    /// <summary>The name each run's own temporary folder starts with (G214).</summary>
+    public const string OwnTempFolderPrefix = "pxreprise-mm-";
+
+    private async Task<RunResult> RunInAsync(string ownTemp, IReadOnlyList<string> args, string logPath, TimeSpan timeout, CancellationToken ct,
+        TimeSpan stall)
     {
         var psi = new ProcessStartInfo(Launch[0])
         {
@@ -99,6 +133,7 @@ public sealed class MetaMorpheusRunner(string cmd, string dotnet, string? dotnet
         };
         foreach (string a in Launch.Skip(1).Concat(args)) psi.ArgumentList.Add(a);
         UseRuntime(psi);
+        foreach (string name in Program.TempVariables) psi.Environment[name] = ownTemp;
 
         var marks = new List<TaskMark>();
         var sw = Stopwatch.StartNew();
