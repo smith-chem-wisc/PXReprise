@@ -1,0 +1,8 @@
+accession	position	modification	n_psms	psms_at_the_cut	psms_inside	datasets_only_at_the_cut	datasets
+P02751-1	174	GG (Ubiquitination Site) on K	101	140	0	PXD011740	PXD011740
+P02751-1	324	Acetylation on K	7	8	4	PXD017475	PXD017475,PXD028975
+P02751-1	976	Acetylation on K	6	6	2		PXD028975
+P02751-13	976	Acetylation on K	6	6	2		PXD028975
+P02751-8	174	GG (Ubiquitination Site) on K	101	140	1		PXD011740
+P04370-4	177	GG (Ubiquitination Site) on K	12	13	4		PXD035149
+Q62261-2	1619	GG (Ubiquitination Site) on K	6	6	0	PXD019849	PXD019849
