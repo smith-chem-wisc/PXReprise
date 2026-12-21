@@ -79,7 +79,10 @@ place of the old at its publishes.
     occupancy cells, and their sites were lost under the finding `occupancy_cells_unparsed`.
   - **Trimethyl-lysine counts as blocking trypsin** (mzLib #1647). ptmQtl's rule S2c takes mzLib's list, so `ptmqtl.site_pairs`
     now leaves out a trimethyl-lysine site read from a peptide that ends on it, unless the search itself respected
-    cleavage-blocking modifications. The searches themselves follow MetaMorpheus's own mzLib.
+    cleavage-blocking modifications **on MetaMorpheus 1.1.17 or later** (ptmQtl D97; part of `DEF-PTM-PAIR v4`). A search that
+    respected them on 1.1.13 to 1.1.16 ran on an mzLib that did not list trimethyl-lysine, so it could still end a peptide on
+    one. Every other modification on mzLib's list keeps its lift from 1.1.13. The run record's `s2c_gate` says
+    `trimethyl_lysine_lifted`. The searches themselves follow MetaMorpheus's own mzLib.
   - **An AI reader is warned about every TMT row made before `diff-1.2`,** not only those of the peptide model
     (`p_values_too_small`).
 - **Three profile versions on MetaMorpheus 1.1.17: `label-free-dda@19`, `label-free-dda-lowres@13` and `tmt-dda@9`.** Each

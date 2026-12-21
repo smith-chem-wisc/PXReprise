@@ -172,6 +172,19 @@ public static class PtmQtlRules
     /// (<c>RespectCleavageBlockingModifications</c>; mzLib 1.0.595, MetaMorpheus 1.1.13): ptmQtl D60's lift.</summary>
     public static readonly Version ModificationAwareDigestionFrom = new(1, 1, 13);
 
+    /// <summary>The first MetaMorpheus release whose digestion treats trimethyl-lysine as blocking (mzLib #1647, released in
+    /// 1.0.602, which MetaMorpheus first pins at 1.1.17): S2c's lift for trimethyl-lysine starts here, not at
+    /// <see cref="ModificationAwareDigestionFrom"/> (ptmQtl's D97, their user, 2026-12-21; part of DEF-PTM-PAIR v4). A search
+    /// from 1.1.13 to 1.1.16 respected blocking, but its mzLib did not count trimethyl-lysine among the blocking modifications,
+    /// so it could still end a peptide on one.</summary>
+    public static readonly Version TrimethylLysineBlockingFrom = new(1, 1, 17);
+
+    /// <summary>A trimethyl-lysine, by mzLib's own rule (<c>CleavageBlockingModifications</c>: the name contains "trimethyl"):
+    /// Mods.txt's <c>Trimethylation on K</c>, UniProt's <c>N6,N6,N6-trimethyllysine on K</c> and its 5-hydroxylysine form, and
+    /// Unimod's trimethyl entries on K.</summary>
+    public static bool IsTrimethylLysine(string name) =>
+        name.Length > 0 && name[^1] == 'K' && PtmQtlCore.IdWithMotif(name).Contains("trimethyl", StringComparison.OrdinalIgnoreCase);
+
     /// <summary>D60: the proteases S2c is defined for, and the residues each cuts after. A blocking modification counts
     /// only on a residue its protease cuts after.</summary>
     public static readonly IReadOnlyDictionary<string, string> S2cProteases = new Dictionary<string, string>(StringComparer.Ordinal)
@@ -184,7 +197,9 @@ public static class PtmQtlRules
     /// <param name="Lifted">True when the search respected blocking modifications in every task: only the acyl amides
     /// mzLib's list misses still apply, until mzLib lists them.</param>
     /// <param name="CutResidues">The residues the search's protease cuts after.</param>
-    public sealed record S2cGate(string? Protease, string? SearchMode, string? Refusal, bool Lifted, string CutResidues);
+    /// <param name="TrimethylLysineLifted">True when the lift also covers trimethyl-lysine: <paramref name="Lifted"/> on a
+    /// release from <see cref="TrimethylLysineBlockingFrom"/>.</param>
+    public sealed record S2cGate(string? Protease, string? SearchMode, string? Refusal, bool Lifted, string CutResidues, bool TrimethylLysineLifted = false);
 
     private static readonly Regex TomlProtease = new("""^\s*Protease\s*=\s*"([^"]*)" """.TrimEnd(), RegexOptions.Multiline | RegexOptions.CultureInvariant);
     private static readonly Regex TomlSearchMode = new("""^\s*SearchModeType\s*=\s*"([^"]*)" """.TrimEnd(), RegexOptions.Multiline | RegexOptions.CultureInvariant);
@@ -207,7 +222,8 @@ public static class PtmQtlRules
             return new S2cGate(protease, mode, $"S2c is defined only for a fully specific search; the search mode is '{mode ?? "not named"}'", false, cuts);
         var release = Version.TryParse(metamorpheusVersion, out var v) ? v : null;
         var everyTask = taskTomls.All(t => TomlRespects.Match(t) is { Success: true } r && r.Groups[1].Value == "true");
-        return new S2cGate(protease, mode, null, release is not null && release >= ModificationAwareDigestionFrom && everyTask, cuts);
+        bool lifted = release is not null && release >= ModificationAwareDigestionFrom && everyTask;
+        return new S2cGate(protease, mode, null, lifted, cuts, lifted && release >= TrimethylLysineBlockingFrom);
     }
 
     /// <summary>S2c: every site of a blocking modification that some S7 observation carries on its last residue.</summary>
@@ -226,8 +242,10 @@ public static class PtmQtlRules
                 if (m.Position != bases.Length || m.Residue is not char residue) continue;
                 var idm = PtmQtlCore.IdWithMotif(m.Name);
                 if (idm[^1] != residue || BlockingSource(m.Name) is not { } source) continue;
-                // D60: only on a residue the protease cuts after; once lifted, only the acyl amides mzLib's list misses.
-                if (gate is not null && (!gate.CutResidues.Contains(residue) || (gate.Lifted && source == BlockingByMzLib))) continue;
+                // D60: only on a residue the protease cuts after; once lifted, only the acyl amides mzLib's list misses, and
+                // trimethyl-lysine until the release whose mzLib lists it (ptmQtl D97).
+                if (gate is not null && (!gate.CutResidues.Contains(residue)
+                        || (gate.Lifted && source == BlockingByMzLib && (gate.TrimethylLysineLifted || !IsTrimethylLysine(m.Name))))) continue;
                 var key = (o.ProteinAccession, o.StartResidue + m.Position - 1, residue, idm);
                 if (!found.TryGetValue(key, out var known) || known != BlockingByMzLib) found[key] = source;
             }

@@ -477,7 +477,7 @@ public static class PtmQtlBundle
             ["s2c_gate"] = new Dictionary<string, object?>
             {
                 ["protease"] = s2c.Protease, ["search_mode"] = s2c.SearchMode, ["cut_residues"] = s2c.CutResidues,
-                ["lifted"] = s2c.Lifted, ["task_files"] = (long)taskTomls.Count,
+                ["lifted"] = s2c.Lifted, ["trimethyl_lysine_lifted"] = s2c.TrimethylLysineLifted, ["task_files"] = (long)taskTomls.Count,
             },
             ["s2d_b_flagged"] = screened,
             ["s2e_applies"] = s2eApplies,

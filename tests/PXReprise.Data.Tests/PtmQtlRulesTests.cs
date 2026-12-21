@@ -115,6 +115,37 @@ public class PtmQtlRulesTests
         Assert.That(sites.Select(s => s.Reason.EndsWith("(mzLib's list)", StringComparison.Ordinal)), Is.EqualTo(new[] { true, true, true }));
     }
 
+    [TestCase("Common Biological:Trimethylation on K", true)]
+    [TestCase("UniProt:N6,N6,N6-trimethyllysine on K", true)]
+    [TestCase("Common Biological:Methylation on K", false)]
+    [TestCase("Common Biological:Dimethylation on K", false)]
+    [TestCase("Common Biological:Acetylation on K", false)]
+    [TestCase("", false)]
+    public void TrimethylLysineIsNamedAsMzLibNamesIt(string name, bool trimethyl) =>
+        Assert.That(PtmQtlRules.IsTrimethylLysine(name), Is.EqualTo(trimethyl));
+
+    /// <summary>ptmQtl D97 (their 098): a search that respected blocking from 1.1.13 to 1.1.16 still leaves out a
+    /// trimethyl-lysine at a cut, since its mzLib did not list it; from 1.1.17 the lift covers it, as it covers the rest.</summary>
+    [Test]
+    public void ALiftedSearchLeavesOutTrimethylLysineAtACutUntilMetaMorpheus1117()
+    {
+        PeptidoformObservation O(string full, int start) => new("r1", full, "P1", start, start + 8, 1.0);
+        PeptidoformObservation[] observations =
+        [
+            O("PEPTIDEAK[Common Biological:Trimethylation on K]", 10),     // K18
+            O("PEPTIDEAK[Common Biological:Acetylation on K]", 30),        // K38
+            O("PEPTIDEAK[UniProt:N6,N6,N6-trimethyllysine on K]", 50),     // K58
+        ];
+        string[] Sites(PtmQtlRules.S2cGate gate) => PtmQtlRules.BlockedSites(observations, gate).Select(s => $"{s.Residue}{s.Position}").ToArray();
+        Assert.Multiple(() =>
+        {
+            Assert.That(Sites(new("trypsin", "Full", null, false, "KR")), Is.EqualTo(new[] { "K18", "K38", "K58" }), "not lifted: every one out");
+            Assert.That(Sites(new("trypsin", "Full", null, true, "KR", TrimethylLysineLifted: false)), Is.EqualTo(new[] { "K18", "K58" }),
+                "1.1.13 to 1.1.16: acetyl-K lifted, trimethyl-K still out under either name");
+            Assert.That(Sites(new("trypsin", "Full", null, true, "KR", TrimethylLysineLifted: true)), Is.Empty, "1.1.17 on: all lifted");
+        });
+    }
+
     // ---------------------------------------------------------------- S2e
 
     [TestCase("PEPK[UNIMOD:34]TIDE", "PEPKTIDE", "3:UNIMOD:34")]
