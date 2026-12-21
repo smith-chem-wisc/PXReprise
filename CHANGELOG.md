@@ -234,6 +234,11 @@ place of the old at its publishes.
   - `cohort` is the engine's eighth reason (`SplitGroup.Reasons`) and datarepo's (`DatasetEntry.SplitReasons`).
   - The catalog's descriptions name it from that list.
   - A datarepo from 1.1.0 or earlier refuses `split_reason: cohort` at ingest.
+- **A split set searched again no longer breaks the whole manifest** (G211). The engine writes a re-searched entry in place
+  of the old one and keeps every key it does not write itself, since those are the owner's. `split_reason` was not on its
+  list, so the old line stayed beside the new one. datarepo then refused the whole manifest as a duplicate key, and every
+  later ingest and publish stopped, not only that deposit's. No split set had been searched again: on 1.1.0, take the line out
+  of the entry by hand before `batch research` of a split set.
 - **`pxreprise differential --sdrf` takes a corrected SDRF that regroups the plexes** (QuantProject PXR-T38, 2026-12-03).
   Until now it refused any change but `Sample Type`.
   - Keele 2023 (PXD034029) was searched with one plex per file: 240 files that are 20 plexes of 12 fractions. Its

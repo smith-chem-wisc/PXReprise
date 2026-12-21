@@ -472,6 +472,9 @@ public static class ManifestEntry
         "metamorpheus", "provenance_schema", "enrichment", "flags", "notes", "labelling", "labelling_plex", "restrictions",
         // The engine's record of whether this entry's ingest succeeded (MarkDelivered): a re-search starts it afresh.
         "delivery", "delivered_utc",
+        // G211: a split set's entry carries the question's reason, written by Append itself. Unowned, a re-search kept the old
+        // line beside its own, and datarepo refused the whole manifest as a duplicate key.
+        "split_reason",
     };
 
     /// <summary>Every key of the entry this writer does not own, with its nested lines, as written (LF line ends).</summary>
