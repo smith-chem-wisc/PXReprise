@@ -62,7 +62,7 @@ public class IngestParityTests
         }
     }
 
-    /// <summary>QuantProject 009 (DATAREPO-Q1): a count entry of 0/N is a covered, unmodified site, a measured zero.
+    /// <summary>QuantProject 009 (DATAREPO-Q1): a count entry of 0/N is a covered site no PSM showed modified: a bound (v3.44).
     /// Its intensity entry prints 0.0000(0/I) exactly like a floor, so only the count numerator tells them apart.</summary>
     [Test]
     public void ACountNumeratorOfZeroIsCoveredZeroNotAFloor()
@@ -93,8 +93,9 @@ public class IngestParityTests
             var current = Ingester.Ingest(manifest, "PXD999999", store, rules: IngestRules.Current, overwrite: true);
             var (_, definitions) = ArrowTables.ReadParquet(Path.Combine(current.BundlePath, "definitions.parquet"));
             var occupancy = definitions.Single(r => (string)r["definition_id"]! == Definitions.Occupancy.DefinitionId);
-            Assert.That(occupancy["version"], Is.EqualTo("v3.6"));
-            Assert.That((string)occupancy["text"]!, Does.Contain("DEF-OCC-COVERED-ZERO").And.Contain("DEF-OCC-ABSENT v3.6"));
+            Assert.That(occupancy["version"], Is.EqualTo("v3.44"));
+            Assert.That((string)occupancy["text"]!, Does.Contain("DEF-OCC-COVERED-ZERO v3.44").And.Contain("DEF-OCC-ABSENT v3.6")
+                .And.Contain("never seen modified: a bound").And.Contain("v3.44 at 77416a6").And.Not.Contain("MEASURED"));
         }
         finally
         {

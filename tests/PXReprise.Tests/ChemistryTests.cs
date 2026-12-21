@@ -217,6 +217,26 @@ public class ChemistryTests
         Assert.That(c.Label.Source, Is.EqualTo(ChemistrySource.PrideQuant), "a label-free SDRF label says nothing; PRIDE's TMT is next");
     }
 
+    // 2026-11-20 (PXD015728, PXD019690's Purkinje runs): the question's curated SDRF naming every file label-free decides,
+    // over PRIDE's TMT and the text; the same SDRF deposited still decides nothing (above), and a curated one that leaves a
+    // file's label empty decides nothing either.
+    [Test]
+    public void ACuratedSdrfNamingEveryFileLabelFreeDecidesTheLabel()
+    {
+        string dir = TestSupport.TempDir();
+        string LabelFree(string second) => "source name\tcomment[data file]\tcomment[label]\n" + "s1\ta.raw\tlabel free sample\n" + $"s2\tb.raw\t{second}\n";
+        var curated = new SdrfDocument(TestSupport.WriteFile(dir, "curated.sdrf.tsv", LabelFree("label free sample")));
+        var c = ChemistryDetector.Detect(Project("peptides were labelled with TMT10plex", quant: new[] { "TMT" }), curated, null, Files);
+        Assert.That((c.Label.Value, c.Label.Source), Is.EqualTo(("label_free", ChemistrySource.CuratedSdrf)));
+
+        var deposited = ChemistryDetector.Detect(Project("peptides were labelled with TMT10plex", quant: new[] { "TMT" }), null, curated, Files);
+        Assert.That((deposited.Label.Value, deposited.Label.Source), Is.EqualTo(("tmt", ChemistrySource.PrideQuant)), "deposited: says nothing");
+
+        var gap = new SdrfDocument(TestSupport.WriteFile(dir, "gap.sdrf.tsv", LabelFree("")));
+        var partial = ChemistryDetector.Detect(Project("peptides were labelled with TMT10plex", quant: new[] { "TMT" }), gap, null, Files);
+        Assert.That(partial.Label.Value, Is.EqualTo("tmt"), "one file with no label: the curated SDRF does not say every file is label-free");
+    }
+
     // v0.4.45 (aging PXR-A181, PXD080133 at MassIVE): `pxreprise search` under a profile that reads each deposit's chemistry
     // refused every search ("none was given"), so a deposit PRIDE does not host could not be searched under the current
     // profile at all. Outside the batch the chemistry comes from the SDRF given with --design, else the defaults, never PRIDE.
@@ -333,4 +353,38 @@ public class ChemistryTests
     [Test]
     public void SdrfCellFieldsAreRead() =>
         Assert.That(ChemistryDetector.Field("NT=Carbamidomethyl; AC=UNIMOD:4;TA=C;MT=Fixed", "AC"), Is.EqualTo("UNIMOD:4"));
+
+    // The MassIVE source, part 3: the detector reads a repository-neutral record (RepositoryChemistry). PRIDE's record
+    // gives the same facts under PRIDE's words as before; another repository's gives them under its own words, so a fact
+    // from MassIVE can never be filed as PRIDE's.
+    [Test]
+    public void AnotherRepositorysRecordGivesTheSameFactsUnderItsOwnWords()
+    {
+        var pride = ChemistryDetector.Detect(Project("t", ptms: new[] { "Carbamidomethyl" }, quant: new[] { "TMT" }), null, null, Files);
+        var other = ChemistryDetector.DetectFrom(
+            new RepositoryChemistry("t", new[] { "Carbamidomethyl" }, "repository_ptms", new[] { "TMT" }, "repository_quantification"),
+            null, null, Files);
+        Assert.Multiple(() =>
+        {
+            Assert.That((pride.Alkylation.Source, pride.Label.Source), Is.EqualTo((ChemistrySource.PridePtm, ChemistrySource.PrideQuant)));
+            Assert.That((other.Alkylation.Source, other.Label.Source), Is.EqualTo(("repository_ptms", "repository_quantification")));
+            Assert.That((other.Alkylation.Value, other.Label.Value, other.Protease.Value), Is.EqualTo((pride.Alkylation.Value, pride.Label.Value, pride.Protease.Value)));
+            Assert.That(other.CysMods, Is.EqualTo(pride.CysMods));
+        });
+    }
+
+    // A record that gives no modifications and no quantification (MassIVE's has neither protocols nor quantification
+    // methods) decides nothing from them: the text, then the defaults, decide, as for a search with no record at all.
+    [Test]
+    public void ARecordWithNoModificationsOrQuantificationDecidesNothingFromThem()
+    {
+        var none = ChemistryDetector.Detect(null, null, null, Files);
+        var empty = ChemistryDetector.DetectFrom(new RepositoryChemistry("", [], "repository_ptms", [], "repository_quantification"), null, null, Files);
+        Assert.Multiple(() =>
+        {
+            Assert.That((empty.Alkylation.Value, empty.Alkylation.Source), Is.EqualTo((none.Alkylation.Value, none.Alkylation.Source)));
+            Assert.That((empty.Label.Value, empty.Label.Source), Is.EqualTo((none.Label.Value, none.Label.Source)));
+            Assert.That((empty.Protease.Value, empty.Protease.Source), Is.EqualTo((none.Protease.Value, none.Protease.Source)));
+        });
+    }
 }

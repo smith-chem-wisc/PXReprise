@@ -1,0 +1,217 @@
+{
+  "built_utc": "2026-12-21T14:50:47\u002B00:00",
+  "script": "PXReprise tools/ptm-db/BuildPtmDb.cs --mode isoforms (C# port of aging results/ptm_db_2026-09-27/isoform_sites.py)",
+  "tag": "agingPTM-v11",
+  "catalog": {
+    "id": "390105ef13b8d951\u002Bkept62",
+    "datarepo": "1.1.0",
+    "built_utc": "2026-12-19T06:36:41\u002B00:00",
+    "path": "F:/pxreprise_ptmdb_v11/evidence_v11.duckdb"
+  },
+  "from_sites": null,
+  "enriched_for_excluded": {
+    "rule": "a site of a PTM class is not counted from a deposit that enriches that class (user, 2026-10-07)",
+    "declared_file": "E:/x/pxr-ptmdb-v11/data/ptm-db/enriched_ptm_exclusions_2026-12-21.tsv",
+    "declared_sha256": "936c655a0c8a74c1fd0606d44036b4bbc2ed17743739b22c5058c526a5969644",
+    "measured": {
+      "phospho_pct_min": 5,
+      "gg_pct_min": 2,
+      "over": "1% target PSMs per run (the catalog\u0027s psms_1pct, else each served bundle\u0027s psms.parquet at q and notch q \u003C= 0.01)"
+    },
+    "used_file": "F:/pxreprise_ptmdb_v11/sites_iso\\enriched_exclusions_used.tsv",
+    "used_sha256": "c12e607a5928461442eea3105c708ea9a5c813ca9e2d9cf9f5d8ca8eda2d5b3b",
+    "rows": 91
+  },
+  "rule": "site on an isoform accession, reported in a 1%-FDR target protein group that lists the isoform and not its canonical (MetaMorpheus parsimony); \u003E= 5 PSMs summed over those datasets; Trimethylation on K only where the canonical\u0027s --proteome entry is a histone; Hydroxylation on P only directly before a glycine that is one of three in G-x-x-G-x-x-G",
+  "dotnet": "10.0.10",
+  "ensembl_only_canonicals": {
+    "ENSP00000572008": {
+      "organism": "human",
+      "gene": "SORBS1",
+      "gene_id": "ENSG00000095637",
+      "canonical": "Q9BX66",
+      "by": "ensembl_gene_id",
+      "matches_by_gene_id": [
+        "Q9BX66"
+      ],
+      "matches_by_gene_name": [
+        "Q9BX66"
+      ],
+      "proteome": "F:/aging_data/db/UP000005640_all_genecentric_2026_04.xml"
+    },
+    "ENSMUSP00000133389": {
+      "organism": "mouse",
+      "gene": "Nrxn1",
+      "gene_id": "ENSMUSG00000024109",
+      "canonical": "Q9CS84",
+      "by": "ensembl_gene_id",
+      "matches_by_gene_id": [
+        "Q9CS84"
+      ],
+      "matches_by_gene_name": [
+        "Q9CS84"
+      ],
+      "proteome": "F:/aging_data/db/UP000000589_all_genecentric_2026_04.xml"
+    },
+    "ENSMUSP00000141730": {
+      "organism": "mouse",
+      "gene": "Ncam1",
+      "gene_id": "ENSMUSG00000039542",
+      "canonical": "P13595",
+      "by": "gene_name",
+      "matches_by_gene_id": [],
+      "matches_by_gene_name": [
+        "P13595"
+      ],
+      "proteome": "F:/aging_data/db/UP000000589_all_genecentric_2026_04.xml"
+    },
+    "ENSMUSP00000292642": {
+      "organism": "mouse",
+      "gene": "Atp2a1",
+      "gene_id": "ENSMUSG00000030730",
+      "canonical": "Q8R429",
+      "by": "ensembl_gene_id",
+      "matches_by_gene_id": [
+        "Q8R429"
+      ],
+      "matches_by_gene_name": [
+        "Q8R429"
+      ],
+      "proteome": "F:/aging_data/db/UP000000589_all_genecentric_2026_04.xml"
+    },
+    "ENSMUSP00000314297": {
+      "organism": "mouse",
+      "gene": "Clstn1",
+      "gene_id": "ENSMUSG00000039953",
+      "canonical": "Q9EPL2",
+      "by": "ensembl_gene_id",
+      "matches_by_gene_id": [
+        "Q9EPL2"
+      ],
+      "matches_by_gene_name": [
+        "Q9EPL2"
+      ],
+      "proteome": "F:/aging_data/db/UP000000589_all_genecentric_2026_04.xml"
+    }
+  },
+  "only_accessions": null,
+  "blocked_cut_evidence": {
+    "mode": "drop",
+    "rule": "a site of Acetylation on K, GG (Ubiquitination Site) on K, Trimethylation on K is dropped when a target peptidoform of its own datasets that ends on the modified lysine, the protein going on after it, carries it and fewer than 5 PSMs of the others do: trypsin cannot cut at a blocked lysine (the maintainer, 2026-12-21; aging 490); checked after every other rule",
+    "modifications_unimod": {
+      "Acetylation on K": "UNIMOD:1",
+      "GG (Ubiquitination Site) on K": "UNIMOD:121",
+      "Trimethylation on K": "UNIMOD:37"
+    },
+    "matched_by": "catalog peptidoforms (target, any q): same dataset, the site\u0027s accession among theirs, the Unimod id on a K, the residues around it equal to ptm_sites.sequence_window"
+  },
+  "organisms": {
+    "human": {
+      "source_xml": "F:/aging_data/db/isoform_db_staging/v6_union_2026-10-28/aging_isoforms_union_human.xml",
+      "source_sha256": "dad02b7f6609ecb8f424044e6b67ac8f5a7c2f3e632e65e4f428e45ba26d55f2",
+      "output_xml": "F:/pxreprise_ptmdb_v11/out_iso\\aging_isoforms_union_human_agingPTM-v11.xml",
+      "output_sha256": "7b40e3bebfb6783cad3b3ec0ced939ff7c62dc733360340b48f79286374f8349",
+      "sites_written": 187,
+      "sites_by_accession": {
+        "O00499-6": 4,
+        "O00499-7": 2,
+        "O00499-9": 1,
+        "P00387-2": 3,
+        "P02545-2": 15,
+        "P02545-6": 10,
+        "P02686-3": 2,
+        "P02751-1": 43,
+        "P02751-13": 25,
+        "P02751-8": 12,
+        "P04637-4": 1,
+        "P06241-2": 1,
+        "P06396-2": 3,
+        "P10636-2": 13,
+        "P10636-7": 13,
+        "P10636-8": 13,
+        "P12107-2": 5,
+        "P20908-2": 5,
+        "P29590-5": 8,
+        "P33316-2": 1,
+        "Q01082-2": 4,
+        "Q8IXJ6-5": 2,
+        "Q9NR12-2": 1
+      },
+      "selected_accessions_not_in_this_xml": [],
+      "left_out": {
+        "evidence_only_from_peptides_cut_at_the_blocked_lysine": 5,
+        "not_before_a_collagen_glycine": 176,
+        "not_on_a_histone": 2
+      }
+    },
+    "mouse": {
+      "source_xml": "F:/aging_data/db/isoform_db_staging/v6_union_2026-10-28/aging_isoforms_union_mouse.xml",
+      "source_sha256": "dc9fb071404673e0cba3e5bc432e333752aee579e46a364cf178355db2b60e99",
+      "output_xml": "F:/pxreprise_ptmdb_v11/out_iso\\aging_isoforms_union_mouse_agingPTM-v11.xml",
+      "output_sha256": "eb672d182ea80b4b6d9226f4c0e04892575946a12892b0256919b9922ab6130a",
+      "sites_written": 159,
+      "sites_by_accession": {
+        "ENSMUSP00000292642": 5,
+        "O88207-2": 15,
+        "P04370-4": 19,
+        "P10637-2": 22,
+        "P10637-4": 18,
+        "P10637-5": 20,
+        "P12023-2": 1,
+        "P13020-2": 10,
+        "P20917-2": 3,
+        "P48678-2": 6,
+        "P97807-2": 4,
+        "P99029-2": 1,
+        "Q3UTJ2-2": 2,
+        "Q62261-2": 7,
+        "Q6PHZ2-4": 1,
+        "Q7TMB8-2": 2,
+        "Q8K1M6-13": 2,
+        "Q922S4-2": 1,
+        "Q9D6Y7-2": 1,
+        "Q9DBG3-2": 1,
+        "Q9DCN2-2": 1,
+        "Q9JKS4-3": 6,
+        "Q9JKS4-6": 4,
+        "Q9QYG0-2": 4,
+        "Q9R0H0-2": 3
+      },
+      "selected_accessions_not_in_this_xml": [],
+      "left_out": {
+        "evidence_only_from_peptides_cut_at_the_blocked_lysine": 2,
+        "not_before_a_collagen_glycine": 69,
+        "not_on_a_histone": 6
+      }
+    },
+    "rat": {
+      "source_xml": "F:/aging_data/db/isoform_db_staging/v6_union_2026-10-28/aging_isoforms_union_rat.xml",
+      "source_sha256": "9eaa070f6e395aad46a9704c3b00563fe9423bfc16c238929a4d8ce8c1c87358",
+      "output_xml": "F:/pxreprise_ptmdb_v11/out_iso\\aging_isoforms_union_rat_agingPTM-v11.xml",
+      "output_sha256": "72907a496f451084255e77c0f7948ff3a9061ecce50ee32a06c5306621b6be95",
+      "sites_written": 40,
+      "sites_by_accession": {
+        "P19332-5": 19,
+        "P19332-7": 18,
+        "Q8VBU2-2": 3
+      },
+      "selected_accessions_not_in_this_xml": [],
+      "left_out": {
+        "not_before_a_collagen_glycine": 27,
+        "not_on_a_histone": 3
+      }
+    }
+  },
+  "blocked_cut_dropped": {
+    "dropped": 7,
+    "only_at_the_cut": 2,
+    "by_organism_and_modification": {
+      "human Acetylation on K": 3,
+      "human GG (Ubiquitination Site) on K": 2,
+      "mouse GG (Ubiquitination Site) on K": 2
+    },
+    "tsv": "F:/pxreprise_ptmdb_v11/sites_iso\\blocked_cut_isoform_sites.tsv",
+    "tsv_sha256": "9842419446969299c0bc37fdb1fd7b4c2b7d3c1f1d6fbda88ddb57049ef0f9f6"
+  },
+  "wall_s": 88.4
+}

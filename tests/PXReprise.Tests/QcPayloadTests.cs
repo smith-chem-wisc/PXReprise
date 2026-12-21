@@ -80,6 +80,18 @@ public class QcPayloadTests
         });
     }
 
+    /// <summary>A search run with transfers kept below 5% (MbrFdrThreshold = 0.05) is counted at 5%, as FlashLFQ kept them.</summary>
+    [Test]
+    public void KeptTransfersAreCountedAtTheSearchsThreshold()
+    {
+        string dir = TestSupport.TempDir();
+        string peaks = TestSupport.WriteFile(dir, "peaks.tsv",
+            "File Name\tPeak Detection Type\tRandom RT\tPIP Q-Value\tDecoy Peptide\n" +
+            "a.raw\tMBR\tFalse\t0.03\tFalse\n");
+        Assert.That((QcPayloadBuilder.ParsePeaks(peaks)["a"]["mbr_kept"]!.GetValue<int>(),
+                     QcPayloadBuilder.ParsePeaks(peaks, 0.05)["a"]["mbr_kept"]!.GetValue<int>()), Is.EqualTo((0, 1)));
+    }
+
     private static (string Search, string Qc) MiniRun(bool spectralCounts)
     {
         string root = TestSupport.TempDir();
@@ -112,6 +124,96 @@ public class QcPayloadTests
             $"P3\tD\t0.001\t999\t999{(spectralCounts ? "\t5\t5" : "")}\n");
         File.WriteAllText(Path.Combine(qc, "qc_report.json"), "{\"a.raw\": {\"run_minutes\": 100.0}, \"b.raw\": {\"run_minutes\": 90.0}}");
         return (Path.Combine(root, "04_search"), qc);
+    }
+
+    // One row per way the four rules disagree. PEP 2 is MetaMorpheus's "not trained".
+    private const string FilterPsms = "File Name\tDecoy/Contaminant/Target\tQValue\tQValue Notch\tPEP\tPEP_QValue\tNotch\tFull Sequence\tBase Sequence\tPrecursor Charge\tMissed Cleavages\tScan Retention Time\tMass Diff (ppm)\tMatched Ion Mass Diff (Ppm)\n" +
+        "a.raw\tT\t0.001\t0.001\t0.01\t0.001\t0\tALLK\tALLK\t2\t0\t10\t1.0\t\n" +          // every rule
+        "a.raw\tT\t0.2\t0.2\t0.01\t0.002\t0\tPEPK\tPEPK\t2\t0\t20\t2.0\t\n" +            // PEP alone
+        "a.raw\tT\t0.001\t0.001\t0.01\t0.003\t0|1\tAMBK\tAMBK\t2\t0\t30\t3.0\t\n" +        // an ambiguous notch: not in v1
+        "a.raw\tT\t0.001\t0.2\t0.9\t0.5\t1\tPQK\tPQK\t2\t0\t40\t4.0\t\n" +               // the pooled q-value alone
+        "b.raw\tT\t0.2\t0.001\t0.9\t0.5\t0\tNOTCHK\tNOTCHK\t2\t0\t30\t5.0\t\n" +         // the notch alone
+        "b.raw\tT\t0.2\t0.001\t2\t2\t0\tUNTRAINEDK\tUNTRAINEDK\t2\t0\t30\t6.0\t\n" +      // the notch alone, PEP not trained for it
+        "b.raw\tC\t0.001\t0.2\t0.01\t0.001\t0\tKERK\tKERK\t2\t0\t20\t0.1\t\n" +
+        "b.raw\tD\t0.001\t0.001\t0.01\t0.001\t0\tDECK\tDECK\t2\t0\t30\t9\t\n";
+
+    private static string Counted(string filter, string above = "", string end = "\tPSMs with q-value <= 0.01: 7\n") =>
+        string.Concat(new[] { "PSMs", "peptides", "protein groups" }.Select(what => $"{above.Replace("PSMs", what)}All target {what} with {filter} <= 0.01: 9\n")) + end;
+
+    // PXR-C15 (qc 030, option B): a file's counts follow the filter its search used, and the metrics describe the same PSMs.
+    [TestCase("pep q-value", "", 3, 0, "PEP_QValue <= 0.01 (the search's own filter)", "v2", 1.0)]
+    [TestCase("q-value notch", "", 2, 2, "QValue Notch <= 0.01 (the search's own filter)", "v2", null)]
+    [TestCase("q-value", "", 3, 0, "QValue <= 0.01 (the search's own filter)", "v2", 1.0)]
+    [TestCase("pep q-value", "PEP filtering was requested, but PEP was not trained for 1 target PSMs (trypsin: 1), so those were filtered by q-value notch <= 0.01.\n", 3, 1, "PEP_QValue <= 0.01, or QValue Notch <= 0.01 where PEP was not trained", "v2", 0.5)]
+    [TestCase(null, "", 1, 0, "QValue <= 0.01 and QValue Notch <= 0.01, unambiguous notch", "v1", null)]
+    public void AFilesCountsFollowTheSearchsOwnFilter(string? filter, string above, int a, int b, string note, string version, double? contaminants)
+    {
+        var (search, qc) = MiniRun(spectralCounts: true);
+        string task = Path.Combine(search, "mm", "Task3SearchTask");
+        File.WriteAllText(Path.Combine(task, "results.txt"), filter is null ? Counted("q-value", end: "\tPSMs within 1% FDR: 7\n") : Counted(filter, above));
+        File.WriteAllText(Path.Combine(task, "AllPSMs.psmtsv"), FilterPsms);
+        File.WriteAllText(Path.Combine(task, "AllPeptides.psmtsv"), FilterPsms);
+        var payload = QcPayloadBuilder.Build(search, qc, "PXD000001", "x", "1.1.16", QcBins.Vendored()).Payload;
+        var files = payload["files"]!.AsArray().ToDictionary(f => f!["file"]!.GetValue<string>(), f => f!["metrics"]!.AsObject());
+        string notes = payload["dataset"]!["notes"]!.ToJsonString(new() { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
+        Assert.Multiple(() =>
+        {
+            Assert.That(((int)files["a"]["psms"]!, (int)files["b"]["psms"]!), Is.EqualTo((a, b)));
+            // One table serves as both here. v1 leaves an ambiguous notch out of the PSMs, so its peptide finds no support.
+            Assert.That(((int)files["a"]["peptides"]!, (int)files["b"]["peptides"]!), Is.EqualTo((a, b)));
+            Assert.That(new[] { "psms", "peptides", "protein_groups" }.Select(k => payload["definitions"]![k]!["version"]!.GetValue<string>()), Is.All.EqualTo(version));
+            Assert.That(notes, Does.Contain(note));
+            Assert.That(notes.Contains("A PSM whose notch is ambiguous counts"), Is.EqualTo(version == "v2"));
+            // qc D17: the filter by the name results.txt prints, and no key where the search names none.
+            Assert.That(payload["dataset"]!["identification_filter"]?.ToJsonString(),
+                Is.EqualTo(filter is null ? null : $$"""{"filter":"{{filter}}","threshold":0.01}"""));
+            // PXR-A276: b's contaminant passes QValue and PEP_QValue and not the notch, so v3 counts it and v2 (a notch search, or one
+            // that names no filter) does not.
+            Assert.That((double)files["a"]["contaminant_psm_share"]!, Is.Zero);
+            Assert.That((double?)files["b"]["contaminant_psm_share"], Is.EqualTo(contaminants));
+            Assert.That(payload["definitions"]!["contaminant_psm_share"]!["version"]!.GetValue<string>(), Is.EqualTo(contaminants > 0 ? "v3" : "v2"));
+        });
+    }
+
+    // Three PSMs count, and one of them has an ambiguous notch: the mass errors and notch_frac describe the other two.
+    [Test]
+    public void AnAmbiguousNotchCountsButIsReadByNoNotchMetric()
+    {
+        string p = TestSupport.WriteFile(TestSupport.TempDir(), "AllPSMs.psmtsv", FilterPsms);
+        var (metrics, _) = QcPayloadBuilder.ParsePsms(p, new Dictionary<string, double?>(), QcBins.Vendored(), out var support, QcPayloadBuilder.OnePercentRule.PepQValue);
+        Assert.That(support["a"].Psms, Is.EqualTo(3));
+        Assert.That((double)metrics["a"]["precursor_ppm_median"]!, Is.EqualTo(1.5), "1 and 2 ppm; the ambiguous PSM's 3 is left out");
+        Assert.That((double)metrics["a"]["notch_frac"]!, Is.Zero);
+    }
+
+    // PEP training that failed leaves one PEP for every match, and PEP q-values that look usable: PXD058775 had 229 at 1%.
+    [Test]
+    public void ASearchThatTrainedNoPepCountsByTheNotch()
+    {
+        string dir = TestSupport.TempDir();
+        string results = TestSupport.WriteFile(dir, "results.txt", Counted("pep q-value", "PEP filtering was requested, but PEP was not trained for 2 target PSMs (trypsin: 2), so those were filtered by q-value notch <= 0.01.\n"));
+        string failed = TestSupport.WriteFile(dir, "failed.psmtsv", "Decoy/Contaminant/Target\tPEP\tPEP_QValue\nT\t0\t0.001\nT\t0\t0.4\nD\t1\t0.4\n");
+        string trained = TestSupport.WriteFile(dir, "trained.psmtsv", "Decoy/Contaminant/Target\tPEP\tPEP_QValue\nT\t0\t0.001\nT\t0.3\t0.4\n");
+        Assert.That(QcPayloadBuilder.RuleOf(results, "1.1.16", "PSMs", () => QcPayloadBuilder.PepIsUsable(failed)), Is.EqualTo(QcPayloadBuilder.OnePercentRule.QValueNotch));
+        Assert.That(QcPayloadBuilder.RuleOf(results, "1.1.16", "peptides", () => QcPayloadBuilder.PepIsUsable(trained)), Is.EqualTo(QcPayloadBuilder.OnePercentRule.PepQValueOrNotch));
+    }
+
+    // PXR-C16 (qc 030): MetaMorpheus 1.1.16 names the search's filter on its count lines, and all 87 payloads of its searches
+    // had no whole-search counts: an unread line gives no key, so nothing failed. The first case is PXD053698's lines; the others are the same counts in the other wordings.
+    [TestCase("MetaMorpheus: version 1.1.16\r\n\r\nAll target PSMs with pep q-value <= 0.01: 208222\r\nAll target peptides with pep q-value <= 0.01: 15576\r\nAll target protein groups with pep q-value <= 0.01 (1% FDR): 1959\r\n", "pxreprise:", "v2")]
+    [TestCase("All target PSMs with q-value notch <= 0.01: 208222\r\nAll target peptides with q-value notch <= 0.01: 15576\r\nAll target protein groups with q-value notch <= 0.01 (1% FDR): 1959\r\n", "pxreprise:", "v2")]
+    [TestCase("All target PSMs with q-value <= 0.01: 208222\r\nAll target peptides with q-value <= 0.01: 15576\r\nAll target protein groups with q-value <= 0.01 (1% FDR): 1959\r\n\r\n\tPSMs with q-value <= 0.01: 7\r\n", "pxreprise:", "v2")]
+    [TestCase("All target PSMs with q-value <= 0.01: 208222\r\nAll target peptides with q-value <= 0.01: 15576\r\nAll target protein groups with q-value <= 0.01 (1% FDR): 1959\r\n\r\n\tPSMs within 1% FDR: 7\r\n", "aging:", "v1")]
+    public void TheWholeSearchCountsAreReadUnderTheFilterTheSearchNames(string results, string owner, string version)
+    {
+        var (search, qc) = MiniRun(spectralCounts: true);
+        string task = Path.Combine(search, "mm", "Task3SearchTask");
+        File.WriteAllText(Path.Combine(task, "results.txt"), results);
+        File.WriteAllText(Path.Combine(task, "AllPSMs.psmtsv"), FilterPsms);
+        var payload = QcPayloadBuilder.Build(search, qc, "PXD000001", "2026-09-28/PXD000001", "1.1.16", QcBins.Vendored()).Payload;
+        Assert.That(new[] { "dataset_psms", "dataset_peptides", "dataset_protein_groups" }.Select(k => (int)payload["dataset_metrics"]![k]!), Is.EqualTo(new[] { 208222, 15576, 1959 }));
+        Assert.That(new[] { "dataset_psms", "dataset_peptides", "dataset_protein_groups" }.Select(k => $"{payload["definitions"]![k]!["id"]} {payload["definitions"]![k]!["version"]}"),
+            Is.EqualTo(new[] { $"{owner}DEF-PSM-1PCT {version}", $"{owner}DEF-PEPTIDE-1PCT {version}", $"{owner}DEF-PROTEINGROUP-1PCT {version}" }));
     }
 
     [Test]
@@ -374,6 +476,9 @@ public class QcPayloadTests
         string dir = TestSupport.TempDir();
         string p = TestSupport.WriteFile(dir, "AllPSMs.psmtsv", "File Name\tQValue\n");
         Assert.Throws<InvalidDataException>(() => QcPayloadBuilder.ParsePsms(p, new Dictionary<string, double?>(), QcBins.Vendored()));
+        string noPep = TestSupport.WriteFile(TestSupport.TempDir(), "AllPSMs.psmtsv", "File Name\tQValue\tQValue Notch\n");
+        Assert.That(() => QcPayloadBuilder.ParsePsms(noPep, new Dictionary<string, double?>(), QcBins.Vendored(), out _, QcPayloadBuilder.OnePercentRule.PepQValue),
+            Throws.InstanceOf<InvalidDataException>().With.Message.Contains("PEP_QValue"));
     }
 
     [Test]

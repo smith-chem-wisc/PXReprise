@@ -63,6 +63,37 @@ public static class QuestionLoader
         var requiredTraits = traits?.StringList("required") ?? Array.Empty<string>();
         var optionalTraits = traits?.StringList("optional") ?? Array.Empty<string>();
         string? traitsSource = traits?.OptionalString("source");
+        // D96: [traits.<id>] says where a trait's value per run comes from in the question's curated tables, for ptmQtl's
+        // per-site trait fit. Names, never code: the engine builds the catalog query from them.
+        var traitSources = new SortedDictionary<string, TraitSource>(StringComparer.Ordinal);
+        foreach (string id in (traits?.Keys ?? Enumerable.Empty<string>()).Where(k => k is not ("required" or "optional" or "source")).ToList())
+        {
+            var t = traits!.OptionalTable(id) ?? throw new ConfigException(file, $"[traits] '{id}' must be a table, [traits.{id}]");
+            if (!requiredTraits.Contains(id) && !optionalTraits.Contains(id))
+                throw new ConfigException(file, $"[traits.{id}] names a trait that [traits] neither requires nor allows");
+            string? factor = t.OptionalString("design_factor"), sample = t.OptionalString("sample_value");
+            if (factor is null && sample is null) throw new ConfigException(file, $"[traits.{id}] needs design_factor, sample_value, or both");
+            if (sample is not null && !Regex.IsMatch(sample, "^[a-z][a-z0-9_]*\\.[a-z][a-z0-9_]*$"))
+                throw new ConfigException(file, $"[traits.{id}] sample_value '{sample}' must be <table>.<column>");
+            double scale = t.OptionalNumber("scale") ?? 1;
+            if (!(scale > 0)) throw new ConfigException(file, $"[traits.{id}] scale must be positive");
+            var covariates = t.StringList("covariates");
+            foreach (string c in covariates.Where(c => !Regex.IsMatch(c, "^(characteristics\\[[^\\]'\\r\\n]+\\]|[a-z][a-z0-9_]*)$")))
+                throw new ConfigException(file, $"[traits.{id}] covariate '{c}' must be characteristics[...] or a curated_run_design column");
+            string? traitId = t.OptionalString("trait_id");
+            if (traitId is not null && !Regex.IsMatch(traitId, "^[a-z][a-z0-9_]*$")) throw new ConfigException(file, $"[traits.{id}] trait_id '{traitId}' must be lower-case letters, digits and _");
+            var excludeWhen = t.StringList("sample_exclude_when");
+            if (excludeWhen.Count > 0 && sample is null) throw new ConfigException(file, $"[traits.{id}] sample_exclude_when needs sample_value: they are columns of its table");
+            foreach (string c in excludeWhen.Where(c => !Regex.IsMatch(c, "^[a-z][a-z0-9_]*$")))
+                throw new ConfigException(file, $"[traits.{id}] sample_exclude_when '{c}' must be a column name");
+            string? role = t.OptionalString("covariate_factor_role"), stratum = t.OptionalString("stratum_factor_role");
+            if (role is not null && role == stratum) throw new ConfigException(file, $"[traits.{id}] covariate_factor_role and stratum_factor_role are both '{role}'");
+            var neverDrop = t.StringList("never_drop");
+            foreach (string c in neverDrop.Where(c => !covariates.Contains(c)))
+                throw new ConfigException(file, $"[traits.{id}] never_drop '{c}' is not one of its covariates");
+            t.RefuseUnknownKeys();
+            traitSources[id] = new TraitSource(id, factor, sample, scale, covariates, traitId, excludeWhen, role, stratum, neverDrop);
+        }
         traits?.RefuseUnknownKeys();
 
         var holds = new SortedDictionary<string, string>(StringComparer.Ordinal);
@@ -113,8 +144,9 @@ public static class QuestionLoader
                 var e = ParseException(file, dir, t, $"exceptions.{acc}", acc, t.RequiredString("reason"), null);
                 t.RefuseUnknownKeys();
                 if (!e.SelectsFiles && e.MaxFiles is null && e.MaxFileMb is null && e.MaxEstimatedMs2 is null && e.DeferIfMedianFileMb is null
-                    && e.Alkylation is null && e.Species is null && e.ReplaceFiles is null && e.MinIdentificationRate is null)
-                    throw new ConfigException(file, $"exceptions.{acc} changes nothing: give a cap, include_files / exclude_files, alkylation, species, replace_files or min_identification_rate");
+                    && e.Alkylation is null && e.Species is null && e.ReplaceFiles is null && e.MinIdentificationRate is null && e.MinMs2 is null
+                    && e.Differential is null && e.Strata is null && e.ExtraXml is null)
+                    throw new ConfigException(file, $"exceptions.{acc} changes nothing: give a cap, include_files / exclude_files, alkylation, species, replace_files, min_identification_rate, min_ms2, differential = false, strata or extra_xml");
                 exceptions[acc] = e;
             }
             ex.RefuseUnknownKeys();
@@ -147,17 +179,24 @@ public static class QuestionLoader
                 foreach (string g in groups)
                 {
                     var t = s.RequiredTable(g);
-                    var split = new SplitGroup(acc, g, by, reason, keys);
+                    // 2026-11-29 (aging G162): a group may give its own `by`, its own split_reason. PXD070000's two regions
+                    // differ by tissue and its DIA cohort by acquisition.
+                    string groupBy = t.OptionalString("by") ?? by;
+                    if (!SplitGroup.Reasons.Contains(groupBy))
+                        throw new ConfigException(file, $"splits.{acc}.{g}.by must be one of {string.Join(", ", SplitGroup.Reasons)} (got '{groupBy}')");
+                    var split = new SplitGroup(acc, g, groupBy, reason, keys);
                     var e = ParseException(file, dir, t, $"splits.{acc}.{g}", SearchKey.Of(acc, g), t.OptionalString("reason") ?? reason, split);
                     t.RefuseUnknownKeys();
                     // The groups are files, not samples (plan rule 1): each group says which raw files are its own.
                     if (!e.SelectsFiles)
                         throw new ConfigException(file, $"splits.{acc}.{g} selects no files: give include_files or exclude_files, so each raw file is in one group");
-                    if (by == "species" && e.Species is null)
+                    if (groupBy == "species" && e.Species is null)
                         throw new ConfigException(file, $"splits.{acc}.{g}: a split by species names each group's species (species = \"mouse\")");
                     exceptions[split.Key] = e;
                 }
-                if (by == "species" && keys.Select(k => exceptions[k].Species).Distinct(StringComparer.Ordinal).Count() < keys.Count)
+                // The species rules hold for the groups split off by species.
+                var bySpecies = keys.Where(k => exceptions[k].Split!.By == "species").ToList();
+                if (bySpecies.Select(k => exceptions[k].Species).Distinct(StringComparer.Ordinal).Count() < bySpecies.Count)
                     throw new ConfigException(file, $"splits.{acc}: two groups name the same species; a split by species searches each species once");
                 s.RefuseUnknownKeys();
                 splits[acc] = keys;
@@ -214,7 +253,7 @@ public static class QuestionLoader
             new RelevanceRules(require, exclude, unless, decisions), overlays, requiredTraits, optionalTraits,
             traitsSource, holds, studyLayer, batch,
             new PublishSettings(manifest is null ? null : Abs(dir, manifest), command, everyHours, publishTimeout), designs,
-            new DiscoverLists(diseaseKeywords, watchKeywords), exceptions, splits, gate, restrictions);
+            new DiscoverLists(diseaseKeywords, watchKeywords), exceptions, splits, gate, restrictions, traitSources);
     }
 
     /// <summary>
@@ -265,9 +304,42 @@ public static class QuestionLoader
         double? minIdRate = t.OptionalNumber("min_identification_rate");
         if (minIdRate is < 0 or > 1)
             throw new ConfigException(file, $"{where}.min_identification_rate is a share of the MS2 spectra, from 0 to 1 (got {minIdRate})");
+        // 2026-11-20 (aging 316, PXR-A217): the deposit's own MS2 floor for QC's too_few_ms2. At least 1: a file with no MS2 at
+        // all is a blank or failed injection (BatchRunner.NoMs2AtAll), whatever the floor.
+        int? minMs2 = Int("min_ms2");
+        if (minMs2 is < 1)
+            throw new ConfigException(file, $"{where}.min_ms2 is a number of MS2 spectra, at least 1 (got {minMs2})");
+        // 2026-12-08 (G176; QuantProject 221 item 5, aging REQ-QP-19): keeps the batch's differential stage off this deposit or
+        // split group, whatever the machine's `differential` says. Only false means anything: the stage otherwise follows the machine.
+        bool? differential = t.OptionalBool("differential");
+        if (differential is true)
+            throw new ConfigException(file, $"{where}.differential = true changes nothing (the stage follows the machine's `differential`): give false to keep the stage off");
+        // 2026-12-08 (G176; QuantProject 221 and 227, PXR-T40 and PXR-T43): the deposit's own strata, in place of GR-5's default
+        // list. SDRF columns or "plex"; [] analyses every sample together.
+        IReadOnlyList<string>? strata = null;
+        if (t.Has("strata"))
+        {
+            strata = t.StringList("strata");
+            foreach (string s in strata)
+                if (s != Differential.DifferentialStage.PlexStratum && !Regex.IsMatch(s, @"^(characteristics|factor value)\[[^\[\]]+\]$"))
+                    throw new ConfigException(file, $"{where}.strata names SDRF columns, such as \"characteristics[organism part]\", or \"{Differential.DifferentialStage.PlexStratum}\" (got '{s}')");
+            if (strata.Distinct(StringComparer.OrdinalIgnoreCase).Count() < strata.Count)
+                throw new ConfigException(file, $"{where}.strata names a column twice");
+        }
+        // 2026-12-15 (aging PXR-A237): protein databases for this deposit alone, beside the profile's and the organism's overlays
+        // (the human genes a mouse line carries). Whether a file is there is the batch's to check: this file knows no database_dir.
+        IReadOnlyList<string>? extraXml = null;
+        if (t.Has("extra_xml"))
+        {
+            extraXml = t.StringList("extra_xml");
+            if (extraXml.Count == 0 || extraXml.Any(string.IsNullOrWhiteSpace))
+                throw new ConfigException(file, $"{where}.extra_xml names no file");
+            if (extraXml.Distinct(StringComparer.OrdinalIgnoreCase).Count() < extraXml.Count)
+                throw new ConfigException(file, $"{where}.extra_xml names a file twice");
+        }
         return new DepositException(key, reason, Rx("include_files"), Rx("exclude_files"),
             Int("max_files"), Int("max_file_mb"), t.OptionalInteger("max_est_ms2"), Int("defer_if_median_file_mb"), alkylation, species, replace, split,
-            minIdRate);
+            minIdRate, minMs2, differential, strata, extraXml);
     }
 
     /// <summary>

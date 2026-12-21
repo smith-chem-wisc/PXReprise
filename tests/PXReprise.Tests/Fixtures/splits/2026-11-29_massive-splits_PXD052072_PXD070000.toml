@@ -1,0 +1,51 @@
+# PENDING question.toml blocks: DO NOT WRITE INTO question.toml YET (G162).
+#
+# Proposed by PXReprise (pxreprise-b4, live, 2026-11-29), answering our request for split blocks for two MassIVE
+# deposits whose SDRFs were committed in 49ff44a1c6. Every pattern was tested by PXReprise on MassIVE's full raw listing
+# and on the SDRFs:
+#   - PXD052072: 32 raws, 16 in each group, none in both, all matching the SDRF's comment[reporter ion scan].
+#   - PXD070000: 137 raws: 39 midbrain, 39 striatum, 54 dia. The 5 superseded 2022-12-19 runs fall in no group, as the
+#     SDRF leaves them out (re-acquired 2022-12-21; the lab's run table names the later files).
+#
+# WHY NOT YET: the live pin (pxreprise-661509d, 1.0.3) lacks two engine additions and would refuse the question,
+# stopping the driver and the autostart:
+#   (a) a split kind `acquisition` (DDA vs DIA, or MS2 vs SPS-MS3 reporter scans; each searched on its own). Live kinds:
+#       species, enrichment, label, chemistry, tissue, plex. datarepo's manifest list needs the same word (dataRepo).
+#   (b) a group may give its own `by` (PXD070000: two groups differ by tissue, the third by acquisition).
+# Nothing is lost by waiting: neither deposit can be fetched before the MassIVE client (PXReprise's G110), and
+# PXD070000's dia group also needs their DIA routing (PR-D4).
+#
+# WRITE WHEN, and only when, all hold (CLAUDE.md: one unknown split_reason fails every ingest):
+#   1. PXReprise names the release carrying (a) and (b), and it is the LIVE pin;
+#   2. our publish's $DataRepo reads `acquisition` (move it, with the MCP entry, if needed);
+#   3. a trial copy in the repo root passes `pxreprise validate` on that pin (then delete the copy);
+#   4. batched with any other pending question.toml edit (an edit changes the question's hash).
+#
+# PXD070000 is split by region, not DDA vs DIA: one search of both regions would pool them under the single age factor
+# the differential stage fits; per region, young vs aged is a clean contrast.
+
+[splits.PXD052072]
+reason = "aging 2026-11-29 (D166): each fraction of both plexes acquired twice, SPS-MS3 and MS2 reporter scans, never quantified together; MS3 joins the pooled row, MS2 stays TMT-only"
+by = "acquisition"
+
+[splits.PXD052072.ms3]
+include_files = "^LUM1_907026_F[0-9]+[.]raw$|_MS3_"
+
+[splits.PXD052072.ms2]
+include_files = "^LUM1_907026_F[0-9]+_[0-9]{14}[.]raw$|_MS2_"
+
+[splits.PXD070000]
+reason = "aging 2026-11-29: a DDA regional aging map (young vs aged midbrain and striatum, five subcellular extracts each) and a DIA behaviourally characterised cohort in one deposit"
+by = "tissue"
+
+[splits.PXD070000.midbrain]
+include_files = "-MB-"
+exclude_files = "^2022-12-19-.*-(YM1-MB-C-10DF-A|YM1-MB-N-A|YM2-MB-M-A|YM2-MB-N-B)[.]raw$"
+
+[splits.PXD070000.striatum]
+include_files = "-STR-"
+exclude_files = "^2022-12-19-.*-YM1-STR-C-10DF-B[.]raw$"
+
+[splits.PXD070000.dia]
+by = "acquisition"
+include_files = "^[0-9]{2}-[0-9]{2}-2025-"

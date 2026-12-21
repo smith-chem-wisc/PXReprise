@@ -37,6 +37,7 @@ public static class EngineRunner
         ReactomeEngines.Membership, ReactomeEngines.ReleaseEngine,
         OrthologyEngine.Engine,
         PtmQtlEngine.SitePairsEngine, PtmQtlEngine.PoolPairsEngine, PtmQtlEngine.SiteTraitsEngine,
+        DifferentialEngine.Engine,
     ];
 
     /// <summary>Which datarepo build is running, or a refusal.</summary>

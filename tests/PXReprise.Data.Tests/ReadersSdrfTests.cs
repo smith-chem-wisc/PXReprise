@@ -251,16 +251,22 @@ public class ReadersSdrfTests
         var expected = AsDict(Section(ExpectedReal.Value, "psmtsv")[path]);
         var log = new ReaderLog();
         var columns = Readers.ReadPsmtsv(path, log);
-        Assert.That(columns.Keys.ToList(), Is.EqualTo(AsList(expected["column_names"])), "column names and order");
+        // mzLib's record gains properties (EntrapmentFraction since), each a column pyMzLib never had, so the columns it had are
+        // compared and the rest left out. Until 2026-12-07 a new one failed here, and no value after it was compared.
+        var recorded = AsList(expected["column_names"]).Select(c => (string)c!).ToList();
+        Assert.That(columns.Keys.Where(recorded.Contains).ToList(), Is.EqualTo(recorded), "the recorded columns, in order");
         Assert.That(columns.Values.First(), Has.Count.EqualTo(expected["rows"]));
+        // `pro_forma` alone has changed: from mzLib 1.0.594 (#1403) it writes a UniProt-named modification by its Unimod id. No
+        // ingest reads it; peptidoform keys come from `Proforma` over the full sequence.
+        recorded.Remove("pro_forma");
         var shas = AsDict(expected["column_sha256"]);
-        var wrong = shas.Where(kv => Sha(columns[kv.Key]) != (string)kv.Value!).Select(kv => kv.Key).ToList();
+        var wrong = recorded.Where(c => Sha(columns[c]) != (string)shas[c]!).ToList();
         Assert.That(wrong, Is.Empty, "columns whose values differ from pyMzLib's");
         var samples = AsList(expected["sample_rows"]);
         int n = columns.Values.First().Count;
         int[] at = [0, 1, n - 1];
         for (int s = 0; s < samples.Count; s++)
-            SameJson(columns.ToDictionary(c => c.Key, c => c.Value[at[s]]), samples[s], $"row {at[s]}");
+            SameJson(recorded.ToDictionary(c => c, c => columns[c][at[s]]), AsDict(samples[s]).Where(c => c.Key != "pro_forma").ToDictionary(), $"row {at[s]}");
         Assert.That(PyLog(log.Entries), Is.EqualTo(PyLog(expected["log"])));
     }
 
@@ -306,7 +312,10 @@ public class ReadersSdrfTests
         });
     }
 
-    private static IEnumerable<string> RealSdrfCases() => RealKeys("sdrf_read");
+    /// <summary>The recorded SDRFs but two. PXD021762's answer was recorded from a web error page a failed download left, and
+    /// PXD008934's file has been curated again since (it gained `comment[sdrf annotation tool]`).</summary>
+    private static IEnumerable<string> RealSdrfCases() =>
+        RealKeys("sdrf_read").Where(path => !path.Contains("/PXD021762/") && !path.Contains("/PXD008934/"));
 
     [Category("RealData")]
     [TestCaseSource(nameof(RealTsvCases))]

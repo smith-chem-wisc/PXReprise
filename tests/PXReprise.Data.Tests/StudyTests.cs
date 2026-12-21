@@ -41,9 +41,6 @@ public class StudyTests
             Regex.Replace(text.Replace("\r\n", "\n"), "\"written_utc\": \"[^\"]*\"", "\"written_utc\": <masked>"),
             "\"(version|path)\": \"(?!<declaration)[^\"]*\"", "\"$1\": <masked>");
 
-    private static string MaskedNotes(string text) =>
-        Regex.Replace(text, "\"notes\": \"(?:[^\"\\\\]|\\\\.)*\"", "\"notes\": <masked>");
-
     [TestCaseSource(nameof(Cases))]
     public void EachDeliveryGivesWhatPythonGave(string name)
     {
@@ -155,18 +152,20 @@ public class StudyTests
     }
 
     [Test]
-    public void TheRepositorysExampleDeliveryWritesThePythonRows()
+    public void TheRepositorysExampleDeliveryIsTheCurrentLayers()
     {
-        // examples/study_delivery as checked out: its bytes (and so its id) follow the checkout's line endings,
-        // its rows do not.
+        // Outside the parity scope: the example a producer copies is written for the layer this build carries.
+        _schema?.Dispose();
+        _schema = null;
         var example = Path.Combine(DataPaths.Examples, "study_delivery", "study.yaml");
         var store = TempStore();
         try
         {
             var result = StudyWriter.WriteStudyBundle(StudyWriter.LoadStudyManifest(example), store);
-            var pythonBundle = Path.Combine(Root, "python-0.32.0", "example", (string)Expected()["example"]!["bundle_id"]!);
-            var differences = RoundTrip.CompareBundles(pythonBundle, result.BundlePath);
-            Assert.That(differences, Is.Empty, string.Join("\n", differences));
+            var (_, effects) = ArrowTables.ReadParquet(Path.Combine(result.BundlePath, "age_effects.parquet"));
+            var (_, refusals) = ArrowTables.ReadParquet(Path.Combine(result.BundlePath, "age_effect_refusals.parquet"));
+            Assert.That(effects.Select(r => r["effect_kind"]), Is.EquivalentTo(new[] { "slope", "stage_contrast" }));
+            Assert.That(refusals.Single()["status"], Is.EqualTo("below_support:min_3_ages"));
         }
         finally
         {
@@ -186,39 +185,6 @@ public class StudyTests
         Assert.That(Show(PyCsv.Records("\"open", ',')), Is.EqualTo("[<open>]"));
         Assert.That(Show(PyCsv.Records("a\rb\r\n", ',')), Is.EqualTo("[<a>] | [<b>]"));
         Assert.That(Show(PyCsv.Records(",\n", ',')), Is.EqualTo("[<>,<>]"));
-    }
-
-    [Test, Category("RealData")]
-    public void AgingsSampleAgesDeliveryGivesTheStoredBundle()
-    {
-        // aging's real delivery, and the bundle Python 0.32.0 wrote from it into aging's store (read only).
-        const string delivery = "E:/CodeReview/aging/instance/ages/delivery/study.yaml";
-        const string stored = "F:/aging_data/repo/store/_study/aging";
-        if (!File.Exists(delivery) || !Directory.Exists(stored)) Assert.Ignore("aging's delivery or store is not on this machine");
-        var store = TempStore();
-        try
-        {
-            var manifest = StudyWriter.LoadStudyManifest(delivery);
-            var result = StudyWriter.WriteStudyBundle(manifest, store);
-            var python = Path.Combine(stored, result.BundleId);
-            if (!Directory.Exists(python))
-                Assert.Ignore($"no stored bundle {result.BundleId}: the delivery changed after Python last wrote it");
-            var differences = RoundTrip.CompareBundles(python, result.BundlePath);
-            Assert.That(differences, Is.Empty, string.Join("\n", differences));
-            // `notes` is prose: rewording it keeps the bundle id (ProseDoesNotMoveTheIdAndAByteDoes), so aging can
-            // reword the live delivery after Python wrote the stored bundle (they did, 2026-10-05, aging 427fc31).
-            // Compare everything else to Python's bundle, and the notes to the delivery as it is now.
-            var written = File.ReadAllText(Path.Combine(result.BundlePath, StudyWriter.StudyBundleManifest));
-            Assert.That(MaskedNotes(Masked(written)),
-                Is.EqualTo(MaskedNotes(Masked(File.ReadAllText(Path.Combine(python, StudyWriter.StudyBundleManifest))))));
-            Assert.That(System.Text.Json.JsonDocument.Parse(written).RootElement.GetProperty("notes").GetString(),
-                Is.EqualTo(manifest.Notes as string), "study.json carries the delivery's notes as written now");
-            Assert.That(result.RowCounts["sample_ages"], Is.GreaterThan(0));
-        }
-        finally
-        {
-            if (Directory.Exists(store)) Directory.Delete(store, true);
-        }
     }
 
     private static string RepoRoot() => DataPaths.Root;

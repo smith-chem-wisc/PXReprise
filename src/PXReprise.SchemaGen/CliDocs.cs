@@ -29,6 +29,7 @@ public static class CliDocs
         ("Share: bundles between machines",
             "Ingest and build work on a local folder; these copy whole bundles to and from a shared store (a folder or S3). See [storage.md](storage.md).",
             ["push", "pull"]),
+        ("Free space: what a store no longer needs", "See [operating.md](operating.md#freeing-space-in-the-store).", ["prune"]),
         ("Ask: read a catalog", "See [querying.md](querying.md) and [mcp.md](mcp.md).", ["query", "mcp"]),
     ];
 

@@ -1,33 +1,60 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using PXReprise.Config;
+using PXReprise.Discovery;
 
 namespace PXReprise.Batch;
 
+/// <summary>What <see cref="ManifestEntry.Append"/> did with a deposit's entry (G144).</summary>
+public enum ManifestWrite
+{
+    /// <summary>The deposit had no entry: this search's is added.</summary>
+    Appended,
+
+    /// <summary>The entry described another search (after a re-search, or an earlier search's entry for a requeued
+    /// deposit): this search's replaces it, keeping what its owner wrote.</summary>
+    Replaced,
+
+    /// <summary>The entry already describes this search (a restart delivering it again): left as it is.</summary>
+    Kept,
+}
+
 /// <summary>
 /// Appends a dataset's <c>include</c> entry to the question's dataRepo manifest, in the shape `datarepo ingest` reads
-/// (the aging batch's entry, field for field). Idempotent: an accession already present is left alone, except once after
-/// a re-search, which replaces its entry and keeps what was written in the old one.
+/// (the aging batch's entry, field for field). Idempotent: an entry that already describes this search is left alone. One
+/// that describes another search is replaced, keeping what was written in it: once after a re-search, and (G144) when a
+/// requeued deposit's entry is an earlier search's.
 /// </summary>
 public static class ManifestEntry
 {
     /// <summary>
     /// A new question's manifest, written the first time a deposit is delivered: the header dataRepo requires
-    /// (<c>work_root</c>, <c>store</c>, <c>datasets</c>), with roots relative to the manifest so the folder can move.
-    /// An existing manifest (aging's, written by hand) is never touched.
+    /// (<c>work_root</c>, <c>store</c>, <c>datasets</c>). An existing manifest (aging's, written by hand) is never touched.
     /// </summary>
-    public static void EnsureExists(string manifestPath, string instance, string runRoot)
+    /// <param name="workRoot">The MACHINE's <c>work_root</c>, never the question's run root. Every provenance record names
+    /// its inputs relative to the machine's root (<c>"root": "work_root"</c>: the databases, the upstream stages' records),
+    /// and the machine keeps MetaMorpheus's settings under it by default; datarepo resolves all of them against the
+    /// manifest's <c>work_root</c>. Until 1.0.0 the run root was written here, and an ingest under it lost the bundle's
+    /// databases, its modifications and its fetch and QC records while still exiting 0 (dataRepo's seam test, G139).
+    /// The root is written relative to the manifest where one folder holds the other, so that tree can move; otherwise
+    /// it is written absolute.</param>
+    public static void EnsureExists(string manifestPath, string instance, string workRoot)
     {
         if (File.Exists(manifestPath)) return;
         string dir = Path.GetDirectoryName(Path.GetFullPath(manifestPath))!;
         Directory.CreateDirectory(dir);
-        string workRoot = Path.GetRelativePath(dir, Path.GetFullPath(runRoot)).Replace('\\', '/');
+        string full = Path.GetFullPath(workRoot);
+        // A root on another drive comes back from GetRelativePath already absolute (no ".." in it), and is kept as is.
+        string rel = Path.GetRelativePath(dir, full).Replace('\\', '/');
+        var parts = rel.Split('/');
+        string root = parts.All(p => p == "..") || parts.All(p => p != "..") ? rel : full.Replace('\\', '/');
         File.WriteAllText(manifestPath, $"""
             # dataRepo manifest for the question '{instance}', written by PXReprise. `datarepo ingest` reads it; the batch
-            # appends one `include` entry per searched deposit. Roots are relative to this file.
+            # appends one `include` entry per searched deposit. work_root is the machine's (the root every provenance record
+            # names its inputs against); an entry's run is relative to it. A relative root is relative to this file.
             manifest_version: 1
             instance: {instance}
-            work_root: {workRoot}
+            work_root: {root}
             store: store
 
             datasets:
@@ -62,36 +89,49 @@ public static class ManifestEntry
     /// serves the bare bundle and both halves side by side, silently, while it is not (R31).</param>
     /// <param name="restrictions">v0.4.46: the uses the question declares for this entry (<c>[restrictions.&lt;key&gt;]</c>);
     /// <see cref="Restrictions"/> adds its rule and writes the key in the same write as the entry.</param>
-    public static void Append(string manifestPath, QueueEntry e, Profile profile, string runDir, JsonObject? state, string workRoot, SplitGroup? split = null,
+    /// <returns>What it did (G144): the batch logs it, so the log never says an entry was appended when it was not.</returns>
+    public static ManifestWrite Append(string manifestPath, QueueEntry e, Profile profile, string runDir, JsonObject? state, string workRoot, SplitGroup? split = null,
         IReadOnlyDictionary<string, string>? restrictions = null)
     {
         workRoot = WorkRootOf(manifestPath) ?? workRoot;
         // Parsed as LF, written back in the file's own line ends (aging's is CRLF).
         bool crlf = File.ReadAllText(manifestPath).Contains("\r\n");
         string text = ReadLf(manifestPath);
+        // Count from qc_report.json, never from the raw files: cleanup has already deleted them (dataRepo hashes `files`
+        // into the bundle id and reconciles it against the runs, and caught `files: 0` on the very first dataset).
+        var qc = JsonNode.Parse(File.ReadAllText(Path.Combine(runDir, "02b_qc", "qc_report.json")))!.AsObject();
+        var excluded = state?["qc_excluded"]?.AsArray().Select(x => x!.GetValue<string>()).ToList() ?? new List<string>();
+        int nfiles = qc.Count - excluded.Count;
+        var search = JsonNode.Parse(File.ReadAllText(Path.Combine(runDir, "04_search", "provenance.json")))!;
+        string mm = search["tools"]?["MetaMorpheus"]?["release"]?.GetValue<string>() ?? profile.MetaMorpheus;
+        string run = Path.GetRelativePath(workRoot, runDir).Replace('\\', '/');
+        string results = $"04_search/mm/{SearchTaskFolder(profile, runDir)}";
         // A re-search (batch research) replaces the deposit's entry once, keeping what its owner wrote in it: the old
         // status, any flags, its enrichment (v0.4.24), and the old notes, quoted as what the entry said before (aging
         // curates notes by hand).
         var research = state?["researched"] is JsonArray rs && rs.Count > 0 ? rs[^1] as JsonObject : null;
         string marker = research is null ? "" : $"RE-SEARCHED {research["utc"]}";
+        bool reSearch = research is not null;
         (string Status, List<string> Flags, string Enrichment, string Notes, string Kept)? earlier = null;
+        string? replacing = null;
         if (text.Contains($"accession: {e.Accession}\n"))
         {
-            if (research is null) return;
             var (start, end) = Block(text, e.Accession);
             string old = text[start..end];
-            if (old.Contains(marker, StringComparison.Ordinal)) return;
+            // The first write after a research replaces the entry, whatever it says. Otherwise an entry that describes this
+            // search (a restart delivering it again) is kept. G144 (2026-11-27): until now every other entry was kept too, so
+            // a requeued deposit whose entry an earlier search wrote (PXD027318 and PXD036557: the Python batch's, under
+            // MetaMorpheus 1.1.11) was ingested from that search's outputs, "unchanged", while the log said "appended".
+            reSearch = research is not null && !old.Contains(marker, StringComparison.Ordinal);
+            if (!reSearch && DescribesSearch(old, run, results, mm, nfiles)) return ManifestWrite.Kept;
+            if (!reSearch)
+                replacing = $"run {Value(Field(old, "run")) ?? "none"}, MetaMorpheus {Value(Field(old, "metamorpheus")) ?? "none"}, {Value(Field(old, "files")) ?? "no"} files";
             earlier = (Field(old, "status") ?? "include",
                        (Field(old, "flags") ?? "").Trim('[', ']').Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).ToList(),
                        (Field(old, "enrichment") ?? "").Trim('[', ']').Trim(),
                        Notes(old), Unowned(old));
             text = text[..start].TrimEnd('\n') + (end < text.Length ? "\n\n" : "\n") + text[end..];
         }
-        // Count from qc_report.json, never from the raw files: cleanup has already deleted them (dataRepo hashes `files`
-        // into the bundle id and reconciles it against the runs, and caught `files: 0` on the very first dataset).
-        var qc = JsonNode.Parse(File.ReadAllText(Path.Combine(runDir, "02b_qc", "qc_report.json")))!.AsObject();
-        var excluded = state?["qc_excluded"]?.AsArray().Select(x => x!.GetValue<string>()).ToList() ?? new List<string>();
-        int nfiles = qc.Count - excluded.Count;
         int taxon = profile.Databases[e.Organism].Taxon
                     ?? throw new InvalidOperationException($"{profile.Key} gives no taxon for '{e.Organism}'");
         // v0.4.24: a re-search keeps the entry's enrichment. The screen reads only the deposit's text, which has not changed,
@@ -99,8 +139,7 @@ public static class ManifestEntry
         // global arm 'none', and v0.4.23's re-search wrote back the screen's 'none' and 'phospho'.
         string screened = state?["enrichment"]?.GetValue<string>() ?? "none";
         string enrichment = earlier?.Enrichment is { Length: > 0 } curated ? curated : screened;
-        var search = JsonNode.Parse(File.ReadAllText(Path.Combine(runDir, "04_search", "provenance.json")))!;
-        string mm = search["tools"]?["MetaMorpheus"]?["release"]?.GetValue<string>() ?? profile.MetaMorpheus;
+        bool sheetSaysIt = state?["enrichment_source"]?.GetValue<string>() == ChemistrySource.CuratedSdrf;   // G179: not the record's text
         // v0.4.26: an overlay keeps its name when its content changes, so the note gives
         // each one's sha256 prefix from the search's own inputs: that is what tells two versions apart.
         string Sha12(string name) =>
@@ -150,6 +189,7 @@ public static class ManifestEntry
             // state written before 0.4.17 holds instead, usually empty.
             string ev = (state?["enrichment_evidence"]?.GetValue<string>() ?? state?["screen_evidence"]?.GetValue<string>() ?? "").Replace('"', '\'');
             string says = enrichment != screened ? "this entry said so before the re-search (ENRICHMENT KEPT below)"
+                : sheetSaysIt ? $"the question's curated SDRF says '{ev}' for every file"
                 : ev.Length > 0 ? $"the deposit's own text says '...{ev}...'" : "the deposit's own text names an enrichment";
             notes.Add($"ENRICHED ({enrichment}): {says}. Intensities describe the enriched material, not the whole proteome; never pool them with whole proteomes as abundance.");
             flags.Add("enriched");
@@ -189,22 +229,26 @@ public static class ManifestEntry
             notes.Add($"QC REPORT: the qc-payload stage recorded {string.Join(", ", qcFlags)}; see 05_qc/provenance.json. The search and its results are unaffected.");
         notes.Add($"Searched by PXReprise under profile {profile.Key}" + (extras.Count > 0 ? $", with extra databases {string.Join(", ", extras)}" : "") + ".");
         notes.Add($"{Capitalise(e.Organism)}; {Uncapitalise(profile.Description)}. Raw spectra were deleted after the search; PRIDE is the source of truth and the fetch provenance holds every SHA-256.");
-        if (research is not null)
+        if (reSearch)
+            notes.Add($"{marker} (was {research!["previous_profile"] ?? "?"}; the earlier output is in {research["moved_to"]}): {research["reason"]}.");
+        if (replacing is not null)
+            notes.Add($"REPLACED: this entry described an earlier search ({replacing}). The deposit was searched again without `batch research`, and this search's entry replaces it, keeping what its owner wrote (G144).");
+        if (earlier is { } was)
         {
-            notes.Add($"{marker} (was {research["previous_profile"] ?? "?"}; the earlier output is in {research["moved_to"]}): {research["reason"]}.");
-            if (earlier is { } was)
-            {
-                // The two the search decides are the NEW search's, never carried over.
-                foreach (string f in was.Flags) if (!flags.Contains(f) && f is not ("no_design_file" or "no_output_sdrf")) flags.Add(f);
-                if (enrichment != screened)
-                    notes.Add($"ENRICHMENT KEPT: this entry said [{enrichment}] before the re-search and keeps it; the screen of the deposit's text reads [{screened}]. Change `enrichment` here if the screen is right.");
-                if (was.Notes.Length > 0) notes.Add($"BEFORE THE RE-SEARCH this entry said: \"{was.Notes.Replace('"', '\'')}\"");
-            }
+            string since = reSearch ? "the re-search" : "this search";
+            // The two the search decides are the NEW search's, never carried over.
+            foreach (string f in was.Flags) if (!flags.Contains(f) && f is not ("no_design_file" or "no_output_sdrf")) flags.Add(f);
+            if (enrichment != screened)
+                notes.Add($"ENRICHMENT KEPT: this entry said [{enrichment}] before {since} and keeps it; {(sheetSaysIt ? "the question's curated SDRF says" : "the screen of the deposit's text reads")} [{screened}]. Change `enrichment` here if the screen is right.");
+            if (was.Notes.Length > 0) notes.Add($"BEFORE {since.ToUpperInvariant()} this entry said: \"{was.Notes.Replace('"', '\'')}\"");
         }
 
         // v0.4.37 (our 074 promised it): an isobaric search's entry names the reagent and its plex, which
         // name the channels; datarepo 1.4.1 refuses reporter tables under `labelling: none` (PXD043296, PXD034564 were).
-        string quant = profile.QuantMethod == "flashlfq" ? "label-free" : profile.QuantMethod;
+        // Decision 0072: a DIA search is label-free too, and `acquisition: DIA` sends the ingest down its DIA path; the entry
+        // never spells a new quant method (dataRepo's check of PLAN_dia-1).
+        bool dia = Search.DiaSearch.IsDia(profile);
+        string quant = profile.QuantMethod is "flashlfq" or Search.DiaSearch.QuantMethod ? "label-free" : profile.QuantMethod;
         if (profile.QuantMethod == "reporter_ion")
         {
             string kit = search["isobaric"]?["kit"]?.GetValue<string>()
@@ -214,7 +258,6 @@ public static class ManifestEntry
             quant = $"{labelling}\n    labelling: {labelling}\n    labelling_plex: {plex}";
         }
 
-        string run = Path.GetRelativePath(workRoot, runDir).Replace('\\', '/');
         string entry = $"""
 
   - accession: {e.Accession}
@@ -225,10 +268,10 @@ public static class ManifestEntry
     stages:
       qc: 02b_qc
       search: 04_search
-    search_results: 04_search/mm/{SearchTaskFolder(profile, runDir)}
+    search_results: {results}
     files: {nfiles}
     organism: NCBITaxon:{taxon}
-    acquisition: DDA
+    acquisition: {(dia ? "DIA" : "DDA")}
     quant_method: {quant}
     metamorpheus: "{mm}"
     provenance_schema: aging-provenance/3
@@ -247,7 +290,30 @@ public static class ManifestEntry
         written = Restrictions.ApplyTo(written, e.Accession, restrictions,
             search["experimental_design"]?["flag"]?.GetValue<string>() == Search.DesignStage.NoChannelDesign);
         File.WriteAllText(tmp, crlf ? written.ReplaceLineEndings("\r\n") : written);
-        File.Move(tmp, manifestPath, overwrite: true);
+        PastReaders.Do(() => File.Move(tmp, manifestPath, overwrite: true));
+        return earlier is null ? ManifestWrite.Appended : ManifestWrite.Replaced;
+    }
+
+    /// <summary>
+    /// G144: whether an entry describes the search in <paramref name="run"/>: the same run folder and search results, the
+    /// same MetaMorpheus release and the same file count, as this writer writes them. An entry an earlier search wrote
+    /// does not (PXD036557's names the Python batch's <c>run_2026-09-18/PXD036557_n18</c> and MetaMorpheus 1.1.11).
+    /// </summary>
+    internal static bool DescribesSearch(string block, string run, string results, string mm, int files) =>
+        SamePath(Value(Field(block, "run")), run) && SamePath(Value(Field(block, "search_results")), results)
+        && Value(Field(block, "metamorpheus")) == mm
+        && Value(Field(block, "files")) == files.ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+    private static bool SamePath(string? a, string b) => a is not null
+        && string.Equals(a.Replace('\\', '/').TrimEnd('/'), b.Replace('\\', '/').TrimEnd('/'), StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>A scalar as an entry holds it: a trailing YAML comment and the quotes removed (aging's hand-written
+    /// entries carry both: <c>metamorpheus: "1.1.11"</c>, <c>provenance_schema: aging-provenance/3   # re-derived ...</c>).</summary>
+    private static string? Value(string? raw)
+    {
+        if (raw is null) return null;
+        int hash = raw.IndexOf(" #", StringComparison.Ordinal);
+        return (hash >= 0 ? raw[..hash] : raw).Trim().Trim('"', '\'');
     }
 
     /// <summary>
@@ -284,7 +350,7 @@ public static class ManifestEntry
         string written = text[..start] + block + text[end..];
         string tmp = manifestPath + ".pxreprise-tmp";
         File.WriteAllText(tmp, crlf ? written.ReplaceLineEndings("\r\n") : written);
-        File.Move(tmp, manifestPath, overwrite: true);
+        PastReaders.Do(() => File.Move(tmp, manifestPath, overwrite: true));
     }
 
     /// <summary>
@@ -313,12 +379,15 @@ public static class ManifestEntry
     /// The folder MetaMorpheus writes the Search task's results to: <c>Task{N}SearchTask</c>, N the Search task's place in
     /// the profile's task list, numbered as <c>SearchStage</c> numbers the TOMLs. A Search-only profile
     /// (label-free-dda-lowres@1) writes <c>Task1SearchTask</c>, which a hard-coded Task3 sent dataRepo looking past (G34).
+    /// A DIA profile's is its DiaLibrarySearch task's, <c>Task{N}DiaLibrarySearchTask</c> (decision 0072): written explicitly,
+    /// or the ingest would fall back to DDA's folder and refuse (dataRepo's check of PLAN_dia-1).
     /// </summary>
     internal static string SearchTaskFolder(Profile profile)
     {
-        int n = profile.Tasks.ToList().LastIndexOf("Search") + 1;
+        string kind = Search.DiaSearch.IsDia(profile) ? Search.DiaSearch.TaskType : "Search";
+        int n = profile.Tasks.ToList().LastIndexOf(kind) + 1;
         if (n == 0) throw new InvalidOperationException($"{profile.Key} has no Search task, so it has no search results to ingest");
-        return $"Task{n}SearchTask";
+        return $"Task{n}{kind}Task";
     }
 
     /// <summary>
@@ -329,9 +398,9 @@ public static class ManifestEntry
     internal static string SearchTaskFolder(Profile profile, string runDir)
     {
         string mm = Path.Combine(runDir, "04_search", "mm");
-        string? onDisk = Directory.Exists(mm)
-            ? Directory.EnumerateDirectories(mm, "Task*SearchTask").Select(Path.GetFileName).OfType<string>().Order(StringComparer.Ordinal).LastOrDefault()
-            : null;
+        string? onDisk = Search.DiaSearch.IsDia(profile)
+            ? Path.GetFileName(Search.DiaSearch.TaskFolder(mm))
+            : Search.DiaSearch.DdaTaskFolders(mm).Select(Path.GetFileName).OfType<string>().Order(StringComparer.Ordinal).LastOrDefault();
         return onDisk ?? SearchTaskFolder(profile);
     }
 

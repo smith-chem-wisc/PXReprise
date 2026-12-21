@@ -1,5 +1,6 @@
 using System.Text.RegularExpressions;
 using PXReprise.Bundle;
+using PXReprise.Catalog;
 
 namespace PXReprise.Mcp;
 
@@ -147,7 +148,7 @@ public sealed partial class CatalogServer
         var like = $"%{PyValues.Lower(query)}%";
         var rows = Maybe("dataset_overview",
             "SELECT dataset_id, title, organisms, acquisition, quant_method, labelling, "
-            + "enrichment, enrichment_mixed, instrument_vendor, n_runs, n_samples, n_psms_1pct, "
+            + "enrichment, enrichment_mixed, instrument_vendor, n_runs, n_samples, n_psms_1pct, " + (ServesDia() ? "n_precursors_1pct, " : "")
             + "n_protein_groups_1pct FROM dataset_overview "
             + "WHERE upper(dataset_id) = upper(?) OR lower(coalesce(title, '')) LIKE ? "
             + "OR lower(coalesce(instrument_vendor, '')) LIKE ? "
@@ -219,6 +220,9 @@ public sealed partial class CatalogServer
     private (List<Dictionary<string, object?>>, List<Dictionary<string, object?>>) SearchModification(string query, int limit)
     {
         var like = $"%{PyValues.Lower(query)}%";
+        // One chemistry has several names: 'phosphorylation' is MetaMorpheus's, and most phosphosites are named UniProt's
+        // 'Phosphoserine on S'. So a name that matches brings every name of its UNIMOD accession.
+        var everyName = !SchemaContract.IsPython0320;
         var rows = Maybe("ptm_sites",
             "SELECT modification, modification_name, count(*) AS n_sites, "
             + "count(DISTINCT dataset_id) AS n_datasets, "
@@ -226,9 +230,15 @@ public sealed partial class CatalogServer
             + "FROM ptm_sites "
             + "WHERE lower(coalesce(modification_name, '')) LIKE ? "
             + "OR lower(coalesce(modification, '')) LIKE ? "
+            + (everyName ? "OR modification IN (SELECT modification FROM ptm_sites WHERE lower(modification_name) LIKE ? AND modification IS NOT NULL) " : "")
             + "GROUP BY 1, 2 ORDER BY n_sites DESC",
-            [like, like], limit);
-        var sources = new List<Dictionary<string, object?>> { Source("ptm_sites", rows.Count, searchedColumns: ["modification_name", "modification"]) };
+            everyName ? [like, like, like] : [like, like], limit);
+        var sources = new List<Dictionary<string, object?>>
+        {
+            Source("ptm_sites", rows.Count,
+                everyName ? "with every other name of a matching modification's UNIMOD accession, some of which can be another chemistry on another residue" : null,
+                searchedColumns: ["modification_name", "modification"]),
+        };
         var declaredTable = Box.HasTable("search_modifications_declared") ? "search_modifications_declared" : "search_modifications";
         var declared = Maybe(declaredTable,
             $"SELECT DISTINCT modification, name, residues, usage, dataset_id FROM \"{declaredTable}\" "
@@ -420,6 +430,18 @@ public sealed partial class CatalogServer
                 + "unknown, and say that such a value is the study owner's curation, not the "
                 + "depositor's.";
         }
+        var noGroups = DatasetsWithoutGroups(touched);
+        if (noGroups.Count > 0)
+        {
+            output["datasets_without_protein_groups"] = noGroups;
+            // D19: the row that is not there cannot say why, and this is the answer an agent cannot skip.
+            output["datasets_without_protein_groups_mean"] =
+                $"This query reads protein groups, and {string.Join(", ", noGroups)} {(noGroups.Count == 1 ? "has" : "have")} none in this catalog: "
+                + "they were left out, or the search wrote none. No row there is not evidence that a protein is absent. "
+                + "Read `peptidoforms_1pct` for them, where a peptide carries every accession it matches, so a count of "
+                + "accessions is not a count of proteins.";
+        }
+        AddRulings(output, touched);
         if (result.Truncated)
         {
             output["truncated_by"] = result.TruncatedBy;
@@ -429,6 +451,15 @@ public sealed partial class CatalogServer
                 + "(count, group by) rather than counting the rows you can see.";
         }
         return output;
+    }
+
+    /// <summary>The datasets whose protein groups are not included, when the statement reads protein groups.</summary>
+    private List<string> DatasetsWithoutGroups(List<Dictionary<string, object?>>? touched)
+    {
+        if (!(touched ?? []).Any(t => t["table"] is "protein_groups" or "protein_groups_1pct") || !Box.HasTable("findings")) return [];
+        var codes = string.Join(", ", CatalogBuilder.NoProteinGroupsCodes.Select(c => $"'{c}'"));
+        return Box.Dicts($"SELECT DISTINCT dataset_id FROM findings WHERE code IN ({codes}) ORDER BY dataset_id")
+            .Select(r => (string)r["dataset_id"]!).ToList();
     }
 
     /// <summary>Populated study tables keyed on <c>samples</c>, when the statement reads a sample table.</summary>

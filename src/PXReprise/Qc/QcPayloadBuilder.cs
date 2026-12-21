@@ -5,6 +5,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using PXReprise.Search;
+using Quantification;
 
 namespace PXReprise.Qc;
 
@@ -82,8 +83,9 @@ public static class QcPayloadBuilder
 {
     /// <summary>
     /// qc-payload/2 (qctemplates 0.3.0): the per-file <c>psms</c>, <c>peptides</c> and
-    /// <c>protein_groups</c> are the whole search's 1% set restricted to the file (pxreprise:DEF-*-1PCT-RUN v1), one cutoff
-    /// for every run. Every other field means the same as in /1. What new payloads are built as.
+    /// <c>protein_groups</c> are the whole search's 1% set restricted to the file (pxreprise:DEF-*-1PCT-RUN), one cutoff
+    /// for every run: the search's own identification filter where its results.txt names one (v2), else the q-value and the
+    /// notch together (v1). Every other field means the same as in /1. What new payloads are built as.
     /// </summary>
     public const string Schema = "qc-payload/2";
 
@@ -243,12 +245,28 @@ public static class QcPayloadBuilder
         return o;
     }
 
+    // PXR-C16: since 1.1.15 MetaMorpheus names the search's identification filter here ("pep q-value", "q-value notch").
     private static readonly (string Key, Regex Re)[] DatasetLines =
     {
-        ("dataset_psms", new Regex(@"^All target PSMs with q-value <= 0\.01: (\d+)", RegexOptions.Multiline)),
-        ("dataset_peptides", new Regex(@"^All target peptides with q-value <= 0\.01: (\d+)", RegexOptions.Multiline)),
-        ("dataset_protein_groups", new Regex(@"^All target protein groups with q-value <= 0\.01[^:]*: (\d+)", RegexOptions.Multiline)),
+        ("dataset_psms", new Regex(@"^All target PSMs with (?:pep q-value|q-value notch|q-value) <= 0\.01: (\d+)", RegexOptions.Multiline)),
+        ("dataset_peptides", new Regex(@"^All target peptides with (?:pep q-value|q-value notch|q-value) <= 0\.01: (\d+)", RegexOptions.Multiline)),
+        ("dataset_protein_groups", new Regex(@"^All target protein groups with (?:pep q-value|q-value notch|q-value) <= 0\.01[^:]*: (\d+)", RegexOptions.Multiline)),
     };
+
+    /// <summary>The definitions of the counts of a search that names its own identification filter (MetaMorpheus 1.1.15 and
+    /// later): v2 of each, in place of v1, which describes the q-value and the notch together.</summary>
+    private static void NameCountsByFilter(JsonObject definitions, string schema)
+    {
+        if (schema == Schema)
+        {
+            definitions["psms"] = Def("pxreprise:DEF-PSM-1PCT-RUN", "v2", "PXReprise DEFINITIONS.md");
+            definitions["peptides"] = Def("pxreprise:DEF-PEPTIDE-1PCT-RUN", "v2", "PXReprise DEFINITIONS.md");
+            definitions["protein_groups"] = Def("pxreprise:DEF-PROTEINGROUP-1PCT-RUN", "v2", "PXReprise DEFINITIONS.md");
+        }
+        definitions["dataset_psms"] = Def("pxreprise:DEF-PSM-1PCT", "v2", "PXReprise DEFINITIONS.md");
+        definitions["dataset_peptides"] = Def("pxreprise:DEF-PEPTIDE-1PCT", "v2", "PXReprise DEFINITIONS.md");
+        definitions["dataset_protein_groups"] = Def("pxreprise:DEF-PROTEINGROUP-1PCT", "v2", "PXReprise DEFINITIONS.md");
+    }
 
     /// <summary>The whole-search counts: results.txt's SUMMARY lines. An absent line gives no key, not a zero.</summary>
     public static JsonObject ParseDatasetCounts(string path)
@@ -281,16 +299,78 @@ public static class QcPayloadBuilder
         return o;
     }
 
-    /// <summary>
-    /// The whole-search 1% set as a file-side test reproduces it (aging:DEF-PSM-1PCT-INFILE v1): QValue &lt;= 0.01 and
-    /// QValue Notch &lt;= 0.01, and an unambiguous Notch (an ambiguous one fails in memory, S22).
-    /// </summary>
-    public static bool Accepted1Pct(IReadOnlyDictionary<string, string> row)
+    /// <summary>How a row of a search's PSM or peptide table is judged to be in its 1% set.</summary>
+    public enum OnePercentRule
     {
-        double? q = Num(row.GetValueOrDefault("QValue")), qn = Num(row.GetValueOrDefault("QValue Notch"));
-        string notch = (row.GetValueOrDefault("Notch") ?? "").Trim();
-        return q is not null && qn is not null && q <= 0.01 && qn <= 0.01 && !notch.Contains('|');
+        /// <summary>QValue and QValue Notch both: every MetaMorpheus up to 1.1.14 (v1 of the counts).</summary>
+        QValueAndNotch,
+        /// <summary>QValue alone ("q-value" from 1.1.15).</summary>
+        QValue,
+        /// <summary>QValue Notch alone ("q-value notch").</summary>
+        QValueNotch,
+        /// <summary>PEP_QValue ("pep q-value"), where PEP was trained for every match.</summary>
+        PepQValue,
+        /// <summary>PEP_QValue where it is a probability, else QValue Notch: "pep q-value" where PEP was not trained for some
+        /// matches. The table does not say which MetaMorpheus judged by the notch, so this is close, not exact.</summary>
+        PepQValueOrNotch,
     }
+
+    /// <summary>
+    /// The rule of a search's own 1% counts at one level, the same choice as datarepo's <c>confidence_rule</c>: the filter
+    /// results.txt names, and, under "pep q-value", what it says of the matches PEP was not trained for.
+    /// </summary>
+    /// <param name="level">"PSMs" or "peptides", as results.txt's count line and the sentence above it name them.</param>
+    /// <param name="pepUsable">Whether the search trained PEP at all (<see cref="PepIsUsable"/>). Asked only when results.txt
+    /// says that some matches had none.</param>
+    internal static OnePercentRule RuleOf(string results, string? metamorpheusRelease, string level, Func<bool> pepUsable) =>
+        SearchSummary.Read(results, metamorpheusRelease) is not { Psms1Pct: null, Filter: { } filter } ? OnePercentRule.QValueAndNotch
+        : filter == "q-value" ? OnePercentRule.QValue
+        : filter == "q-value notch" ? OnePercentRule.QValueNotch
+        : MetaMorpheusResults.PepTrained(File.ReadLines(results), level)?.ToJsonString() is null or "true" ? OnePercentRule.PepQValue
+        : pepUsable() ? OnePercentRule.PepQValueOrNotch : OnePercentRule.QValueNotch;
+
+    /// <summary>mzLib's test of whether a search trained PEP, over its target PSMs: a search that failed to still writes PEP
+    /// q-values that look usable.</summary>
+    internal static bool PepIsUsable(string psmTable)
+    {
+        IEnumerable<double> Targets(string column) => Tsv.Read(psmTable)
+            .Where(r => (r.GetValueOrDefault("Decoy/Contaminant/Target") ?? "").Trim() == "T")
+            .Select(r => Num(r.GetValueOrDefault(column)) ?? double.NaN);
+        return QuantifiedPsmRule.PepIsUsable(Targets("PEP_QValue"), Targets("PEP").Where(double.IsFinite).Distinct().Take(2));
+    }
+
+    /// <summary>Whether a row passes <paramref name="rule"/> at 1%, by its q-values alone.</summary>
+    private static bool Passes(IReadOnlyDictionary<string, string> row, OnePercentRule rule)
+    {
+        double? q = Num(row.GetValueOrDefault("QValue")), notch = Num(row.GetValueOrDefault("QValue Notch")), pep = Num(row.GetValueOrDefault("PEP_QValue"));
+        return rule switch
+        {
+            OnePercentRule.QValueAndNotch => q <= 0.01 && notch <= 0.01,
+            OnePercentRule.QValue => q <= 0.01,
+            OnePercentRule.QValueNotch => notch <= 0.01,
+            OnePercentRule.PepQValue => pep <= 0.01,
+            _ => (pep <= 1 ? pep : notch) <= 0.01,
+        };
+    }
+
+    /// <summary>
+    /// The whole-search 1% set as a file-side test reproduces it. Under <see cref="OnePercentRule.QValueAndNotch"/>
+    /// (aging:DEF-PSM-1PCT-INFILE v1) the Notch must be unambiguous too (an ambiguous one fails in memory, S22). From 1.1.15
+    /// MetaMorpheus counts those matches.
+    /// </summary>
+    public static bool Accepted1Pct(IReadOnlyDictionary<string, string> row, OnePercentRule rule = OnePercentRule.QValueAndNotch) =>
+        Passes(row, rule) && (rule != OnePercentRule.QValueAndNotch || !(row.GetValueOrDefault("Notch") ?? "").Contains('|'));
+
+    /// <summary>The rule in the words of the payload's note.</summary>
+    private static string RuleText(OnePercentRule rule) => rule switch
+    {
+        OnePercentRule.QValueAndNotch => "QValue <= 0.01 and QValue Notch <= 0.01, unambiguous notch,",
+        OnePercentRule.QValue => "QValue <= 0.01 (the search's own filter)",
+        OnePercentRule.QValueNotch => "QValue Notch <= 0.01 (the search's own filter)",
+        OnePercentRule.PepQValue => "PEP_QValue <= 0.01 (the search's own filter)",
+        _ => "PEP_QValue <= 0.01, or QValue Notch <= 0.01 where PEP was not trained (the search's own filter; the PSM table does not mark "
+            + "those PSMs, so the counts can differ slightly from MetaMorpheus's),",
+    };
 
     private sealed class PsmAcc
     {
@@ -301,7 +381,7 @@ public static class QcPayloadBuilder
     }
 
     /// <summary>
-    /// A run's PSMs in pxreprise:DEF-PSM-1PCT-RUN v1 (the whole search's 1% target PSMs from that file), and what they can
+    /// A run's PSMs in pxreprise:DEF-PSM-1PCT-RUN (the whole search's 1% target PSMs from that file), and what they can
     /// support: the full sequences (none for an ambiguous one, a <c>|</c>) and the base sequences.
     /// </summary>
     public sealed class RunSupport
@@ -312,18 +392,17 @@ public static class QcPayloadBuilder
     }
 
     /// <summary>
-    /// pxreprise:DEF-PEPTIDE-1PCT v1, the whole search's 1% target peptides: the full sequences of <c>AllPeptides.psmtsv</c>
-    /// rows that are exactly <c>T</c> with QValue and QValue Notch &lt;= 0.01. Null when the table is absent (not measurable).
+    /// pxreprise:DEF-PEPTIDE-1PCT, the whole search's 1% target peptides: the full sequences of <c>AllPeptides.psmtsv</c>
+    /// rows that are exactly <c>T</c> and pass the search's rule. Null when the table is absent (not measurable).
     /// </summary>
-    public static HashSet<string>? ParsePeptideSet(string path)
+    public static HashSet<string>? ParsePeptideSet(string path, OnePercentRule rule = OnePercentRule.QValueAndNotch)
     {
         if (!File.Exists(path)) return null;
         var set = new HashSet<string>(StringComparer.Ordinal);
         foreach (var row in Tsv.Read(path))
         {
             if ((row.GetValueOrDefault("Decoy/Contaminant/Target") ?? "").Trim() != "T") continue;
-            double? q = Num(row.GetValueOrDefault("QValue")), qn = Num(row.GetValueOrDefault("QValue Notch"));
-            if (q is null || qn is null || q > 0.01 || qn > 0.01) continue;
+            if (!Passes(row, rule)) continue;
             if ((row.GetValueOrDefault("Full Sequence") ?? "").Trim() is { Length: > 0 } fs && !fs.Contains('|')) set.Add(fs);
         }
         return set;
@@ -368,7 +447,7 @@ public static class QcPayloadBuilder
     }
 
     /// <summary>
-    /// The /2 per-file counts (pxreprise:DEF-*-1PCT-RUN v1): the run's PSMs; the 1% peptides one of them supports (same full
+    /// The /2 per-file counts (pxreprise:DEF-*-1PCT-RUN): the run's PSMs; the 1% peptides one of them supports (same full
     /// sequence); the 1% groups one of them supports (its base sequence among the group's peptides). A count whose
     /// whole-search set was not measurable is left out, never zeroed.
     /// </summary>
@@ -430,18 +509,26 @@ public static class QcPayloadBuilder
 
     private static readonly Regex IonPpm = new(@":\s*(-?\d+\.?\d*)");
 
+    /// <summary>The PSMs <c>contaminant_psm_share</c> is a share of: <c>aging:DEF-CONTAM-PSM-RUN</c> v3 follows the search's own
+    /// filter, and v2, the q-value and the notch together, stays for a search that names none or is filtered by the notch (aging 461).</summary>
+    private static OnePercentRule ContaminantRule(OnePercentRule rule) => rule == OnePercentRule.QValueNotch ? OnePercentRule.QValueAndNotch : rule;
+
     /// <summary>Per-file PSM metrics and distributions over the accepted 1% target PSMs; mass errors from Notch 0 only.</summary>
     public static (Dictionary<string, JsonObject> Metrics, Dictionary<string, JsonObject> Dists) ParsePsms(
         string path, IReadOnlyDictionary<string, double?> runMinutes, QcBins bins) => ParsePsms(path, runMinutes, bins, out _);
 
     /// <inheritdoc cref="ParsePsms(string, IReadOnlyDictionary{string, double?}, QcBins)"/>
     /// <param name="support">Each run's pxreprise:DEF-PSM-1PCT-RUN PSMs: the same rows the metrics describe.</param>
+    /// <param name="rule">What puts a PSM in the search's 1% set.</param>
     public static (Dictionary<string, JsonObject> Metrics, Dictionary<string, JsonObject> Dists) ParsePsms(
-        string path, IReadOnlyDictionary<string, double?> runMinutes, QcBins bins, out Dictionary<string, RunSupport> support)
+        string path, IReadOnlyDictionary<string, double?> runMinutes, QcBins bins, out Dictionary<string, RunSupport> support,
+        OnePercentRule rule = OnePercentRule.QValueAndNotch)
     {
-        if (!Tsv.Header(path).Contains("QValue Notch"))
-            // Without it the population silently widens to QValue alone. Refuse rather than describe other PSMs.
-            throw new InvalidDataException($"{path} has no `QValue Notch` column: cannot apply the 1% filter MetaMorpheus uses");
+        // Without its filter's column the population silently changes. Refuse rather than describe other PSMs.
+        var header = Tsv.Header(path);
+        foreach (string column in rule is OnePercentRule.PepQValue or OnePercentRule.PepQValueOrNotch ? new[] { "QValue Notch", "PEP_QValue" } : new[] { "QValue Notch" })
+            if (!header.Contains(column))
+                throw new InvalidDataException($"{path} has no `{column}` column: cannot apply the 1% filter MetaMorpheus uses");
         var per = new Dictionary<string, PsmAcc>(StringComparer.Ordinal);
         PsmAcc For(string? file)
         {
@@ -452,16 +539,15 @@ public static class QcPayloadBuilder
         foreach (var row in Tsv.Read(path))
         {
             string td = (row.GetValueOrDefault("Decoy/Contaminant/Target") ?? "").Trim();
-            if (!Accepted1Pct(row)) continue;
             // The contaminant share (M13) is counted BEFORE the target-only filter, over target + contaminant; an ambiguous
-            // C|T counts as not-contaminant and stays in the denominator.
-            if (td.Length > 0 && !td.ToUpperInvariant().Contains('D'))
+            // C|T counts as not-contaminant and stays in the denominator (aging:DEF-CONTAM-PSM-RUN).
+            if (td.Length > 0 && !td.ToUpperInvariant().Contains('D') && Accepted1Pct(row, ContaminantRule(rule)))
             {
                 var cf = For(row.GetValueOrDefault("File Name"));
                 if (td == "C") cf.Contam++;
                 cf.ContamN++;
             }
-            if (td != "T") continue;
+            if (td != "T" || !Accepted1Pct(row, rule)) continue;
             var f = For(row.GetValueOrDefault("File Name"));
             f.Support.Psms++;
             if ((row.GetValueOrDefault("Full Sequence") ?? "").Trim() is { Length: > 0 } fs && !fs.Contains('|')) f.Support.FullSequences.Add(fs);
@@ -537,13 +623,13 @@ public static class QcPayloadBuilder
 
     /// <summary><c>msms_peaks</c> and <c>mbr_kept</c> per file through the ONE DEF-MBR-KEPT rule (<see cref="SearchMetrics.ClassifyPeak"/>).
     /// A file with any MSMS or MBR row gets both keys, so "no transfer survived" is 0, not "not measured".</summary>
-    public static Dictionary<string, JsonObject> ParsePeaks(string path)
+    public static Dictionary<string, JsonObject> ParsePeaks(string path, double mbrFdrThreshold = SearchMetrics.MbrFdrThreshold)
     {
         var per = new Dictionary<string, JsonObject>(StringComparer.Ordinal);
         if (!File.Exists(path)) return per;
         foreach (var row in Tsv.Read(path))
         {
-            var (kind, _) = SearchMetrics.ClassifyPeak(row, SearchMetrics.MbrFdrThreshold);
+            var (kind, _) = SearchMetrics.ClassifyPeak(row, mbrFdrThreshold);
             if (kind == SearchMetrics.PeakKind.None) continue;
             string k = Stem(row.GetValueOrDefault("File Name"));
             if (!per.TryGetValue(k, out var f)) per[k] = f = new JsonObject { ["msms_peaks"] = 0, ["mbr_kept"] = 0 };
@@ -637,7 +723,9 @@ public static class QcPayloadBuilder
         if (schema != Schema && schema != SchemaV1) throw new ArgumentException($"no such payload schema: {schema}", nameof(schema));
         bool v2 = schema == Schema;
         string mm = Path.Combine(searchDir, "mm");
-        string task = (Directory.Exists(mm) ? Directory.EnumerateDirectories(mm, "Task*SearchTask").OrderBy(x => x, StringComparer.Ordinal).LastOrDefault() : null)
+        // Decision 0072: a DIA search's folder is its own (DiaPayload); DDA's Task*SearchTask never means it.
+        string? diaTask = DiaSearch.TaskFolder(mm);
+        string task = diaTask ?? DiaSearch.DdaTaskFolders(mm).OrderBy(x => x, StringComparer.Ordinal).LastOrDefault()
                       ?? throw new InvalidDataException($"no Task*SearchTask under {mm}: the search has not run");
         string qcReport = Path.Combine(qcDir, "qc_report.json");
         if (!File.Exists(qcReport)) throw new InvalidDataException($"no QC report at {qcReport}: it carries run_minutes");
@@ -652,23 +740,31 @@ public static class QcPayloadBuilder
             if (v?["fail_reasons"] is JsonArray fr && fr.Select(x => x?.GetValue<string>()).OfType<string>().ToList() is { Count: > 0 } why)
                 failReasons[Stem(k)] = string.Join(", ", why);
         }
+        var excluded = (excludedFiles ?? Array.Empty<string>()).Select(Stem).ToHashSet(StringComparer.Ordinal);
+        if (diaTask is not null)
+            return DiaPayload(diaTask, searchDir, schema, accession, runLabel, metamorpheusVersion, runMinutes.Keys, qcMs2, failReasons, excluded, excludedReason, extraNotes);
 
         string results = Path.Combine(task, "results.txt");
         var counts = ParseResultsTxt(results);
         var datasetCounts = ParseDatasetCounts(results);
         var calib = ParseCalibration(Path.Combine(mm, "Task1CalibrationTask"));
-        var (psmMetrics, dists) = ParsePsms(Path.Combine(task, "AllPSMs.psmtsv"), runMinutes, bins, out var support);
-        var peaks = ParsePeaks(Path.Combine(task, "AllQuantifiedPeaks.tsv"));
+        // /2 counts under the search's own filter; /1 stays the port of aging's builder.
+        string psmTable = Path.Combine(task, "AllPSMs.psmtsv");
+        OnePercentRule RuleAt(string level) => v2 ? RuleOf(results, metamorpheusVersion, level, () => PepIsUsable(psmTable)) : OnePercentRule.QValueAndNotch;
+        var rule = RuleAt("PSMs");
+        var (psmMetrics, dists) = ParsePsms(psmTable, runMinutes, bins, out var support, rule);
+        string provFile = Path.Combine(searchDir, "provenance.json");
+        var searchProvenance = File.Exists(provFile) ? JsonNode.Parse(File.ReadAllText(provFile, Encoding.UTF8)) : null;
+        // Kept transfers at the threshold the search ran with, as its provenance records it (and dataRepo reads it)
+        var peaks = ParsePeaks(Path.Combine(task, "AllQuantifiedPeaks.tsv"),
+            searchProvenance?["mbr"]?["mbr_fdr_threshold"]?.GetValue<double>() ?? SearchMetrics.MbrFdrThreshold);
         var pg = ParseProteinGroups(Path.Combine(task, "AllQuantifiedProteinGroups.tsv"));
         // /2: the whole search's 1% peptide and group sets, each run's share of them taken from its own 1% PSMs.
-        var peptideSet = v2 ? ParsePeptideSet(Path.Combine(task, "AllPeptides.psmtsv")) : null;
+        var peptideSet = v2 ? ParsePeptideSet(Path.Combine(task, "AllPeptides.psmtsv"), RuleAt("peptides")) : null;
         string? groupTable = v2 ? ProteinGroupTable(task) : null;
         var groups = groupTable is null ? null : ParseProteinGroupPeptides(groupTable);
         var groupsByPeptide = groups is null ? null : IndexGroups(groups);
-        string provFile = Path.Combine(searchDir, "provenance.json");
-        var searchProvenance = File.Exists(provFile) ? JsonNode.Parse(File.ReadAllText(provFile, Encoding.UTF8)) : null;
 
-        var excluded = (excludedFiles ?? Array.Empty<string>()).Select(Stem).ToHashSet(StringComparer.Ordinal);
         var names = new SortedSet<string>(counts.Keys, StringComparer.Ordinal);
         names.UnionWith(psmMetrics.Keys);
         names.UnionWith(runMinutes.Keys);
@@ -704,20 +800,19 @@ public static class QcPayloadBuilder
             // to WHY, so it trips no gate, counts toward no dataset number, and the report gives the reason. qc's schema takes
             // a non-empty string; qc 001 said `true`, which the schema rejects (PXD014274, 2026-10-12). A file searched with
             // zero results is a real 0, never this.
-            if (excluded.Contains(name))
-                entry["excluded"] = failReasons.TryGetValue(name, out string? why) ? $"qc: {why}"
-                    : string.IsNullOrWhiteSpace(excludedReason) ? "excluded from the search" : excludedReason;
+            if (excluded.Contains(name)) entry["excluded"] = Excluded(name, failReasons, excludedReason);
             files.Add(entry);
         }
 
+        string runVersion = rule == OnePercentRule.QValueAndNotch ? "v1" : "v2";
         var notes = new JsonArray
         {
             v2
                 ? "One PSM population per file (qc-payload/2, qc D13). The psms / peptides / protein_groups counts and "
                   + "the PSM-derived metrics and distributions all describe the WHOLE-SEARCH 1% set restricted to the "
-                  + "file: target PSMs with QValue <= 0.01 and QValue Notch <= 0.01 at whole-search q, unambiguous notch "
-                  + "(pxreprise:DEF-PSM-1PCT-RUN v1), and the whole search's 1% peptides and protein groups those PSMs "
-                  + "support (pxreprise:DEF-PEPTIDE-1PCT-RUN, DEF-PROTEINGROUP-1PCT-RUN v1). One cutoff for every run: "
+                  + $"file: target PSMs with {RuleText(rule)} at whole-search q "
+                  + $"(pxreprise:DEF-PSM-1PCT-RUN {runVersion}), and the whole search's 1% peptides and protein groups those PSMs "
+                  + $"support (pxreprise:DEF-PEPTIDE-1PCT-RUN, DEF-PROTEINGROUP-1PCT-RUN {runVersion}). One cutoff for every run: "
                   + "the PSM counts sum to the dataset's. ms2_scans is the file's MS2 scan count: MetaMorpheus's per-file "
                   + "line, else, when the search wrote none, the spectra QC's count of the same scans."
                 : "Two PSM populations appear per file, on purpose (qc 010 QC-Q12). The psms / peptides / "
@@ -726,6 +821,12 @@ public static class QcPayloadBuilder
                   + "WHOLE-SEARCH 1% set restricted to the file: QValue <= 0.01 and QValue Notch <= 0.01 at "
                   + "whole-search q, unambiguous notch (aging:DEF-PSM-1PCT-INFILE v1). Neither is a sum of the other.",
         };
+        if (rule != OnePercentRule.QValueAndNotch)
+            notes.Add("A PSM whose notch is ambiguous counts, as MetaMorpheus counts it, but notch_frac and the precursor and "
+                + "fragment mass errors leave it out: no single notch is known for it. "
+                + (ContaminantRule(rule) == OnePercentRule.QValueAndNotch
+                    ? "contaminant_psm_share keeps its own population (aging:DEF-CONTAM-PSM-RUN v2: QValue <= 0.01 and QValue Notch <= 0.01, unambiguous notch)."
+                    : "contaminant_psm_share is over the target and contaminant PSMs the same filter accepts (aging:DEF-CONTAM-PSM-RUN v3)."));
         if (v2 && peptideSet is null)
             notes.Add("peptides is NOT REPORTED per file: the search has no AllPeptides.psmtsv. Absent means not measured.");
         if (v2 && groups is null)
@@ -765,16 +866,86 @@ public static class QcPayloadBuilder
         };
         // Valid under /1 and /2. Written with /2 only, so a /1 payload stays the proven port of aging's builder.
         if (v2 && SearchDatabases(searchProvenance) is { Count: > 0 } dbs) dataset["search_databases"] = dbs;
+        // The search's own filter, by the name results.txt prints (qc D17, qctemplates 0.5.0). A search that names none has no key.
+        string? ownFilter = SearchSummary.Read(results, metamorpheusVersion) is { Psms1Pct: null, Filter: { } named } ? named : null;
+        if (v2 && ownFilter is not null) dataset["identification_filter"] = new JsonObject { ["filter"] = ownFilter, ["threshold"] = 0.01 };
+        dataset["notes"] = notes;
+        var definitions = Definitions(schema);
+        if (ownFilter is not null) NameCountsByFilter(definitions, schema);
+        if (ContaminantRule(rule) != OnePercentRule.QValueAndNotch)
+            definitions["contaminant_psm_share"] = Def("aging:DEF-CONTAM-PSM-RUN", "v3", "pipeline/docs/provenance.md");
+        var payload = new JsonObject
+        {
+            ["schema"] = schema,
+            ["dataset"] = dataset,
+            ["files"] = files,
+            ["definitions"] = definitions,
+            ["dataset_metrics"] = dm,
+        };
+        return new QcPayloadResult(payload, files.Count, pg.Quantified);
+    }
+
+    /// <summary>qc D12: why a file was left out of the search, QC's reasons first.</summary>
+    private static string Excluded(string name, IReadOnlyDictionary<string, string> failReasons, string? excludedReason) =>
+        failReasons.TryGetValue(name, out string? why) ? $"qc: {why}"
+        : string.IsNullOrWhiteSpace(excludedReason) ? "excluded from the search" : excludedReason;
+
+    /// <summary>
+    /// Decision 0072: a DIA search's payload. qc-payload's identification metrics and distributions are defined on PSMs, and
+    /// a DIA precursor is not one, so none is written: a DIA count under a PSM key would pool with DDA's. Each run gets its
+    /// MS2 scan count (aging:DEF-MS2, from the spectra QC) and <c>calibration_ok</c> from the DIA task's own line for it in
+    /// <c>results.txt</c>: true for a run it calibrated and searched, false for one it skipped (dia 026). The DIA counts are
+    /// in the search's provenance (<c>dia_precursors</c>).
+    /// </summary>
+    private static QcPayloadResult DiaPayload(string task, string searchDir, string schema, string accession, string runLabel,
+        string? metamorpheusVersion, IEnumerable<string> qcRuns, IReadOnlyDictionary<string, int> qcMs2,
+        IReadOnlyDictionary<string, string> failReasons, IReadOnlySet<string> excluded, string? excludedReason, IEnumerable<string>? extraNotes)
+    {
+        var dia = DiaSearch.ParseResults(File.ReadLines(Path.Combine(task, DiaSearch.Results)));
+        var calibrated = new Dictionary<string, bool>(StringComparer.Ordinal);
+        foreach (string run in dia.Runs.Keys) calibrated[Stem(run)] = true;
+        foreach (string run in dia.Skipped.Keys) calibrated[Stem(run)] = false;
+        var names = new SortedSet<string>(qcRuns, StringComparer.Ordinal);
+        names.UnionWith(calibrated.Keys);
+        var files = new JsonArray();
+        foreach (string name in names)
+        {
+            var m = new JsonObject();
+            if (!excluded.Contains(name) && qcMs2.TryGetValue(name, out int ms2)) m["ms2_scans"] = ms2;
+            if (calibrated.TryGetValue(name, out bool ok)) m["calibration_ok"] = ok;
+            var entry = new JsonObject { ["file"] = name, ["metrics"] = m, ["distributions"] = new JsonObject() };
+            if (excluded.Contains(name)) entry["excluded"] = Excluded(name, failReasons, excludedReason);
+            files.Add(entry);
+        }
+        var notes = new JsonArray
+        {
+            "A DIA search (MetaMorpheus's DIA library search, PXReprise decision 0072). Its identifications are precursors "
+            + "scored on co-eluting fragment traces, not PSMs, and this payload's identification metrics and distributions are "
+            + "defined on PSMs, so none is reported: absent means not measured. ms2_scans is the spectra QC's count of the file's "
+            + "MS2 scans. calibration_ok is the DIA task's own calibration of the run: true when it calibrated and searched the "
+            + "run, false when it skipped it (results.txt names it). The search's precursor counts are in its provenance "
+            + "(dia_precursors, pxreprise:DEF-DIA-PRECURSOR-1PCT).",
+        };
+        foreach (string n in extraNotes ?? Array.Empty<string>()) notes.Add(n);
+        var dataset = new JsonObject
+        {
+            ["accession"] = accession,
+            ["run_label"] = runLabel,
+            ["search_engine"] = new JsonObject { ["name"] = "MetaMorpheus", ["version"] = metamorpheusVersion },
+        };
+        string provFile = Path.Combine(searchDir, "provenance.json");
+        if (schema == Schema && File.Exists(provFile) && SearchDatabases(JsonNode.Parse(File.ReadAllText(provFile, Encoding.UTF8))) is { Count: > 0 } dbs)
+            dataset["search_databases"] = dbs;
         dataset["notes"] = notes;
         var payload = new JsonObject
         {
             ["schema"] = schema,
             ["dataset"] = dataset,
             ["files"] = files,
-            ["definitions"] = Definitions(schema),
-            ["dataset_metrics"] = dm,
+            ["definitions"] = new JsonObject { ["ms2_scans"] = Definitions(schema)["ms2_scans"]!.DeepClone() },
+            ["dataset_metrics"] = new JsonObject(),
         };
-        return new QcPayloadResult(payload, files.Count, pg.Quantified);
+        return new QcPayloadResult(payload, files.Count, null);
     }
 }
 

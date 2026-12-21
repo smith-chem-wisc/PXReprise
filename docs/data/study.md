@@ -73,10 +73,10 @@ it is literally the same function.
 
 The definition's rules are enforced **here**, on the way in, not documented beside the column:
 
-- **A `beta` without an `se` is not an age effect.** `beta`, `se`, `age_span_years`, `covariates`,
+- **A `beta` without an `se` is not an age effect.** `beta`, `se`, `effect_kind`, `age_span_years`, `covariates`,
   `normalization`, `method` and `method_version` are NOT NULL, so a missing one is a write error.
 - **A refused fit has nowhere to write a null `beta`**, because `age_effect_refusals` has no `beta`
-  column at all. That is `DEF-AGE-EFFECT v1` §5 — no row, not a row with a null — enforced by shape.
+  column at all. That is `DEF-AGE-EFFECT` §5 — no row, not a row with a null — enforced by shape.
 - **A column the layer does not have** stops the write, naming it. A typo'd header is not silently
   dropped.
 - **A `definition_id` the delivery does not declare** stops the write. `study.yaml` carries a
@@ -87,7 +87,8 @@ The definition's rules are enforced **here**, on the way in, not documented besi
   a stricter contract than the one they agreed to, and declaring one definition opts fully in.
 - **Two rows for one fit** stop the write. The keys in `integrity.STUDY_COMPOSITE_IDENTIFIERS` were
   declared in 0.6.0 while the tables were still empty, precisely so this check existed the moment
-  something filled them. Which of two answers is right is the producer's call, not the ingester's.
+  something filled them. Which of two answers is right is the producer's call, not the ingester's. An empty
+  key cell is a value of the key: a slope has no `stage_pair`, and two slopes for one fit are still refused.
 
 ## Content addressing
 
@@ -112,7 +113,7 @@ the old one, so a catalog that cited the previous fit still resolves.
 
 ```bash
 datarepo build manifest.yaml --study aging=5c44672424   # pin one delivery
-datarepo build manifest.yaml --study-latest aging       # take the newest
+datarepo build manifest.yaml --study-latest aging       # take the newest it can load
 ```
 
 **Study bundles are opt-in.** A build that names no layer gets the empty study tables it has had
@@ -120,6 +121,10 @@ since 0.6.0. A catalog that silently picked up whichever model results happened 
 would answer a benchmark question differently from one built an hour earlier, with nothing in either
 to say why. When a delivery is on offer and none was loaded, `build` says so and prints the flag
 that would include it.
+
+**A build loads only deliveries of the layer version it carries.** A newer release of datarepo can carry a newer version, and then
+`datarepo study` must be run again with it. `--study-latest` takes the newest delivery of the build's own version, and says when it
+passed over a newer one, so a program and its successor can publish from one store.
 
 `--study-latest` is refused with `--release`, for the reason D11 refuses `--latest` for datasets: a
 release that can pick up a later re-fit is not a release.
@@ -145,6 +150,7 @@ Run on the union and reported in `catalog_checks`, and a failure refuses the bui
 | `study-unique` | no table repeats its own declared key |
 | `study-reference` | `age_effects.dataset_id` and `age_effect_refusals.dataset_id` are datasets the catalog holds; `sample_ages.sample_id` and `curated_sample_characteristics.sample_id` are samples it holds; `curated_run_design.run_id` and `curated_design_factors.run_id` are runs it holds, and every run of `curated_design_factors` is in `curated_run_design`; `clock_features.clock_id` is a clock it holds |
 | `study-design` | every run of one sample (through `assays`) carries the same `curated_design_factors` rows |
+| `study-effect` | each `organism` in `age_effects`, `age_effect_refusals` and `age_effect_meta` is one that its datasets' samples have; no `age_effects.n_samples` is more than the dataset's assays |
 
 An age effect naming a dataset the catalog does not hold is **refused, not dropped**. Section D's
 answer would otherwise come back smaller than the delivery supports, with nothing to say why.
@@ -234,6 +240,35 @@ only, with one method term per dataset.**
 - `age_effect_refusals.fit_refused` gains `no_channel_design` and `method_term_not_estimable`.
 - Nothing converts: the three age-effect tables held no rows when the layer moved. A 0.6.0 study bundle is refused
   by a 1.5.0 build, so deliver again with `datarepo study`.
+
+## Stage contrasts, lifespans and refusals (layer 0.8.0)
+
+`aging:DEF-AGE-EFFECT v4`, `-META v1.7` and `DEF-LIFE-COURSE v1` (aging DATAREPO-92, DATAREPO-104 and DATAREPO-106).
+
+- **Two kinds of age effect, in one table.** `effect_kind` says what `beta` is. A `slope` is the change per decade of age.
+  A `stage_contrast` is an older group minus a younger one. A deposit with two age groups gives contrasts alone, and one with
+  three or more gives them beside its slope. The two kinds are never averaged or pooled together.
+  - A contrast fills `stage_pair` (the younger stage first, `young_adult|old`), `numerator` (the older level) and
+    `denominator` (the younger). `beta` is always the numerator minus the denominator. Those three are in the key, since
+    two contrasts of one dataset can share a stage pair.
+  - A contrast leaves `model_form` and `age_centre_years` empty, since it fits no shape and centres nothing. A slope fills
+    both, and leaves the contrast's three empty. `datarepo study` refuses a row that does otherwise.
+- **`reference_lifespan_years`, `life_course_version`, `stage_min` and `stage_max`** are required on every age effect.
+- **A refusal is a status row.** `status` and `status_detail` replace `fit_refused` and its closed list. They hold
+  QuantProject's `DEF-DIFF-STATUS` words and aging's own, as written, so a new reason never refuses a delivery. A status
+  that starts with `fitted` is refused: that row is an age effect.
+- **`age_effect_meta`** is keyed by `effect_kind` and `stage_pair` as well.
+- **One study, one vote.** `age_effect_meta` requires `n_studies` and `study_ids` (a list: in a text file, split on `;`). Datasets
+  from one deposit, one paper or the same individuals are one study, and aging decides which. `n_datasets` and `dataset_ids` still
+  give every dataset behind the votes, so `n_datasets` can be the larger. `datarepo study` refuses a row whose `n_studies` is
+  not the number of its `study_ids`, or is above `n_datasets`.
+- **A shared measurement is said.** The proteins of one group have one measured effect between them. `n_studies_shared`, required
+  and from 0 to `n_studies`, counts the studies whose number came from a group of several proteins. When it equals `n_studies`,
+  the row may repeat another protein's.
+- **`age_effects_by_lifespan`**, a catalog view, scales each slope to a tenth of its species' lifespan
+  (`beta * reference_lifespan_years / 100`, and `se`, `ci_low` and `ci_high` alike). It holds no contrast, which has no rate.
+- Nothing converts: the three tables held no rows when the layer moved. A 0.7.0 study bundle is refused by a build of this
+  layer, so run `datarepo study` again before the first publish.
 
 ## Not in the study path yet
 

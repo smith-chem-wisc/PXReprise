@@ -60,6 +60,11 @@ public static class ProfileLoader
             throw new ConfigException(file, "engine.gptmd_filters needs a Gptmd task");
         // One library per organism: the first search writes it, every later one updates and consumes it.
         bool library = eng.OptionalBool("spectral_library") ?? false;
+        // Decision 0092: a search of low-resolution MS2 reads its own chain (lowcid, ithcd), which PXReprise then builds from
+        // the search's PSMs; MetaMorpheus can neither write nor update one there. Off unless a profile version says so.
+        bool ionTrapLibrary = eng.OptionalBool("ion_trap_library") ?? false;
+        if (ionTrapLibrary && !library)
+            throw new ConfigException(file, "engine.ion_trap_library needs engine.spectral_library = true");
         // Read so published profiles stay valid, but no longer used: a search's limits are the machine's (search_timeout_h,
         // search_stall_minutes), because how long it takes depends on the box and its load, not on the method.
         double timeout = eng.OptionalNumber("timeout_h") ?? 6;
@@ -69,6 +74,14 @@ public static class ProfileLoader
         // MetaMorpheus 1.1.12+ (#2816, #2870): each search writes experiment.sdrf.tsv, stamped with the
         // deposit's accession. A key the pinned MetaMorpheus lacks fails the task-file edit, never silently.
         bool writeSdrf = eng.OptionalBool("write_sdrf") ?? false;
+        // D84 (the user, 2026-11-21: "we should see output sdrf. if that depends on input sdrf then we should begin that"):
+        // the SDRF the search's design came from goes to MetaMorpheus as InputSdrfPath (1.1.14+, #2934), so the written SDRF
+        // copies its sample columns for each file or channel. It only shapes the written SDRF, so it needs write_sdrf.
+        bool inputSdrf = eng.OptionalBool("input_sdrf") ?? false;
+        if (inputSdrf && !writeSdrf)
+            throw new ConfigException(file, "engine.input_sdrf needs engine.write_sdrf: the input SDRF only fills the SDRF a search writes");
+        if (inputSdrf && Version.TryParse(mm, out var mmRelease) && mmRelease < new Version(1, 1, 14))
+            throw new ConfigException(file, $"engine.input_sdrf needs MetaMorpheus 1.1.14 or later (InputSdrfPath, #2934); this profile names {mm}");
         // v0.4.40 (G66, D32 slice 4): the PTM classes a deposit enriches (LibraryRouting: the curated manifest enrichment over
         // the screen's, plus the probe's measurement) are variable in every task, with MaxModsForPeptide 3.
         bool enrichedVariable = eng.OptionalBool("enriched_variable") ?? false;
@@ -139,6 +152,38 @@ public static class ProfileLoader
                 map[kind] = modId;
             }
             artifacts = map;
+        }
+        // D110 (the user, 2026-12-09: "add the protease specific mods to the gptmd step so that we can see ubiquitination ...
+        // when it is appropriate (i.e. matches the protease)"): a protease -> the remnant modifications it leaves on a
+        // modified residue (ubiquitin's GG after trypsin, the SUMO remnants after Asp-N), added to the GPTMD task's list only
+        // for a deposit that protease cut, as [chemistry_artifacts] adds a side reaction. Never variable. A protease the
+        // chemistry never writes would never match, so it is refused, as is an entry another GPTMD list already decides.
+        IReadOnlyDictionary<string, IReadOnlyList<string>>? proteaseMods = null;
+        if (root.OptionalTable("protease_mods") is { } pm)
+        {
+            if (chemistry != "deposit")
+                throw new ConfigException(file, "[protease_mods] needs engine.chemistry = \"deposit\": the protease is read from each deposit");
+            if (!tasks.Contains("Gptmd"))
+                throw new ConfigException(file, "[protease_mods] adds modifications to GPTMD, and engine.tasks has no Gptmd task");
+            // LoadDirectory merges our own digestion agents first; a profile loaded alone names them from its own lists.
+            string customList = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(file))!, "lists", Search.CustomProteases.FileName);
+            if (File.Exists(customList)) Search.CustomProteases.Load(customList);
+            var map = new SortedDictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal);
+            foreach (string protease in pm.Keys)
+            {
+                if (!Discovery.ChemistryDetector.ProteaseNames.Contains(protease) && !Search.CustomProteases.IsCustom(protease))
+                    throw new ConfigException(file, $"[protease_mods] '{protease}' is not a protease the chemistry writes (one of {string.Join(", ", Discovery.ChemistryDetector.ProteaseNames.Concat(Search.CustomProteases.Names.Order(StringComparer.Ordinal)))})");
+                var mods = pm.StringList(protease, required: true);
+                foreach (string modId in mods)
+                {
+                    if (!modId.Contains('\t'))
+                        throw new ConfigException(file, $"[protease_mods] '{protease}' entry '{modId}' is not \"<category>\\t<IdWithMotif>\"");
+                    if (extraMods.Contains(modId) || dropMods.Contains(modId))
+                        throw new ConfigException(file, $"[protease_mods] '{protease}' and engine.{(extraMods.Contains(modId) ? "gptmd_extra_mods" : "gptmd_drop_mods")} both name '{modId.Replace("\t", " / ")}'");
+                }
+                map[protease] = mods;
+            }
+            proteaseMods = map;
         }
         // D32/D34/D35 slice 3: a short search of the probe files against every species database, measuring species,
         // cysteine share and phospho/GG before the full download. Off unless a profile turns it on.
@@ -254,13 +299,35 @@ public static class ProfileLoader
             mms.RefuseUnknownKeys();
         }
 
+        // Decision 0072: a DIA profile runs MetaMorpheus's DiaLibrarySearch alone (first released in 1.1.16), on the pinned
+        // release's own DIA settings but the thread count, against the one spectral library each search is given. The keys that
+        // shape the DDA tasks have nothing there to act on, so a profile that sets one is refused, never silently ignored.
+        bool dia = tasks.Contains(Search.DiaSearch.TaskType);
+        if (dia != (method == Search.DiaSearch.QuantMethod))
+            throw new ConfigException(file, $"[quant] method = \"{Search.DiaSearch.QuantMethod}\" goes with engine.tasks = [\"{Search.DiaSearch.TaskType}\"], and only with it");
+        if (dia)
+        {
+            if (tasks.Count != 1) throw new ConfigException(file, $"the {Search.DiaSearch.TaskType} task runs alone");
+            if (accepts.Modes is not [AcquisitionMode.Dia]) throw new ConfigException(file, $"a {Search.DiaSearch.TaskType} profile accepts acquisition = [\"dia\"] only");
+            if (Version.TryParse(mm, out var diaRelease) && diaRelease < new Version(1, 1, 16))
+                throw new ConfigException(file, $"the {Search.DiaSearch.TaskType} task needs MetaMorpheus 1.1.16 or later; this profile names {mm}");
+            var ddaOnly = new (bool Set, string Key)[]
+            {
+                (library, "engine.spectral_library"), (probeSearch, "engine.probe_search"), (chemistry != "fixed", "engine.chemistry"),
+                (writeSdrf, "engine.write_sdrf"), (fragmentation != "fixed", "engine.fragmentation"), (precursorWindow != "default", "engine.precursor_window"),
+                (enrichedVariable, "engine.enriched_variable"), (mbr, "[quant] mbr"), (mmSettings.Count > 0, "[metamorpheus_settings]"),
+            };
+            if (ddaOnly.FirstOrDefault(k => k.Set) is { Set: true } set)
+                throw new ConfigException(file, $"{set.Key} shapes the DDA tasks; a {Search.DiaSearch.TaskType} profile takes MetaMorpheus's own DIA settings");
+        }
+
         root.RefuseUnknownKeys();
         return new Profile(id, version, status, description, accepts, mm, tasks, extraMods, library, timeout, dbs,
             panel ?? Path.GetFileName(shipped!), exclude,
             method, mbr, deposit, gates, Path.GetDirectoryName(Path.GetFullPath(file))!, design, chemistry, writeSdrf, shipped, fragmentation, lowResTolerance, probeSearch, probeMinutes, ionTrapHcd,
             customMods, thiolReagents, precursorWindow, ionTrapHcdLowCid, ionTrapHcdProbeLowCid, artifacts,
             gptmdFilters.Count > 0 ? gptmdFilters : null, mmSettings.Count > 0 ? mmSettings : null,
-            dropMods.Count > 0 ? dropMods : null, enrichedVariable);
+            dropMods.Count > 0 ? dropMods : null, enrichedVariable, inputSdrf, ionTrapLibrary, proteaseMods);
     }
 
     /// <summary>

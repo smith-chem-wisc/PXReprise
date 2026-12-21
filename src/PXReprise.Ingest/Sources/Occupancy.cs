@@ -361,9 +361,9 @@ public static class Occupancy
 
         foreach (var row in merged.Values)
         {
-            // DEF-OCC-COVERED-ZERO (v3.6): a COUNT numerator of 0 is a covered, unmodified site, a
-            // measured zero. Its intensity entry, if any, prints 0.0000(0/I) like a floor, so without this it would be
-            // stored as a censored floor. Only output from an mzLib carrying #1411 and an opting-in MetaMorpheus has one.
+            // DEF-OCC-COVERED-ZERO (v3.6): a COUNT numerator of 0 is a covered site no PSM
+            // showed modified, which is a bound (v3.44). Its intensity entry, if any, prints 0.0000(0/I) like a floor, so
+            // without this it would be stored as one. Only output from an mzLib carrying #1411 and an opting-in MetaMorpheus has one.
             if (rules == IngestRules.Current && row.GetValueOrDefault("n_modified_psms") is long modified && modified == 0)
             {
                 row["occupancy_state"] = "covered_zero";

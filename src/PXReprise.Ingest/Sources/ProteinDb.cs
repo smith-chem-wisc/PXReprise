@@ -115,6 +115,30 @@ public sealed class ProteinSequences
         }
     }
 
+    private readonly Dictionary<string, SortedSet<string>> _genes = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, SortedSet<string>> _organismNames = new(StringComparer.Ordinal);
+
+    /// <summary>Records the gene and species names of one entry, of a target database or a contaminant panel.</summary>
+    public void NoteNames(string accession, string? gene, string? organismName)
+    {
+        if (gene is not null)
+        {
+            if (!_genes.TryGetValue(accession, out var known)) _genes[accession] = known = new(StringComparer.Ordinal);
+            known.Add(gene);
+        }
+        if (organismName is not null)
+        {
+            if (!_organismNames.TryGetValue(accession, out var known)) _organismNames[accession] = known = new(StringComparer.Ordinal);
+            known.Add(organismName);
+        }
+    }
+
+    /// <summary>The gene name the accession's database entries give, or null when none does or they disagree.</summary>
+    public string? Gene(string accession) => _genes.TryGetValue(accession, out var known) && known.Count == 1 ? known.Min : null;
+
+    /// <summary>The species name the accession's database entries give, or null when none does or they disagree.</summary>
+    public string? OrganismName(string accession) => _organismNames.TryGetValue(accession, out var known) && known.Count == 1 ? known.Min : null;
+
     /// <summary>The source a target accession's own database entries name, when it is not UniProt: the entry's
     /// <c>dataset</c> attribute lower-cased (<c>ensembl</c> for aging's Ensembl-only isoforms), with the
     /// entry's own NCBI taxon. Null for a UniProt entry (<c>Swiss-Prot</c>, <c>TrEMBL</c>), an accession no target
@@ -186,11 +210,9 @@ public static class ProteinDb
     /// <c>https://uniprot.org/uniprot</c> and mzLib's <c>ProteinDbWriter</c> can write <c>undefined</c>. Python
     /// 0.32.0 read only <c>http://uniprot.org/uniprot</c>, and anything else read as an empty database.
     /// </para></remarks>
-    /// <param name="onEntry">Given, it also receives each entry's <c>dataset</c> attribute (<c>Swiss-Prot</c>,
-    /// <c>TrEMBL</c>, or another source's name, such as aging's <c>Ensembl</c>; DATAREPO-84) and its organism's NCBI
-    /// taxon id, as <c>(accession, dataset, taxon)</c>.</param>
+    /// <param name="onEntry">Given, it also receives what else the entry says of itself (<see cref="EntryFacts"/>).</param>
     internal static IEnumerable<(string Accession, string Sequence)> IterUniprotXml(string path, IngestRules rules = IngestRules.Current,
-        Action<string, string?, string?>? onEntry = null)
+        Action<EntryFacts>? onEntry = null)
     {
         var settings = new XmlReaderSettings { DtdProcessing = DtdProcessing.Ignore, IgnoreWhitespace = false };
         using var reader = XmlReader.Create(path, settings);
@@ -202,7 +224,7 @@ public static class ProteinDb
             if (reader.IsEmptyElement) continue;
             var depth = reader.Depth;
             var dataset = onEntry is null ? null : reader.GetAttribute("dataset");
-            string? accession = null, sequence = null, taxon = null;
+            string? accession = null, sequence = null, taxon = null, gene = null, organismName = null;
             bool sawAccession = false, sawSequence = false;
             while (reader.Read() && !(reader.NodeType == XmlNodeType.EndElement && reader.Depth == depth))
             {
@@ -219,28 +241,56 @@ public static class ProteinDb
                     sequence = LeadingText(reader);
                 }
                 else if (onEntry is not null && reader.LocalName == "organism" && taxon is null && !reader.IsEmptyElement)
-                    taxon = OrganismTaxon(reader);
+                    (taxon, organismName) = Organism(reader);
+                else if (onEntry is not null && reader.LocalName == "gene" && gene is null && !reader.IsEmptyElement)
+                    gene = FirstGeneName(reader);
             }
             if (!string.IsNullOrEmpty(accession) && !string.IsNullOrEmpty(sequence))
             {
-                onEntry?.Invoke(Strip(accession), dataset, taxon);
+                onEntry?.Invoke(new EntryFacts(Strip(accession), dataset, taxon, gene, organismName));
                 yield return (Strip(accession), AsSearched(string.Concat(SplitWhitespace(sequence)), rules));
             }
         }
     }
 
-    /// <summary>The <c>NCBI Taxonomy</c> id of the <c>&lt;organism&gt;</c> element the reader is on, or null; leaves the
-    /// reader on that element's end.</summary>
-    private static string? OrganismTaxon(XmlReader reader)
+    /// <summary>What one UniProt XML entry says of itself besides its sequence.</summary>
+    /// <param name="Dataset">The <c>dataset</c> attribute: <c>Swiss-Prot</c>, <c>TrEMBL</c>, or another source's name, such as
+    /// aging's <c>Ensembl</c> (DATAREPO-84).</param>
+    /// <param name="Taxon">The organism's NCBI taxon id.</param>
+    /// <param name="Gene">The first gene name, which is the one MetaMorpheus writes for a protein group's member.</param>
+    /// <param name="OrganismName">The organism's scientific name.</param>
+    internal readonly record struct EntryFacts(string Accession, string? Dataset, string? Taxon, string? Gene, string? OrganismName);
+
+    /// <summary>The <c>NCBI Taxonomy</c> id and the scientific name of the <c>&lt;organism&gt;</c> element the reader is on, each null
+    /// where it names none; leaves the reader on that element's end.</summary>
+    private static (string? Taxon, string? Name) Organism(XmlReader reader)
     {
-        string? taxon = null;
+        string? taxon = null, name = null;
         using var organism = reader.ReadSubtree();
         while (organism.Read())
-            if (taxon is null && organism.NodeType == XmlNodeType.Element && organism.LocalName == "dbReference"
-                && organism.GetAttribute("type") == "NCBI Taxonomy")
+        {
+            if (organism.NodeType != XmlNodeType.Element) continue;
+            if (taxon is null && organism.LocalName == "dbReference" && organism.GetAttribute("type") == "NCBI Taxonomy")
                 taxon = organism.GetAttribute("id");
-        return taxon;
+            else if (name is null && organism.LocalName == "name" && organism.GetAttribute("type") == "scientific")
+                name = NonEmpty(LeadingText(organism));
+        }
+        return (taxon, name);
     }
+
+    /// <summary>The first <c>&lt;name&gt;</c> of the <c>&lt;gene&gt;</c> element the reader is on, or null; leaves the reader on that
+    /// element's end.</summary>
+    private static string? FirstGeneName(XmlReader reader)
+    {
+        string? name = null;
+        using var gene = reader.ReadSubtree();
+        while (gene.Read())
+            if (name is null && gene.NodeType == XmlNodeType.Element && gene.LocalName == "name")
+                name = NonEmpty(LeadingText(gene));
+        return name;
+    }
+
+    private static string? NonEmpty(string? text) => string.IsNullOrWhiteSpace(text) ? null : text.Trim();
 
     /// <summary>A database sequence as the search saw it.</summary>
     /// <remarks>Under <see cref="IngestRules.Current"/>, mzLib's own <c>ProteinDbLoader.SanitizeAminoAcidSequence</c>
@@ -346,8 +396,12 @@ public static class ProteinDb
             // rather than silently place nothing.
             throw new IngestException($"cannot read protein database {PathStr(path)}: only .xml and .fasta are supported");
         var contaminant = IsContaminantDatabase(path);
-        if (name.EndsWith(".xml", StringComparison.Ordinal) && rules == IngestRules.Current && !contaminant)
-            entries = IterUniprotXml(path, rules, into.NoteEntry);
+        if (name.EndsWith(".xml", StringComparison.Ordinal) && rules == IngestRules.Current)
+            entries = IterUniprotXml(path, rules, e =>
+            {
+                if (!contaminant) into.NoteEntry(e.Accession, e.Dataset, e.Taxon);
+                into.NoteNames(e.Accession, e.Gene, e.OrganismName);
+            });
         var count = 0;
         foreach (var (accession, sequence) in entries)
         {

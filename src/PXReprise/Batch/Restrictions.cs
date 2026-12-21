@@ -139,7 +139,7 @@ public static class Restrictions
         {
             string tmp = manifestPath + ".pxreprise-tmp";
             File.WriteAllText(tmp, crlf ? text.ReplaceLineEndings("\r\n") : text);
-            File.Move(tmp, manifestPath, overwrite: true);
+            PastReaders.Do(() => File.Move(tmp, manifestPath, overwrite: true));
         }
         return result;
     }

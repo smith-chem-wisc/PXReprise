@@ -10,6 +10,8 @@ namespace PXReprise.Bundle;
 /// and a Python-written bundle, catalog or study layer can still be rebuilt and compared byte for byte.</para>
 /// <para>The scope is an <see cref="AsyncLocal{T}"/>: it covers the code that opened it and whatever that code
 /// awaits or starts, never a concurrent caller.</para>
+/// <para>A build also serves bundles and engine artefacts of the older versions in <see cref="ServedOlder"/>, whose
+/// changes since were additions only (D75's minor rule; <see cref="Serves"/>).</para>
 /// </remarks>
 public static class SchemaContract
 {
@@ -44,7 +46,32 @@ public static class SchemaContract
         ("0.0.17", "runs", "reporter_level"),
         ("0.0.17", "assays", "plex"),
         ("0.0.17", "assays", "design_sample_type"),
+        ("0.0.18", "datasets", "spectral_library"),
+        ("0.0.18", "datasets", "spectral_library_sha256"),
+        ("0.0.18", "runs", "source_repository"),
+        ("0.0.18", "peptidoforms", "peptide_q_value"),
+        ("0.0.19", "precursors", "quantity_kind"),
+        ("0.0.19", "precursors", "quantity_floor"),
+        ("0.0.19", "precursors", "ms1_quantity"),
+        ("0.0.19", "precursors", "ms1_quantity_kind"),
+        ("0.0.19", "precursors", "ms1_quantity_floor"),
     ];
+
+    /// <summary>Every value added to an existing core enum after Python 0.32.0's schema 0.0.13, with the version that
+    /// added it.</summary>
+    /// <remarks>As <see cref="AddedColumns"/>: inside a <see cref="Python0320"/> scope an enum lists only the values
+    /// 0.0.13 had, so an answer about it (the MCP server's <c>describe</c>) is the one Python gave. Add a value's entry in
+    /// the commit that adds the value.</remarks>
+    public static readonly IReadOnlyList<(string Version, string Enum, string Value)> AddedEnumValues =
+    [
+        ("0.0.14", "OccupancyState", "covered_zero"),
+        ("0.0.17", "PairFlag", "depth_like"),
+        ("0.0.18", "FeatureType", "precursor"),
+    ];
+
+    /// <summary>Whether <paramref name="value"/> of <paramref name="enumName"/> exists in the schema in force here.</summary>
+    public static bool HasEnumValue(string enumName, string value) =>
+        !IsPython0320 || !AddedEnumValues.Any(a => a.Enum == enumName && a.Value == value);
 
     /// <summary>Every core table added after Python 0.32.0's schema 0.0.13, with the version that added it.</summary>
     /// <remarks>A parity bundle or catalog holds exactly the tables Python wrote, so a table added since is not even
@@ -53,6 +80,7 @@ public static class SchemaContract
     [
         ("0.0.16", "assay_runs"),
         ("0.0.17", "peptidoform_ions"),
+        ("0.0.18", "precursors"),
     ];
 
     /// <summary>False for a core table added after the schema version in force here; true for any other name.</summary>
@@ -64,14 +92,60 @@ public static class SchemaContract
 
     /// <summary>The core tables under the schema version in force here (<see cref="Version"/>), in the schema's
     /// order: <see cref="Tables.Core"/> less any table added after it.</summary>
-    public static IReadOnlyList<TableSpec> CoreTables
+    public static IReadOnlyList<TableSpec> CoreTables => CoreTablesAt(Version);
+
+    /// <summary>The core tables schema <paramref name="version"/> has, in the schema's order: <see cref="Tables.Core"/> less
+    /// any table added after it.</summary>
+    public static IReadOnlyList<TableSpec> CoreTablesAt(string version)
     {
-        get
-        {
-            var at = System.Version.Parse(Version);
-            var later = AddedTables.Where(a => System.Version.Parse(a.Version) > at).Select(a => a.Table).ToHashSet(StringComparer.Ordinal);
-            return later.Count == 0 ? Tables.Core : Tables.Core.Where(t => !later.Contains(t.Name)).ToList();
-        }
+        var at = System.Version.Parse(version);
+        var later = AddedTables.Where(a => System.Version.Parse(a.Version) > at).Select(a => a.Table).ToHashSet(StringComparer.Ordinal);
+        return later.Count == 0 ? Tables.Core : Tables.Core.Where(t => !later.Contains(t.Name)).ToList();
+    }
+
+    /// <summary>The older core schema versions whose bundles and engine artefacts a build serves beside its own (D75's minor
+    /// rule). 0.0.17, which PXReprise 1.0.0 to 1.0.3 wrote: 0.0.18 only adds to it (the DIA ingest). 0.0.18, which 1.1.0 wrote:
+    /// 0.0.19 only adds to it (a DIA quantity's kind and floor) and corrects descriptions.</summary>
+    /// <remarks>
+    /// <para>A version is listed only when every change from it to <see cref="Tables.SchemaVersion"/> is an addition: a table,
+    /// a column that may be NULL, or an enum value. Its bundle then lacks only what was added since. The build reads each column
+    /// the bundle lacks as NULL, and each table it lacks as holding none of its rows, so it is served without a re-ingest.
+    /// <see cref="ColumnsAt"/> and <see cref="CoreTablesAt"/> say what it lacks.</para>
+    /// <para>Anything else is a major change, and a bundle from before it is refused and re-ingested: a removal, a rename, a
+    /// type change, a column made required, or a value whose meaning changed. <c>OlderSchemaTests</c> diffs each listed
+    /// version's frozen schema (<c>schemas/datarepo/releases/</c>) against the working one. It fails on any change that is not an
+    /// addition, and on any difference between that version's columns and <see cref="ColumnsAt"/>'s. So a version is frozen
+    /// before it is listed. A change in what a value means shows in no diff, so it is checked by hand before a version is
+    /// listed. 0.0.19 corrects how a <c>covered_zero</c> is read (QuantProject v3.44), but no stored row means anything else than
+    /// it did: the correction holds for every bundle alike, whatever its version.</para>
+    /// <para>A version newer than the build's is never served, because a reader would meet a column or value its schema does
+    /// not have. The schema change that moves the working version on lists the version it leaves when that change only adds.</para>
+    /// </remarks>
+    public static readonly IReadOnlyList<string> ServedOlder = ["0.0.18", "0.0.17"];
+
+    private static readonly AsyncLocal<IReadOnlyList<string>?> ServedOlderPinned = new();
+
+    /// <summary>Whether a bundle or engine artefact written against <paramref name="version"/> is served here: the version in
+    /// force, or one of <see cref="ServedOlder"/>. Inside a <see cref="Python0320"/> scope only 0.0.13 is.</summary>
+    public static bool Serves(string version) =>
+        version == Version || (!IsPython0320 && (ServedOlderPinned.Value ?? ServedOlder).Contains(version));
+
+    /// <summary>The versions a build serves, for a refusal's message: the version in force first.</summary>
+    public static string ServedText =>
+        string.Join(", ", new[] { Version }.Concat(IsPython0320 ? Array.Empty<string>() : ServedOlderPinned.Value ?? ServedOlder));
+
+    /// <summary>Serves <paramref name="versions"/> as <see cref="ServedOlder"/> until the result is disposed. For tests of the
+    /// build's older-schema path before any version is listed.</summary>
+    public static IDisposable ServingOlder(params string[] versions)
+    {
+        var previous = ServedOlderPinned.Value;
+        ServedOlderPinned.Value = versions;
+        return new RestoreServed(previous);
+    }
+
+    private sealed class RestoreServed(IReadOnlyList<string>? previous) : IDisposable
+    {
+        public void Dispose() => ServedOlderPinned.Value = previous;
     }
 
     /// <summary>Every core column that was required in Python 0.32.0's schema and is optional since, with the version
@@ -146,13 +220,24 @@ public static class SchemaContract
     /// <summary>Every study column added to a table that already existed, with the layer version that added it.</summary>
     /// <remarks>Layer 0.7.0 (aging DEF-AGE-EFFECT-META v1.4) keys <c>age_effect_meta</c> by
     /// <c>method_scope</c> in place of <c>quant_method</c>, with two counts per method and the method terms used. A table
-    /// at an earlier layer version has the columns it had then (<see cref="RemovedStudyColumns"/>).</remarks>
+    /// at an earlier layer version has the columns it had then (<see cref="RemovedStudyColumns"/>). Layer 0.8.0 (aging
+    /// DEF-AGE-EFFECT v4) adds stage contrasts, the species' lifespan and life stages, refusals as status rows, and the studies
+    /// behind a pooled effect.</remarks>
     public static readonly IReadOnlyList<(string Layer, string Version, string Table, string Column)> AddedStudyColumns =
     [
         ("aging", "0.7.0", "age_effect_meta", "method_scope"),
         ("aging", "0.7.0", "age_effect_meta", "n_datasets_label_free"),
         ("aging", "0.7.0", "age_effect_meta", "n_datasets_isobaric"),
         ("aging", "0.7.0", "age_effect_meta", "method_term_ids"),
+        .. new[] { "effect_kind", "stage_pair", "numerator", "denominator", "reference_lifespan_years", "life_course_version", "stage_min", "stage_max" }
+            .SelectMany(c => new[] { ("aging", "0.8.0", "age_effects", c), ("aging", "0.8.0", "age_effect_refusals", c) }),
+        ("aging", "0.8.0", "age_effect_refusals", "status"),
+        ("aging", "0.8.0", "age_effect_refusals", "status_detail"),
+        ("aging", "0.8.0", "age_effect_meta", "effect_kind"),
+        ("aging", "0.8.0", "age_effect_meta", "stage_pair"),
+        ("aging", "0.8.0", "age_effect_meta", "n_studies"),
+        ("aging", "0.8.0", "age_effect_meta", "study_ids"),
+        ("aging", "0.8.0", "age_effect_meta", "n_studies_shared"),
     ];
 
     /// <summary>Every study column removed from a table, with the layer version that removed it, the column it followed and
@@ -160,6 +245,16 @@ public static class SchemaContract
     public static readonly IReadOnlyList<(string Layer, string Version, string Table, string After, ColumnSpec Column)> RemovedStudyColumns =
     [
         ("aging", "0.7.0", "age_effect_meta", "acquisition", new ColumnSpec("quant_method", ColumnType.String, IsList: false, Nullable: false)),
+        ("aging", "0.8.0", "age_effect_refusals", "stratum", new ColumnSpec("fit_refused", ColumnType.String, IsList: false, Nullable: false)),
+    ];
+
+    /// <summary>Every study column that was required and is optional since, with the layer version that relaxed it: a table at
+    /// an earlier version still requires it. A stage contrast fits no shape in age and centres nothing (aging 0.8.0).</summary>
+    public static readonly IReadOnlyList<(string Layer, string Version, string Table, string Column)> RelaxedStudyColumns =
+    [
+        ("aging", "0.8.0", "age_effects", "model_form"),
+        ("aging", "0.8.0", "age_effects", "age_centre_years"),
+        ("aging", "0.8.0", "age_effect_refusals", "model_form"),
     ];
 
     /// <summary>The layer's version in force here: <see cref="Tables.StudyVersions"/>, or Python 0.32.0's inside a
@@ -179,14 +274,19 @@ public static class SchemaContract
     }
 
     /// <summary>A study table's columns at layer version <paramref name="at"/>: those added since left out, those removed
-    /// since put back after the column they followed.</summary>
+    /// since put back after the column they followed, those relaxed since required again.</summary>
     private static TableSpec StudyTableAt(string layer, TableSpec table, System.Version at)
     {
         var added = AddedStudyColumns.Where(a => a.Layer == layer && a.Table == table.Name && System.Version.Parse(a.Version) > at)
             .Select(a => a.Column).ToHashSet(StringComparer.Ordinal);
         var removed = RemovedStudyColumns.Where(r => r.Layer == layer && r.Table == table.Name && System.Version.Parse(r.Version) > at).ToList();
-        if (added.Count == 0 && removed.Count == 0) return table;
-        var columns = table.Columns.Where(c => !added.Contains(c.Name)).ToList();
+        var stillRequired = RelaxedStudyColumns.Where(r => r.Layer == layer && r.Table == table.Name && System.Version.Parse(r.Version) > at)
+            .Select(r => r.Column).ToHashSet(StringComparer.Ordinal);
+        if (added.Count == 0 && removed.Count == 0 && stillRequired.Count == 0) return table;
+        var columns = table.Columns
+            .Where(c => !added.Contains(c.Name))
+            .Select(c => stillRequired.Contains(c.Name) ? c with { Nullable = false } : c)
+            .ToList();
         foreach (var (_, _, _, after, column) in removed)
         {
             var index = columns.FindIndex(c => c.Name == after);

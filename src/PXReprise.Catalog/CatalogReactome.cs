@@ -184,11 +184,12 @@ public static partial class CatalogBuilder
         string Dir(string engine) => SourcesPy.PathStr(System.IO.Path.Combine(store, Runner.EngineDir, engine));
         var stale = new List<string>();
         var searches = bundles.ToDictionary(b => b.BundleId, GoInputsOf, StringComparer.Ordinal);
+        // Served as SelectGo serves go's: an artefact of an older schema the build serves counts, unless re-run since.
         List<ArtefactRef> Current(string engine, Func<ArtefactRef, bool> relevant)
         {
-            var all = Runner.DiscoverArtefacts(store, engine).Where(relevant).ToList();
-            stale.AddRange(all.Where(r => r.SchemaVersion != SchemaContract.Version).Select(r => $"{engine}/{r.ArtefactId} (schema {r.SchemaVersion})"));
-            return all.Where(r => r.SchemaVersion == SchemaContract.Version).ToList();
+            var (current, skipped) = Runner.ServedArtefacts(Runner.DiscoverArtefacts(store, engine).Where(relevant));
+            stale.AddRange(skipped.Select(r => $"{engine}/{r.ArtefactId} (schema {r.SchemaVersion})"));
+            return current;
         }
         static string Short(string sha) => sha[..Math.Min(12, sha.Length)];
 
@@ -255,7 +256,9 @@ public static partial class CatalogBuilder
                     + $"{Dir(Runner.GoResolveMembers)}.");
             var lacking = search.Targets.Where(t => !memberships.ContainsKey(t.Sha256)).Select(t => t.Name).ToList();
             string? why =
-                search.ProteinGroupsSha256 is null ? "no protein-group file (an isobaric search is not annotated, GO-D14)"
+                search.ProteinGroupsSha256 is null ? (IsDiaBundle(b)
+                    ? $"a DIA search, whose protein groups {Runner.GoResolveMembers} does not read yet"
+                    : "no protein-group file (an isobaric search is not annotated, GO-D14)")
                 : search.Targets.Count == 0 ? "no target database"
                 : release is null ? $"no {Runner.ReactomeRelease} artefact"
                 : lacking.Count > 0 ? $"no {Runner.ReactomeMembership} artefact for {string.Join(", ", lacking)}"

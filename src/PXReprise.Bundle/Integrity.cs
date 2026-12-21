@@ -43,6 +43,10 @@ public static class Integrity
         ("peptidoforms", "protein_accessions[]", "proteins", "protein_accession"),
         ("peptidoform_ions", "dataset_id", "datasets", "dataset_id"),
         ("peptidoform_ions", "peptidoform_id", "peptidoforms", "peptidoform_id"),
+        ("precursors", "dataset_id", "datasets", "dataset_id"),
+        ("precursors", "run_id", "runs", "run_id"),
+        ("precursors", "peptidoform_id", "peptidoforms", "peptidoform_id"),
+        ("precursors", "protein_accessions[]", "proteins", "protein_accession"),
         ("protein_groups", "dataset_id", "datasets", "dataset_id"),
         ("protein_groups", "protein_accessions[]", "proteins", "protein_accession"),
         ("ptm_sites", "dataset_id", "datasets", "dataset_id"),
@@ -70,6 +74,8 @@ public static class Integrity
             ["glycopeptide"] = ("glycopeptides", "glycopeptide_id"),
             ["proteoform"] = ("proteoform_inferences", "proteoform_id"),
             ["protein"] = ("proteins", "protein_accession"),
+            // Schema 0.0.18: a DIA precursor's id is the same in every run, so it names many `precursors` rows, one per run.
+            ["precursor"] = ("precursors", "precursor_id"),
         };
 
     /// <summary>Columns whose values must be unique within a bundle.</summary>
@@ -99,6 +105,8 @@ public static class Integrity
         ("assay_runs", ["assay_id", "run_id"]),
         // Two engine names can resolve to one ProForma, so a peptidoform can have several ion rows (schema 0.0.17).
         ("peptidoform_ions", ["peptidoform_id", "full_sequence"]),
+        // Schema 0.0.18: one row per run and precursor, and two engine names can resolve to one ProForma.
+        ("precursors", ["precursor_id", "run_id", "full_sequence"]),
         ("organelle_term_categories", ["compartment", "category_map_name", "organelle_map_version", "go_release", "organelle_category", "organelle_subcategory"]),
         ("trait_effects", ["feature_type", "feature_key", "trait_id", "response", "scope", "definition_id"]),
         ("ptm_pairs", ["result_type", "scope", "feature_type", "feature_key_a", "feature_key_b", "trait_id", "stratum", "statistic", "definition_id"]),
@@ -119,7 +127,10 @@ public static class Integrity
     /// (aging DEF-AGE-EFFECT-META v1.2 section 6.4, G40): never pool across it.
     /// <para>From layer 0.7.0 <c>age_effect_meta</c> is keyed by <c>method_scope</c> where it was keyed by
     /// <c>quant_method</c>, and <c>age_effect_method_terms</c> by (<c>dataset_id</c>, <c>response</c>): one term per isobaric
-    /// dataset and response (aging DEF-AGE-EFFECT-META v1.4). The keys follow the layer version in force.</para>
+    /// dataset and response (aging DEF-AGE-EFFECT-META v1.4). From layer 0.8.0 an age effect's key says which kind it is and,
+    /// for a stage contrast, its stage pair and its two levels: two contrasts of one dataset can share a stage pair (aging
+    /// DEF-AGE-EFFECT v4 section 5.1). A slope has none of those three, so an empty cell is a value of its key
+    /// (<see cref="EmptyCellIsAKeyValue"/>). The keys follow the layer version in force.</para>
     /// </remarks>
     public static IReadOnlyDictionary<string, IReadOnlyDictionary<string, string[]>> StudyCompositeIdentifiers =>
         new Dictionary<string, IReadOnlyDictionary<string, string[]>>(StringComparer.Ordinal)
@@ -132,16 +143,26 @@ public static class Integrity
                 // One design row per run, one level per factor per run.
                 ["curated_run_design"] = ["run_id"],
                 ["curated_design_factors"] = ["run_id", "factor"],
-                ["age_effects"] = ["dataset_id", "feature_id", "response", "estimator", "quant_basis", "model_form", "stratum"],
-                ["age_effect_refusals"] = ["dataset_id", "feature_id", "response", "estimator", "quant_basis", "model_form", "stratum"],
+                ["age_effects"] = ["dataset_id", "feature_id", "response", "estimator", "quant_basis", "model_form", "stratum", .. ContrastKey],
+                ["age_effect_refusals"] = ["dataset_id", "feature_id", "response", "estimator", "quant_basis", "model_form", "stratum", .. ContrastKey],
                 ["age_effect_meta"] = ["organism", "feature_id", "response", "estimator", "quant_basis", "stratum", "tissue", "acquisition",
-                    System.Version.Parse(SchemaContract.StudyVersion("aging")) >= new System.Version(0, 7, 0) ? "method_scope" : "quant_method"],
+                    AgingAtLeast(0, 7) ? "method_scope" : "quant_method", .. ContrastKey.Take(2)],
                 ["age_effect_method_terms"] = ["dataset_id", "response"],
                 ["organelle_age_summaries"] = ["compartment", "organism", "organism_part", "response"],
                 ["clock_features"] = ["clock_id", "feature_type", "feature_id"],
                 ["age_mappings"] = ["organism", "age_from", "age_to"],
             },
         };
+
+    private static bool AgingAtLeast(int major, int minor) =>
+        System.Version.Parse(SchemaContract.StudyVersion("aging")) >= new System.Version(major, minor, 0);
+
+    private static string[] ContrastKey => AgingAtLeast(0, 8) ? ["effect_kind", "stage_pair", "numerator", "denominator"] : [];
+
+    /// <summary>Whether an empty cell is a value of a study table's key, so that two rows alike in every other key cell and
+    /// both empty there repeat the key. Python 0.32.0 left a row with any empty key cell unchecked, which a parity scope
+    /// keeps. A slope's <c>stage_pair</c> is always empty, so under that rule no slope would be checked at all.</summary>
+    public static bool EmptyCellIsAKeyValue => !SchemaContract.IsPython0320;
 
     /// <summary>A study layer's references into the core, checked when a catalog loads a study bundle
     /// (<c>integrity.STUDY_REFERENCES</c>): (table, column, core table, core column).</summary>

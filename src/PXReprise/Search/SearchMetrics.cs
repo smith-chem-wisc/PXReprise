@@ -4,7 +4,12 @@ using System.Text.RegularExpressions;
 
 namespace PXReprise.Search;
 
-public sealed record IdRate(int? Psms1Pct, int Ms2, double? Rate, int? PsmsFdrEngine1Pct)
+/// <summary>A search's identification rate. <see cref="Psms1Pct"/> and <see cref="Rate"/> are the definition's (the
+/// "q-value" summary line). D84: under MetaMorpheus 1.1.15's other filters they are null, and <see cref="PsmsFilter1Pct"/>
+/// and <see cref="RateFilter"/> are the summary line under the <see cref="Filter"/> it names; the identification floor
+/// reads the first rate there is.</summary>
+public sealed record IdRate(int? Psms1Pct, int Ms2, double? Rate, int? PsmsFdrEngine1Pct,
+    int? PsmsFilter1Pct = null, double? RateFilter = null, string? Filter = null)
 {
     public const string Definition = "aging DEF-PSM-1PCT v1";
     public const string FdrEngineDefinition = "aging DEF-PSM-FDRENGINE v1";
@@ -15,10 +20,13 @@ public sealed record MbrCounts(int MbrRows, int MbrRandomRtWon, int MbrKept, int
     public const string Definition = "QuantProject DEF-QC-MBR v1";
 }
 
+/// <summary>A search's contaminant shares. The intensity summaries (median, min, max) are null when no file has a share:
+/// an isobaric search writes no label-free intensities, and a sample that spans several files is no one file's (G27).
+/// Until 1.1.1 the median and max were written 0 there, which read as "no contaminant intensity" (dataRepo PXR-R97).</summary>
 public sealed record Contamination(
     double? PsmShare, int ContaminantPsms, int TargetPlusContaminantPsms,
-    IReadOnlyDictionary<string, double?> IntensitySharePerFile, double IntensityShareMedian, double? IntensityShareMin,
-    double IntensityShareMax,
+    IReadOnlyDictionary<string, double?> IntensitySharePerFile, double? IntensityShareMedian, double? IntensityShareMin,
+    double? IntensityShareMax,
     IReadOnlyDictionary<string, double?> IntensityShareUpperPerFile, double? IntensityShareUpperMedian,
     double? IntensityShareUpperMax, int? SharedAccessionsN, string? SharedAccessionsSha256, IReadOnlyList<string> Top)
 {
@@ -40,8 +48,8 @@ public static class SearchMetrics
     public static IdRate IdRate(SearchSummary summary, int ms2)
     {
         int? psms = summary.Psms1Pct;
-        double? rate = psms is > 0 && ms2 > 0 ? PyRound((double)psms.Value / ms2, 4) : null;
-        return new IdRate(psms, ms2, rate, summary.PsmsFdrEngine1Pct);
+        double? Of(int? n) => n is > 0 && ms2 > 0 ? PyRound((double)n.Value / ms2, 4) : null;
+        return new IdRate(psms, ms2, Of(psms), summary.PsmsFdrEngine1Pct, summary.PsmsFilter1Pct, Of(summary.PsmsFilter1Pct), summary.Filter);
     }
 
     public enum PeakKind { None, Msms, MbrKept, MbrOther }
@@ -139,7 +147,7 @@ public static class SearchMetrics
         var uvals = upper.Values.Where(v => v.HasValue).Select(v => v!.Value).OrderBy(v => v).ToList();
         return new Contamination(
             tgt > 0 ? PyRound((double)cPsm / tgt, 4) : null, cPsm, tgt,
-            perFile, vals.Count > 0 ? vals[vals.Count / 2] : 0, vals.Count > 0 ? vals[0] : null, vals.Count > 0 ? vals[^1] : 0,
+            perFile, vals.Count > 0 ? vals[vals.Count / 2] : null, vals.Count > 0 ? vals[0] : null, vals.Count > 0 ? vals[^1] : null,
             upper, uvals.Count > 0 ? uvals[uvals.Count / 2] : null, uvals.Count > 0 ? uvals[^1] : null,
             shared?.Count, sharedSha,
             top.Select((kv, i) => (kv, i)).OrderByDescending(x => x.kv.Value).ThenBy(x => x.i).Take(5).Select(x => x.kv.Key).ToList());

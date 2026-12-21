@@ -33,8 +33,10 @@ public static class PruneStage
 
         var targets = new SortedDictionary<string, string>(StringComparer.Ordinal);   // path -> why
         string mm = Path.Combine(runDir, "04_search", "mm");
+        // Decision 0072: a DIA search's folder holds neither per-file tables nor a Percolator input (MetaMorpheus 1.1.16's DIA
+        // task writes only its combined tables), so it has nothing here to prune, and no DDA table name is looked for in it.
         if (Directory.Exists(mm))
-            foreach (string task in Directory.EnumerateDirectories(mm, "Task*SearchTask"))
+            foreach (string task in Search.DiaSearch.DdaTaskFolders(mm))
             {
                 // Only beside the combined output the deposit was delivered from.
                 if (!File.Exists(Path.Combine(task, "AllPSMs.psmtsv"))) continue;
@@ -74,7 +76,7 @@ public static class PruneStage
                 freed += size;
             }
             if (Directory.Exists(mm))
-                foreach (string task in Directory.EnumerateDirectories(mm, "Task*SearchTask"))
+                foreach (string task in Search.DiaSearch.DdaTaskFolders(mm))
                 {
                     string perFile = Path.Combine(task, "Individual File Results");
                     if (Directory.Exists(perFile) && !Directory.EnumerateFiles(perFile, "*", SearchOption.AllDirectories).Any())

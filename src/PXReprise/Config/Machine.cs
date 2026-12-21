@@ -41,7 +41,10 @@ public sealed record Machine(
     bool DeleteRawAfterCalibration = true,
     bool DeliverSplitDeposits = false,
     bool OutputSdrfReadOnly = true,
-    string? SpectralLibraryRemote = null)
+    string? SpectralLibraryRemote = null,
+    bool Differential = true,
+    PtmQtlConfig? PtmQtl = null,
+    string TempDir = "")
 {
     /// <summary>The environment variable that holds the shared bucket's name (2026-11-13).</summary>
     public const string BucketVariable = "PXR_S3_BUCKET";
@@ -77,7 +80,12 @@ public sealed record Machine(
         string libraries = root.OptionalString("spectral_library_root") ?? Path.Combine(workRoot, "spectral_libraries");
         // Stop rather than fill a disk other projects share.
         double minFree = root.OptionalNumber("min_free_gb") ?? 250;
-        // The dataRepo RELEASE install used to ingest, never an editable development checkout (aging D-rule).
+        // Where this engine and every program it starts write temporary files (TEMP, TMP and TMPDIR, set by Program.Main
+        // before any verb runs). Under the work root by default, so nothing lands on the system drive (G191: the user,
+        // 2026-12-11, "nothing is ever written to C:", on every machine).
+        string tempDir = root.OptionalString("temp_dir") ?? Path.Combine(workRoot, "temp");
+        // The datarepo install used to ingest: the one of this engine's own release, never an editable development checkout
+        // (aging D-rule). A batch's start refuses a datarepo from another release (D73, BatchRunner.SameRelease).
         string? datarepo = root.OptionalString("datarepo");
         int attempts = checked((int)(root.OptionalInteger("fetch_attempts") ?? 8));
         int parallel = checked((int)(root.OptionalInteger("parallel_downloads") ?? 4));
@@ -126,14 +134,22 @@ public sealed record Machine(
             // The question it runs is the controller's copy on the share, whose [batch] paths are the controller's: the
             // worker's own run root and state directory are named here.
             string Here(string p) => Path.GetFullPath(Path.Combine(Path.GetDirectoryName(file)!, p));
-            worker = new WorkerConfig(wt.RequiredString("share"), Here(wt.RequiredString("run_root")), Here(wt.RequiredString("state_dir")));
+            // Decision 0115: role = "search" makes this worker search whole the deposits the controller assigns it.
+            string role = (wt.OptionalString("role") ?? WorkerConfig.ProbeRole).ToLowerInvariant();
+            if (role is not (WorkerConfig.ProbeRole or WorkerConfig.SearchRole))
+                throw new ConfigException(file, $"'worker.role' must be \"{WorkerConfig.ProbeRole}\" or \"{WorkerConfig.SearchRole}\", not \"{role}\"");
+            worker = new WorkerConfig(wt.RequiredString("share"), Here(wt.RequiredString("run_root")), Here(wt.RequiredString("state_dir")), role);
             wt.RefuseUnknownKeys();
         }
         WorkersConfig? workers = null;
         if (root.OptionalTable("workers") is { } ws)
         {
+            // Decision 0115: search_window deposits assigned to a search worker at once (0, the default: none), and its own
+            // quiet and assignment limits; a whole search takes far longer than a probe.
             workers = new WorkersConfig(ws.RequiredString("share"), checked((int)(ws.OptionalInteger("window") ?? 6)),
-                ws.OptionalNumber("quiet_hours") ?? 2, ws.OptionalNumber("assignment_hours") ?? 24, checked((int)(ws.OptionalInteger("gap") ?? 5)));
+                ws.OptionalNumber("quiet_hours") ?? 2, ws.OptionalNumber("assignment_hours") ?? 24, checked((int)(ws.OptionalInteger("gap") ?? 5)),
+                checked((int)(ws.OptionalInteger("search_window") ?? 0)), ws.OptionalNumber("search_quiet_hours") ?? 2,
+                ws.OptionalNumber("search_assignment_hours") ?? 72);
             ws.RefuseUnknownKeys();
         }
         // v0.4.35 (the maintainer, 2026-11-02): a raw file is deleted as soon as MetaMorpheus has calibrated it (CalibratedRaws).
@@ -149,12 +165,43 @@ public sealed record Machine(
         // 2026-11-13: a machine file is often committed (machines/), and the lab's bucket name must never be, so the file
         // may say s3://$PXR_S3_BUCKET/libraries and the name comes from this machine's environment.
         string? libraryRemote = ExpandBucket(file, root.OptionalString("spectral_library_remote"), Environment.GetEnvironmentVariable(BucketVariable));
+        // D84 (QuantProject 155): each finished search's differential abundance (stage 06_differential). It can take long on a
+        // design of many conditions (every pair is compared), so a machine may turn it off; the verb still runs by hand.
+        bool differential = root.OptionalBool("differential") ?? true;
+        // D96, G134 (the user, 2026-11-25: "I'd like it to be on by default in pxreprise"): with [ptmqtl], the batch runs
+        // ptmQtl's engines unasked, on each label-free delivery and before each publish, under the lists named here
+        // (ptmQtl's own, until the run labels reach the bundle, D94). Paths are taken beside this file when relative.
+        PtmQtlConfig? ptmqtl = null;
+        if (root.OptionalTable("ptmqtl") is { } pt)
+        {
+            string Beside(string p) => Path.GetFullPath(Path.Combine(Path.GetDirectoryName(file)!, p));
+            string? captureRuns = pt.OptionalString("capture_runs");
+            // D96: site_traits needs the question's curated tables joined to its runs, which the latest catalog holds: a
+            // catalog folder (its latest.json) or one .duckdb file. Off until ptmQtl's engine change and its mzLib release.
+            string? catalog = pt.OptionalString("catalog");
+            ptmqtl = new PtmQtlConfig(Beside(pt.RequiredString("enrichment")), captureRuns is null ? null : Beside(captureRuns),
+                Beside(pt.RequiredString("cysteine")), checked((int)(pt.OptionalInteger("catch_up_per_publish") ?? 20)),
+                catalog is null ? null : Beside(catalog), pt.OptionalBool("site_traits") ?? false);
+            pt.RefuseUnknownKeys();
+            if (ptmqtl.SiteTraits && ptmqtl.Catalog is null) throw new ConfigException(file, "'ptmqtl.site_traits' needs 'ptmqtl.catalog': the traits come from the latest catalog");
+        }
         root.RefuseUnknownKeys();
+        if (ptmqtl is not null)
+        {
+            if (worker is not null) throw new ConfigException(file, "a probe worker ([worker]) runs no ptmQtl engine: remove [ptmqtl]");
+            if (datarepo is null) throw new ConfigException(file, "[ptmqtl] needs 'datarepo': the engines run through 'datarepo run'");
+            foreach (var (key, path) in new[] { ("enrichment", ptmqtl.Enrichment), ("capture_runs", ptmqtl.CaptureRuns), ("cysteine", ptmqtl.Cysteine) })
+                if (path is not null && !File.Exists(path)) throw new ConfigException(file, $"'ptmqtl.{key}' = '{path}' does not exist");
+            if (ptmqtl.CatchUpPerPublish < 0) throw new ConfigException(file, "'ptmqtl.catch_up_per_publish' must not be negative (0 turns the catch-up off)");
+        }
         if (worker is not null && workers is not null) throw new ConfigException(file, "[worker] and [workers] do not go together: a machine probes for a controller, or controls workers");
         if (worker is not null && datarepo is not null) throw new ConfigException(file, "a probe worker ([worker]) never ingests: remove 'datarepo'");
         if (workers is { Window: < 1 }) throw new ConfigException(file, "'workers.window' must be 1 or more");
         if (workers is { Gap: < 0 }) throw new ConfigException(file, "'workers.gap' must not be negative (0 assigns the very next deposits)");
         if (workers is { QuietHours: <= 0 } or { AssignmentHours: <= 0 }) throw new ConfigException(file, "'workers.quiet_hours' and 'workers.assignment_hours' must be positive");
+        if (workers is { SearchWindow: < 0 }) throw new ConfigException(file, "'workers.search_window' must not be negative (0 assigns no whole searches)");
+        if (workers is { SearchQuietHours: <= 0 } or { SearchAssignmentHours: <= 0 })
+            throw new ConfigException(file, "'workers.search_quiet_hours' and 'workers.search_assignment_hours' must be positive");
         if (probeMinutes is <= 0) throw new ConfigException(file, "'probe_search_minutes' must be positive");
         if (asperaAttempts < 0) throw new ConfigException(file, "'aspera_attempts' must not be negative (0 sends every attempt to HTTPS)");
         if (prideHttps is not ("globus" or "ftp")) throw new ConfigException(file, $"'pride_https' must be \"globus\" or \"ftp\", not \"{prideHttps}\"");
@@ -171,7 +218,7 @@ public sealed record Machine(
         if (passWait < 0) throw new ConfigException(file, "'pass_wait_minutes' must not be negative");
         if (searchTimeout <= 0) throw new ConfigException(file, "'search_timeout_h' must be positive");
         if (stall < 0) throw new ConfigException(file, "'search_stall_minutes' must not be negative (0 turns the stall check off)");
-        return new Machine(file, workRoot, dbDir, mm, settings, threads, dotnet, licence, libraries, minFree, datarepo, attempts, parallel, qcPython, passes, passWait, searchTimeout, stall, dotnetRoot, fetchStall, slots, catchUp, ascp, asperaKey, asperaAttempts, prideHttps, limits, probeMinutes, worker, workers, deleteCalibrated, deliverSplits, sdrfReadOnly, libraryRemote);
+        return new Machine(file, workRoot, dbDir, mm, settings, threads, dotnet, licence, libraries, minFree, datarepo, attempts, parallel, qcPython, passes, passWait, searchTimeout, stall, dotnetRoot, fetchStall, slots, catchUp, ascp, asperaKey, asperaAttempts, prideHttps, limits, probeMinutes, worker, workers, deleteCalibrated, deliverSplits, sdrfReadOnly, libraryRemote, differential, ptmqtl, tempDir);
     }
 
     public string CmdFor(string release) =>
@@ -187,13 +234,31 @@ public sealed record Machine(
 /// of the deposits it will probe next it keeps for itself, the worker's window being filled from the ones after them
 /// (<c>gap</c>).
 /// </summary>
-public sealed record WorkersConfig(string Share, int Window = 6, double QuietHours = 2, double AssignmentHours = 24, int Gap = 5);
+public sealed record WorkersConfig(string Share, int Window = 6, double QuietHours = 2, double AssignmentHours = 24, int Gap = 5,
+    int SearchWindow = 0, double SearchQuietHours = 2, double SearchAssignmentHours = 72);
 
 /// <summary>
 /// The machine's <c>[worker]</c> (v0.4.26): the controller's share as this machine sees it, and this machine's own run
 /// root and state directory (the question it runs is the controller's copy, whose <c>[batch]</c> is the controller's).
 /// </summary>
-public sealed record WorkerConfig(string Share, string RunRoot, string StateDir);
+public sealed record WorkerConfig(string Share, string RunRoot, string StateDir, string Role = "probe")
+{
+    /// <summary>Probes the deposits the controller assigns, and hands back a pass or a park (v0.4.26).</summary>
+    public const string ProbeRole = "probe";
+
+    /// <summary>Searches whole the deposits the controller assigns, and hands back the search (decision 0115).</summary>
+    public const string SearchRole = "search";
+}
+
+/// <summary>
+/// The machine's <c>[ptmqtl]</c> (D96, G134): the lists ptmQtl's engines are run under (their <c>--input enrichment</c>,
+/// <c>capture_runs</c> and <c>cysteine</c>), and how many deposits delivered before the engines ran get their
+/// <c>site_pairs</c> at each publish (<c>catch_up_per_publish</c>, 20 by default; 0 turns it off). With
+/// <c>site_traits</c> on, each publish also runs <c>ptmqtl.site_traits</c> on every trait the question sources
+/// (<c>[traits.&lt;id&gt;]</c>), from the latest <c>catalog</c>.
+/// </summary>
+public sealed record PtmQtlConfig(string Enrichment, string? CaptureRuns, string Cysteine, int CatchUpPerPublish = 20,
+    string? Catalog = null, bool SiteTraits = false);
 
 /// <summary>
 /// The machine's <c>[deposit_limits]</c> (v0.4.21): the profiles' deposit gates as this box sets them. Each key left out

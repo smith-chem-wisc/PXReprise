@@ -80,7 +80,8 @@ public sealed record FetchRequest(string Accession, string OutDir, Pick Pick, in
     [property: System.Text.Json.Serialization.JsonIgnore] DiskFloor? Floor = null,
     IReadOnlyDictionary<string, PXReprise.Config.FileReplacement>? Replace = null,
     [property: System.Text.Json.Serialization.JsonIgnore] Func<string, CancellationToken, Task<IReadOnlyDictionary<string, string>>>? PrideSha1Source = null,
-    [property: System.Text.Json.Serialization.JsonIgnore] IReadOnlyDictionary<string, JsonObject>? Calibrated = null);
+    [property: System.Text.Json.Serialization.JsonIgnore] IReadOnlyDictionary<string, JsonObject>? Calibrated = null,
+    [property: System.Text.Json.Serialization.JsonIgnore] Action<string>? OnFileReady = null);
 
 /// <summary>Which raw files of a deposit a question searches, and why (<c>[exceptions]</c>).</summary>
 public sealed record FileSelection([property: System.Text.Json.Serialization.JsonIgnore] Func<string, bool> Keeps, string Reason);
@@ -127,27 +128,35 @@ public static class FetchStage
     /// deposit that mixes acquisition methods (PXD022196: 11 of 43 files ion-trap CID, all sorted to one end of the
     /// name order). The smallest file is left out while any other remains: it is often a blank. Input sorted by size.
     /// </summary>
-    public static List<PrideArchiveFile> ProbeSpread(IReadOnlyList<PrideArchiveFile> bySize)
+    public static List<PrideArchiveFile> ProbeSpread(IReadOnlyList<PrideArchiveFile> bySize) => ProbeSpread(bySize, f => f.FileName);
+
+    /// <summary><see cref="ProbeSpread(IReadOnlyList{PrideArchiveFile})"/> over any repository's files, by their names.</summary>
+    internal static List<T> ProbeSpread<T>(IReadOnlyList<T> bySize, Func<T, string> name)
     {
         var pool = bySize.Count > 1 ? bySize.Skip(1).ToList() : bySize.ToList();
-        var byName = pool.OrderBy(f => f.FileName, StringComparer.Ordinal).ToList();
-        var chosen = new List<PrideArchiveFile>();
+        var byName = pool.OrderBy(name, StringComparer.Ordinal).ToList();
+        var chosen = new List<T>();
         foreach (var f in new[] { bySize[bySize.Count / 2], byName[0], byName[^1] })
-            if (chosen.All(c => c.FileName != f.FileName)) chosen.Add(f);
+            if (chosen.All(c => name(c) != name(f))) chosen.Add(f);
         return chosen;
     }
 
-    public static List<PrideArchiveFile> Choose(IReadOnlyList<PrideArchiveFile> raws, Pick pick, int maxFiles)
+    public static List<PrideArchiveFile> Choose(IReadOnlyList<PrideArchiveFile> raws, Pick pick, int maxFiles) =>
+        Choose(raws, pick, maxFiles, f => f.FileName, f => f.FileSizeBytes);
+
+    /// <summary><see cref="Choose(IReadOnlyList{PrideArchiveFile}, Pick, int)"/> over any repository's files (the MassIVE
+    /// source, 4b): the same picks, by the names and sizes given.</summary>
+    internal static List<T> Choose<T>(IReadOnlyList<T> raws, Pick pick, int maxFiles, Func<T, string> name, Func<T, long> size)
     {
-        var bySize = raws.OrderBy(f => f.FileSizeBytes).ToList();   // stable: ties keep listing order, as Python's sort
+        var bySize = raws.OrderBy(size).ToList();   // stable: ties keep listing order, as Python's sort
         switch (pick)
         {
-            case Pick.All: return raws.OrderBy(f => f.FileName, StringComparer.Ordinal).ToList();
-            case Pick.FirstByName: return raws.OrderBy(f => f.FileName, StringComparer.Ordinal).Take(maxFiles).ToList();
+            case Pick.All: return raws.OrderBy(name, StringComparer.Ordinal).ToList();
+            case Pick.FirstByName: return raws.OrderBy(name, StringComparer.Ordinal).Take(maxFiles).ToList();
             case Pick.MedianSize when bySize.Count > 0:
                 int start = Math.Max(0, bySize.Count / 2 - maxFiles / 2);
                 return bySize.Skip(start).Take(maxFiles).ToList();
-            case Pick.ProbeSpread when bySize.Count > 0: return ProbeSpread(bySize);
+            case Pick.ProbeSpread when bySize.Count > 0: return ProbeSpread(bySize, name);
             default: return bySize.Take(maxFiles).ToList();
         }
     }
@@ -196,6 +205,11 @@ public static class FetchStage
     }
 
     /// <param name="log">Progress lines (each file done, each retry with its exception type); null for none.</param>
+    /// <remarks>
+    /// <see cref="FetchRequest.OnFileReady"/> is called with a raw file's path once that file is downloaded and verified, or
+    /// placed as the question's replacement. The other files may still be downloading then (G143). A calibrated stand-in
+    /// is not a file on disk, so it is never named.
+    /// </remarks>
     public static async Task<JsonObject> RunAsync(FetchRequest r, IPrideFiles pride, CancellationToken ct, Action<string>? log = null)
     {
         string outDir = Path.GetFullPath(r.OutDir);
@@ -293,10 +307,13 @@ public static class FetchStage
                     {
                         results[i] = PlaceReplacement(f, rep, spectraDir, prideSha1.GetValueOrDefault(f.FileName), log);
                         log?.Invoke($"{Interlocked.Increment(ref done)} of {chosen.Count} done: {f.FileName} is the question's replacement (not downloaded)");
+                        r.OnFileReady?.Invoke(results[i].Path);
                         return;
                     }
                     results[i] = await DownloadWithRetry(pride, f, spectraDir, r.MaxAttempts, r.Backoff, ct, r.StallAfter, log,
                         expectedChecksum: sha1.GetValueOrDefault(f.FileName), verify: true, aspera: r.Aspera, https: r.Https).ConfigureAwait(false);
+                    // G143: a file is ready once it is verified, so the probe can search it while the next one downloads.
+                    r.OnFileReady?.Invoke(results[i].Path);
                     var (_, s, a) = results[i];
                     log?.Invoke($"{Interlocked.Increment(ref done)} of {chosen.Count} done: {f.FileName} {f.FileSizeBytes / 1e6:0} MB in {s:0} s"
                                 + (a > 1 ? $", attempt {a}" : ""));
@@ -457,7 +474,7 @@ public static class FetchStage
             {
                 string path = overAspera
                     ? await (asperaDownload ?? Aspera.DownloadAsync)(aspera!, f, dir, ct).ConfigureAwait(false)
-                    : await Watched(httpsDownload, https1.FileName, dir, stallAfter, poll ?? TimeSpan.FromSeconds(15), abandonGrace ?? TimeSpan.FromSeconds(30), ct).ConfigureAwait(false);
+                    : await Watched(httpsDownload, https1.FileName, Path.Combine(dir, https1.FileName + ".partial"), stallAfter, poll ?? TimeSpan.FromSeconds(15), abandonGrace ?? TimeSpan.FromSeconds(30), ct).ConfigureAwait(false);
                 long got = new FileInfo(path).Length;
                 if (!onDisk)
                     log?.Invoke($"{f.FileName} arrived over {route} (attempt {a}): {got / 1048576.0:F0} MB in {transfer.Elapsed.TotalSeconds:F0} s{(mzLibChecks ? ", MD5 checked by mzLib" : "")}");
@@ -494,17 +511,17 @@ public static class FetchStage
     public static string Describe(Exception e) => $"{e.GetType().Name}: {e.Message}";
 
     /// <summary>
-    /// The download, abandoned when its <c>.partial</c> stops growing for <paramref name="stall"/>. The attempt is
-    /// cancelled first; if it does not end within <paramref name="grace"/> it is left behind, so a read that ignores
-    /// cancellation can no longer hang the batch. Either way it is a <see cref="TimeoutException"/>: unavailability.
+    /// The download, abandoned when its <c>.partial</c> (at <paramref name="partial"/>) stops growing for
+    /// <paramref name="stall"/>. The attempt is cancelled first; if it does not end within <paramref name="grace"/> it is
+    /// left behind, so a read that ignores cancellation can no longer hang the batch. Either way it is a
+    /// <see cref="TimeoutException"/>: unavailability.
     /// </summary>
-    private static async Task<string> Watched(Func<CancellationToken, Task<string>> start, string fileName, string dir, TimeSpan stall, TimeSpan poll,
+    internal static async Task<string> Watched(Func<CancellationToken, Task<string>> start, string fileName, string partial, TimeSpan stall, TimeSpan poll,
         TimeSpan grace, CancellationToken ct)
     {
         if (stall <= TimeSpan.Zero) return await start(ct).ConfigureAwait(false);
         using var attempt = CancellationTokenSource.CreateLinkedTokenSource(ct);
         var download = start(attempt.Token);
-        string partial = Path.Combine(dir, fileName + ".partial");
         long seen = -1;
         var quiet = Stopwatch.StartNew();
         while (true)
@@ -530,9 +547,9 @@ public static class FetchStage
         catch (IOException) { return -1; }
     }
 
-    private static string Snake(Pick p) => Config.ProfileLoader.Snake(p.ToString());
+    internal static string Snake(Pick p) => Config.ProfileLoader.Snake(p.ToString());
 
-    private static string Sha(string path)
+    internal static string Sha(string path)
     {
         using var s = File.OpenRead(path);
         return Convert.ToHexStringLower(SHA256.HashData(s));

@@ -1,0 +1,62 @@
+# dia/1 (2026-11-29; decision 0072, PLAN_dia-1 PR-D1): the DIA search mode, on MetaMorpheus 1.1.16's DIA library search.
+#  - One task, DiaLibrarySearch, on 1.1.16's own default task file (CMD -g); the engine changes only its thread count,
+#    to the machine file's max_threads, as in every profile. Its q-value threshold is the task's FilterThreshold, 0.01 by
+#    default, and 1.1.16 reads no IdentificationFilter for DIA (DiaLibrarySearchTask.cs:182), so neither is set here.
+#  - Each search is given one .msl spectral library (`pxreprise search --dia-library`; the library build is a later
+#    change). Its path must not contain "contaminant" or "crap": MetaMorpheus would flag it as a contaminant database.
+#  - The protein databases are label-free-dda/17's (UniProt 2026_04 canonical proteomes with agingPTM-v10 sites, and
+#    MetaMorpheus's contaminant panel without UPS): for protein inference and the contaminant label only. They add no
+#    spectra.
+#  - The design step writes ExperimentalDesign.tsv from the SDRF as for DDA, and the search records it, but 1.1.16's DIA
+#    task reads none, and its protein-group table has no per-sample columns: the check that quantification used the
+#    design waits.
+#  - PENDING: the batch does not route a DIA deposit to it yet (a question that lists it is told what it would unlock).
+#    `pxreprise search` runs it by hand.
+id = "dia"
+version = 1
+status = "pending"
+description = "Label-free DIA, high-resolution HCD with MS2 read in the Orbitrap; MetaMorpheus 1.1.16's DIA library search, on its own settings, against one spectral library each search is given; UniProt 2026_04 canonical proteomes with agingPTM-v10 sites and the contaminant panel without UPS, for protein inference and the contaminant label"
+
+[accepts]
+acquisition = ["dia"]
+labelling = ["label_free"]
+instrument = ["orbitrap_hcd_only", "orbitrap_hybrid"]
+file_types = [".raw"]
+
+[engine]
+metamorpheus = "1.1.16"
+tasks = ["DiaLibrarySearch"]
+
+[databases.human]
+proteome = "UP000005640_all_genecentric_2026_04_agingPTM-v10.xml"
+taxon = 9606
+
+[databases.mouse]
+proteome = "UP000000589_all_genecentric_2026_04_agingPTM-v10.xml"
+taxon = 10090
+
+[databases.rat]
+proteome = "UP000002494_all_genecentric_2026_04_agingPTM-v10.xml"
+taxon = 10116
+
+[contaminants]
+file = "MetaMorpheusContaminants_NoUPS.xml"
+
+[quant]
+method = "dia"
+design = "sdrf"
+
+[deposit]
+whole = true
+max_files = 120
+probe = "probe_spread"
+max_est_ms2 = 3_000_000
+max_file_mb = 5000
+defer_if_median_file_mb = 2200
+
+[qc]
+ms2_analyzer = "orbitrap"
+min_fraction_orbitrap_hcd = 0.9
+min_ms2 = 2500
+excludable = ["too_few_ms2"]
+max_excluded_frac = 0.10

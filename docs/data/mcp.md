@@ -16,7 +16,7 @@ datarepo doctor                                            # which servers are r
 
 `--install` writes the Claude Code config so no JSON is hand-edited. The entry it writes starts
 the program that ran `--install`, by its absolute path, with the catalog's absolute path:
-`{"command": "/opt/datarepo-1.5.0/datarepo/datarepo", "args": ["mcp", "--catalog", "/data/repo/catalog.duckdb"]}`.
+`{"command": "/opt/pxreprise-1.0.0/datarepo/datarepo", "args": ["mcp", "--catalog", "/data/repo/catalog.duckdb"]}`.
 So after moving or upgrading the program, run `--install --force` again from the new one. It refuses to repoint an entry
 it did not write (`--force` overrides, `--name` registers a second catalog alongside), keeps the
 rest of the file, and writes through a temporary file — that config is your whole Claude Code
@@ -42,6 +42,41 @@ environment variable moves the default.
 
 **Removing an entry.** `claude mcp remove datarepo` (or the name you gave with `--name`), or delete
 the entry from the config file. Nothing else was written anywhere.
+
+## Over HTTP: `datarepo-host`
+
+`datarepo-host` serves the same three tools, with the same sandbox and provenance, over MCP's Streamable HTTP transport
+at `/mcp`. It is a separate program (`src/PXReprise.Host`), so the `datarepo` command line carries no web framework.
+
+```bash
+export DATAREPO_HOST_TOKEN="$(openssl rand -hex 32)"     # the bearer token; never on the command line
+datarepo-host --catalog /path/to/catalog.duckdb --urls http://0.0.0.0:8080
+```
+
+| Option | Default | |
+|---|---|---|
+| `--catalog` | required | a catalog file or a catalog folder, as for `datarepo mcp` |
+| `--urls` | `http://127.0.0.1:8080` | where to listen |
+| `--rate` | 120 | requests per minute for each client address; more get HTTP 429 |
+| `--allowed-origins` | none | web origins a browser may call from; a request with another `Origin` gets 403 |
+| `--name` | `datarepo` | the server name a client sees |
+
+**A token is required on any address that is not loopback.** Each `/mcp` request must carry
+`Authorization: Bearer <token>`, or it gets 401. The host refuses to start on `0.0.0.0` (or any other address that is
+not loopback) when `DATAREPO_HOST_TOKEN` is not set. Without a token, listen on `127.0.0.1` and reach the host through
+a tunnel. `GET /healthz` needs no token, so a load balancer can call it; it gives only the catalog id and the version.
+
+The checks run in this sequence before a request reaches the catalog: the `Origin` header (the MCP specification
+requires it, against DNS rebinding; an agent sends none), the rate limit, the token.
+
+To register the host with Claude Code:
+
+```bash
+claude mcp add --transport http datarepo https://<host>/mcp --header "Authorization: Bearer <token>"
+```
+
+One host serves one catalog, one call at a time, for all sessions. The session record and the save tool of dataRepo's
+`feat/ai-contributions` branch are not in this host yet.
 
 ## One catalog, by explicit path
 
@@ -70,14 +105,18 @@ over SQL the agent would write anyway, and several answer questions no measureme
 ### `datarepo_describe(target=None, detail="concise")`
 
 - **no target** — the catalog: its datasets with their counts, every table with its row count,
-  which tables are present but **empty**, and the open findings.
+  which tables are present but **empty**, and the open findings. A catalog of more than 25 datasets
+  groups them, by organism, acquisition, quantification and label, with their ids: a row for each of
+  aging's 229 made this answer 171,000 characters, more than most clients let a tool return. It is now 17,000.
 - **a table or view name** — its columns, each with the catalog's own type and the schema's own
   sentence about what it means. `detail="detailed"` returns the same facts as objects rather than
   one line per column.
 - **an enum name** (`Acquisition`, `QuantMethod`, …) — its permissible values.
 - **a definition id** (`aging:DEF-PSM-1PCT`, `PROVISIONAL:…`) — the published text behind a stored
-  number, and which metrics cite it.
-- **`"tables"`** — every table with its kind and what one row of it is.
+  number, and which metrics cite it. Where versions of it differ, each version's text, with how many
+  datasets follow it.
+  A definition that the catalog only names (aging's, say) is answered with the tables and columns that name it.
+- **`"tables"`** — every table with its kind and the first sentence on what it holds.
 
 The column meanings are generated from `schemas/datarepo/datarepo.yaml` into
 `src/PXReprise.Bundle/Generated/SchemaDocs.g.cs` by the same tool that generates the table
@@ -125,9 +164,24 @@ keyed on samples (`sample_ages`, `curated_sample_characteristics`), the result a
 **`study_tables_on_these_samples`**. A curated tissue or cell line never enters `samples`, so a
 NULL there is not "unknown" (aging 078).
 
-Prefer the acceptance views — `peptidoforms_1pct`, `protein_groups_1pct` — which apply
+When the statement reads `protein_groups` or `protein_groups_1pct` and a DIA dataset's protein groups are not in the catalog,
+the result also carries **`datasets_without_protein_groups`**, which names it. No row there is not "no protein".
+
+When the statement reads statistics whose p-values are known to be too small (`differential_results`' peptide model, as
+QuantProject measured, and every TMT row made before `diff-1.2`), the result says so in **`p_values_too_small`**.
+
+When the statement reads `quant_values` and the catalog serves any search's own account of how it made its quantities, the
+result names the table that holds them in **`quantification_methods`** (the search's `QuantificationMethods.md`, as it wrote it,
+one row per dataset). `describe('quant_values')` names it too. A dataset with no row there has no such file.
+
+When the statement reads numbers that the instance's operator has ruled on, the result also carries **`restricted_datasets`** (each
+use a whole dataset is unfit for, with the reason and the datasets) or **`excluded_runs`**. Neither takes a row out of the
+answer: leave the dataset or the run out yourself. Only a ruling that bears on what was read is listed, so a query of
+`quant_values` is not told which datasets have no usable occupancy.
+
+Prefer the acceptance views — `peptidoforms_1pct`, `protein_groups_1pct`, and for a DIA dataset `precursors_1pct` — which apply
 a 1% rule once so no caller restates it. Each one states the rule it applies in its own `describe`.
-From catalog format 17, `peptidoforms_1pct` reads each search's own confidence rule
+From catalog format 17, `peptidoforms_1pct` reads each search's own identification filter
 (`dataset_overview.confidence_rule`), so its counts are not the search engine's own peptide count. PSMs are not in the catalog (format 13): `dataset_overview` has each
 dataset's PSM counts, and a query or `describe` that names `psms` or `psms_1pct` is told so.
 
@@ -201,7 +255,7 @@ are built so that "no data" stays distinguishable from "no", in four places:
 | `describe()` | `tables_empty` — every table present with zero rows |
 | `describe(table)` | per-column non-null counts, and `all_null` on a column that holds nothing |
 | `search()` | `searched` with each source's row count, `searched_but_empty`, the columns matched and which of them are entirely NULL |
-| `sql()` | `tables_touched`, `empty_tables` when any is empty, and `study_tables_on_these_samples` when a sample table has curated study rows beside it |
+| `sql()` | `tables_touched`, `empty_tables` when any is empty, `study_tables_on_these_samples` when a sample table has curated study rows beside it, `datasets_without_protein_groups` when it reads protein groups that a DIA dataset has none of, and `restricted_datasets` and `excluded_runs` when it reads numbers the operator has ruled on, and `quantification_methods` when it reads `quant_values` and that table has a row |
 
 The column-level half matters as much as the table-level half. `samples` holds 57 rows with
 `organism_part`, `cell_type`, `disease`, `condition` and `cell_line` NULL on every one, so a search

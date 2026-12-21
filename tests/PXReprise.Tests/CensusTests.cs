@@ -2,6 +2,7 @@ using System.Net;
 using System.Text.Json;
 using PXReprise.Census;
 using PXReprise.Cli;
+using PXReprise.Fetch;
 using UsefulProteomicsDatabases;
 
 namespace PXReprise.Tests;
@@ -142,7 +143,7 @@ public class CensusTests
         Assert.That(tsv.Single(l => l.StartsWith("PXD000100")), Does.Contain("insulin resistance;type 2 diabetes"));   // sorted, so the row is stable
         var prov = JsonDocument.Parse(File.ReadAllText(Path.Combine(outDir, "provenance.json"))).RootElement;
         Assert.That(prov.GetProperty("inputs")[0].GetProperty("sha256").GetString(), Has.Length.EqualTo(64));
-        Assert.That(prov.GetProperty("tools").GetProperty("mzlib").GetString(), Does.StartWith("1.0.598"));
+        Assert.That(prov.GetProperty("tools").GetProperty("mzlib").GetString(), Does.StartWith("1.0.602"));
     }
 
     [Test]
@@ -296,10 +297,11 @@ public class CensusTests
     public async Task AQuestionNamingAnUnknownProfileIsAUsageError()
     {
         var (s, q, outDir) = Setup();
-        File.WriteAllText(q, File.ReadAllText(q).Replace("tmt-dda@1", "tmt-dda@9"));
+        // A version no profile will ever reach: tmt-dda@9 was this test's unknown profile until it became a real one.
+        File.WriteAllText(q, File.ReadAllText(q).Replace("tmt-dda@1", "tmt-dda@999"));
         var (exit, data) = await Run(s, "census", q, "--profiles", TestSupport.ProfilesDir, "--out", outDir);
         Assert.That(exit, Is.EqualTo(Envelope.ExitUsage));
-        Assert.That(data.GetProperty("error").GetProperty("message").GetString(), Does.Contain("tmt-dda@9"));
+        Assert.That(data.GetProperty("error").GetProperty("message").GetString(), Does.Contain("tmt-dda@999"));
         Assert.That(s.Calls, Is.Empty, "no PRIDE call is made before the question is known to be valid");
     }
 
@@ -309,7 +311,7 @@ public class CensusTests
         var (exit, data) = await Run(new FakeSearch(), "version");
         Assert.That(exit, Is.EqualTo(0));
         Assert.That(data.GetProperty("verbs").EnumerateArray().Select(v => v.GetString()), Is.EqualTo(Program.Verbs));
-        Assert.That(data.GetProperty("tools").GetProperty("mzlib").GetString(), Does.StartWith("1.0.598"));
+        Assert.That(data.GetProperty("tools").GetProperty("mzlib").GetString(), Does.StartWith("1.0.602"));
     }
 
     [TestCase(new string[0], "a verb is required")]
@@ -335,6 +337,35 @@ public class CensusTests
             Assert.That(Envelope.IsUnavailable(new MzLibUtil.MzLibException("contract")), Is.False);
         });
     }
+
+    /// <summary>mzLib marks a failure it gave up retrying as transient (ServiceFailure.IsTransient). MassIVE's FTP client
+    /// throws a status-less HttpRequestException with no inner exception for a dropped transfer or a 4xx reply, which
+    /// reads as available by its shape alone, so without the mark a MassIVE outage would settle a deposit.</summary>
+    [Test]
+    public void AFailureMzLibMarkedTransientIsUnavailableWhateverItsShape()
+    {
+        var ftp = new HttpRequestException("MassIVE's FTP server answered 421 for 'raw/x.raw'");
+        Assert.That(Envelope.IsUnavailable(ftp), Is.False, "by its shape alone it reads as available");
+        // mzLib's retry loop leaves this mark (ServiceFailure.MarkTransient is internal to mzLib); the precondition fails
+        // loudly if mzLib ever renames the key, rather than this test passing for the wrong reason.
+        ftp.Data["ServiceFailure.Transient"] = true;
+        Assert.That(UsefulProteomicsDatabases.ServiceFailure.IsTransient(ftp), Is.True, "precondition: mzLib reads the mark");
+        Assert.Multiple(() =>
+        {
+            Assert.That(Envelope.IsUnavailable(ftp), Is.True);
+            Assert.That(FetchStage.IsTransient(ftp), Is.True, "the fetch's retry rule reads the same mark");
+        });
+    }
+
+    [TestCase("MassIVE", "MassIVE")]
+    [TestCase(" iProX ", "iProX")]
+    [TestCase(null, null)]
+    public void ProteomeXchangeNamesTheHostingRepository(string? attribute, string? expected) =>
+        Assert.That(ProteomeXchangeRecord.HostingRepository(FakeSearch.PxXml("PXD057243", attribute)), Is.EqualTo(expected));
+
+    [Test]
+    public void ProteomeXchangeXmlThatDoesNotParseNamesNoHost() =>
+        Assert.That(ProteomeXchangeRecord.HostingRepository("<DatasetSummary hostingRepository=\"MassIVE\""), Is.Null);
 
     [Test, Category("ExternalService")]
     public async Task LivePrideSearchReturnsProjects() =>

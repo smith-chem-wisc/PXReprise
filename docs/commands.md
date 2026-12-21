@@ -113,7 +113,7 @@ Reads each deposit's protease, cysteine alkylation and label, without downloadin
 
 ```
 pxreprise batch run    question.toml --machine my-machine.toml
-pxreprise batch status question.toml
+pxreprise batch status question.toml [--machine my-machine.toml]
 pxreprise batch stop   question.toml
 pxreprise batch retry  question.toml PXD000000 --reason "why"
 pxreprise batch research question.toml PXD000000 --reason "why" [--profile label-free-dda@14]
@@ -122,8 +122,12 @@ pxreprise batch restrictions question.toml [--manifest copy.yaml] [--write]
 
 - `run` works through the queue, one deposit at a time, until the queue is done, the disk is full, or it is stopped.
   Run it again at any time: deposits already settled are skipped, and it carries on where it stopped. Each downloaded
-  file is logged as it finishes, and each retry with its error.
+  file is logged as it finishes, and each retry with its error. A machine file whose `datarepo` is from another
+  PXReprise release than the engine stops it at its start, before any deposit, with both versions named: one release
+  holds both programs, under one version.
 - `status` counts the deposits by status (see [Reading the results](results.md)) and shows whether a batch is running.
+  With `--machine` it also makes the start's datarepo check, and refuses as the start would, so a new install can be
+  checked before a running batch is stopped.
 - `stop` asks a running batch to start no new search, finish the searches under way, then exit. Meanwhile it keeps
   downloading the next deposits; the next `run` checks those files instead of downloading them again, and searches
   them first. A download still under way when the last search ends is cut and taken up again by the next `run`.
@@ -157,6 +161,7 @@ Only one batch runs per question at a time; a second `run` is refused while the 
 ```
 pxreprise library list   --machine my-machine.toml
 pxreprise library repair mouse --machine my-machine.toml --reason "why" [--databases a.xml,b.xml]
+pxreprise library dia human --machine my-machine.toml --databases a.xml,b.xml --out <folder> [--version N] [--dissociation HCD]
 ```
 
 - `list` shows each organism's current spectral library: its version, how many spectra it holds, and how many versions
@@ -169,6 +174,23 @@ pxreprise library repair mouse --machine my-machine.toml --reason "why" [--datab
   out whenever a search adds to a library, so only a library from an earlier version can need this. With `--databases`
   (since 0.4.32) it also cleans the library against the organism's target databases, as every new version now is
   ([Spectral libraries](concepts.md#profiles)). Run it while no batch is running.
+- `dia` builds the targets of a DIA search's library from a chain and the searches that built it. It reads the chain
+  and its searches and never writes them, so it can run while a batch runs. It writes
+  `<chain>.v<NNN>.dia-targets.msl` in `--out`, and beside it a `.msl.json` record that holds every step, inline:
+  - **the searches:** every version a search wrote or updated, in order, less the deposits a repair took out, each read
+    from the folder it ran in (where that is gone, the later search, marked in the record);
+  - **the contaminant library:** the searches' contaminant identifications at 1%, the best per precursor (MetaMorpheus
+    writes none into its libraries);
+  - **the swap to iRT:** Prosit 2025 on [Koina](https://koina.wilhelmlab.org), and Chronologer for unmodified peptides
+    of 31 to 50 residues;
+  - **the replay:** each run's 1% identifications put its measured times on iRT, each run once (known by its raw
+    file's sha256);
+  - **the accessions:** from the identifications, then, for a target still without one, from `--databases`.
+
+  It makes no decoys yet. The decoy recipe waits for one that passes dia's entrapment benchmark, so `dia@1` cannot
+  search these targets until then. `--version` builds an earlier version, and `--dissociation` names the spectra's
+  fragmentation type (HCD unless named). A path holding "contaminant" or "crap" is refused, and an existing library is
+  never written over.
 
 ### `worker`
 
@@ -176,10 +198,40 @@ Since 0.4.26, a second machine can run the probes for the batch, while this one 
 The two share one folder. The machine that delivers names it in its machine file's `[workers]` table, the probing
 machine in its `[worker]` table (see `machines/example.toml`).
 
+A worker with `role = "search"` in its `[worker]` table ([decision 0115](decisions/0115-a-search-worker-reads-a-frozen-library.md))
+searches whole the deposits assigned to it in `search\assigned.tsv` instead. For each one it reads
+`search\assignments\<accession>\facts.json`, fetches the deposit from PRIDE, runs the full QC and the search the delivering
+machine runs, reading the library set the release names and writing no library, then hands the search back in
+`search\out\<accession>\` without raw files. It starts only when `control\current.toml` names a database set and a
+library set (`worker release --database-set`, `--library-set`) and its own copies match them. It never ingests,
+publishes, runs the differential stage or builds a library.
+
+The delivering machine leaves it deposits when `[workers] search_window` is above 0 (the default, 0, leaves it none):
+
+- **What it is assigned:** a deposit that passed its probe, on either machine, while fewer than `search_window` are out.
+  The delivering machine writes `facts.json`, then the deposit's row in `assigned.tsv`, and fetches nothing more of it.
+- **What stays on the delivering machine:** a deposit under a DIA profile, one whose raw files beyond the probe's are there
+  already, every deposit while the worker is quiet or the share's release is not the delivering machine's build, and
+  every deposit while STOP drains.
+- **Taken back:** every assigned deposit when the worker's heartbeat is older than `search_quiet_hours` (2) or says it
+  stopped, and one assigned longer ago than `search_assignment_hours` (72). It is fetched and searched here with no second
+  probe. One whose time ran out is not assigned again.
+- **Taken in:** a finished search in `search\out\` is checked (every file by its SHA-256, the build, question, database set,
+  MetaMorpheus and raw files), moved into the deposit's folder, and finished like one run here: the library chain's next
+  version from its PSMs, the QC payload, the differential stage, delivery. Its `provenance.json` names this machine's files,
+  with the worker's paths under `worker`; the worker's own record is kept in `00_worker/search_provenance.json`.
+- **Not used:** a damaged package, or one from another release, is set aside (`<accession>.rejected-<time>`) and the deposit
+  assigned again, three times at most. A search this machine cannot use, because it ran on files that are not here, is set
+  aside and the deposit searched here.
+- **Layout the worker needs:** its `database_dir` and its `run_root` under its `work_root`, at the delivering machine's
+  relative paths, so that a path below the work root names the same file on both machines.
+- While only assigned deposits are left, the batch waits for them.
+
 ```
 pxreprise worker sums    <folder>
 pxreprise worker check   <folder> [--sums SHA256SUMS]
-pxreprise worker release <share> --reason "why" [--metamorpheus NAME] [--dotnet NAME] [--database-set NAME]
+pxreprise worker release <share> --reason "why" [--metamorpheus NAME] [--dotnet NAME] [--database-set NAME] [--library-set NAME]
+pxreprise worker libraries <share> --machine m.toml --reason "why"
 ```
 
 - `sums` writes `SHA256SUMS` for every file in a folder: a database set under the share's `db\`, or a software folder.
@@ -188,6 +240,11 @@ pxreprise worker release <share> --reason "why" [--metamorpheus NAME] [--dotnet 
 - `release` publishes the build that runs it to the probing machine. It copies itself into the share's `software\`,
   writes `control\current.toml` with the next generation, and adds a line to `control\releases.tsv`. A value you leave
   out keeps the current release's. Run it with the new build each time the delivering machine changes version.
+- `libraries` freezes this machine's spectral library chains for a machine that runs whole searches
+  ([decision 0115](decisions/0115-a-search-worker-reads-a-frozen-library.md)). It copies each chain's current version, with a
+  registry of only those, into the share's `libraries\<time>\`, with `set.json` (why, when, the chains) and `SHA256SUMS`.
+  `release --library-set <time>` then names it. Name a library set only once every machine on the share runs a build that
+  knows `library_set`: an older build refuses a `current.toml` key it does not know.
 
 **How the two machines work together:**
 
@@ -231,10 +288,12 @@ For testing a stage by hand. The batch runs all of these for you.
 
 | Command | Does |
 |---|---|
-| `pxreprise fetch PXD012345 --out folder --machine m.toml` | Downloads one deposit's raw files, verified. `--pick` (`all`, `probe_spread`, `median_size` or `first_by_name`), `--max-files`, `--max-file-mb`, `--parallel` and `--attempts` adjust it. |
+| `pxreprise fetch PXD012345 --out folder --machine m.toml` | Downloads one deposit's raw files, verified. `--pick` (`all`, `probe_spread`, `median_size` or `first_by_name`), `--max-files`, `--max-file-mb`, `--parallel` and `--attempts` adjust it. `--include` and `--exclude` choose the files to download as a question's `include_files` and `exclude_files` do (case-insensitive regular expressions on the file name); files left out are never downloaded, and the fetch provenance records the selection. `--repository massive` fetches a deposit MassIVE hosts (a PXD or its MSV), into the same folders and records: its single-file Thermo `.raw` runs only, each checked by size, since MassIVE gives no checksum; a raw file name in two of its folders refuses the deposit. The default is `pride`. |
 | `pxreprise qc --spectra folder --out folder --profile label-free-dda-uniprot@1 --machine m.toml` | Checks raw files against the profile's quality gates. |
-| `pxreprise search --spectra folder --qc folder --out folder --organism human --profile label-free-dda@2 --machine m.toml` | Runs the MetaMorpheus search on checked files. It takes only a profile with fixed chemistry: one that reads each deposit's chemistry, such as `label-free-dda-uniprot@1`, runs through `batch run`, which reads it first. With a profile that takes a design (`[quant] design = "sdrf"`), `--design PXD012345.sdrf.tsv` gives the SDRF to use, and `--condition-columns` the factor columns its condition is built from when it has several. `--enriched phospho,GG` names the PTM classes the deposit enriches (`phospho`, `acetylK`, `succinylK`, `GG`), as the batch reads them: their library spectra go to class chains, and a profile with `engine.enriched_variable` (`tmt-dda@3`) searches them as variable modifications. |
+| `pxreprise search --spectra folder --qc folder --out folder --organism human --profile label-free-dda@2 --machine m.toml` | Runs the MetaMorpheus search on checked files. It takes only a profile with fixed chemistry: one that reads each deposit's chemistry, such as `label-free-dda-uniprot@1`, runs through `batch run`, which reads it first. With a profile that takes a design (`[quant] design = "sdrf"`), `--design PXD012345.sdrf.tsv` gives the SDRF to use, and `--condition-columns` the factor columns its condition is built from when it has several. `--enriched phospho,GG` names the PTM classes the deposit enriches (`phospho`, `acetylK`, `succinylK`, `GG`), as the batch reads them: their library spectra go to class chains, and a profile with `engine.enriched_variable` (`tmt-dda@3`) searches them as variable modifications. `--probe-offsets offsets.json` gives a probe's measured precursor offsets (`{"run": 9.4}`, in ppm, the shape of a batch state entry's `probe_precursor_offsets_ppm`), so a profile whose window comes from the probe (`precursor_window = "probe"`, the ion-trap profiles) gets the window the batch would give it; without it, MetaMorpheus's own windows apply. A DIA profile (`dia@1`, [decision 0072](decisions/0072-dia-search-mode.md)) needs `--dia-library library.msl`, the prepared spectral library it searches; a path holding "contaminant" or "crap" is refused, since MetaMorpheus would flag it as a contaminant database. `--library read` searches as a search worker does ([decision 0115](decisions/0115-a-search-worker-reads-a-frozen-library.md)): it reads the organism's spectral library chain at its current version and writes no new version, here or in `spectral_library_remote`. |
 | `pxreprise qc-payload <search folder> <qc folder> <out folder> --accession PXD012345` | Builds the QC report from a finished search. |
+| `pxreprise differential --search <04_search folder> --out <06_differential folder>` | The differential abundance of a finished search: mzLib's analysis (QuantProject's `DEF-DIFF v1`) of every pair of the design's conditions. Each stratum (GR-5: an SDRF column named `organism part`, `cell type`, `preparation`, `fraction type`, `subcellular fraction` or `cellular component` whose values differ among the samples) is analysed on its own, and is never part of the condition; `--strata "characteristics[organism part],plex"` names them instead, as a question's `[exceptions]` `strata` does, and `--strata none` analyses every sample together. It runs on the tables the search wrote, so it also works on a search delivered before this version. A label-free search gets one analysis per match-between-runs basis (`msms_only`, and `mbr_kept` when the search transferred values); a TMT search gets one on the PSMs MetaMorpheus quantified. Each writes `DifferentialResults.tsv`, `DifferentialResults.metadata.json`, `DifferentialDecisions.tsv`, `StatisticalReport.md` and `DifferentialAssumptions.md`. Samples whose condition is `not available`, and files that lost every transfer, are listed in its `provenance.json`. A search it cannot analyse (one condition, no replicates, a design the runner refuses) is recorded there, not an error. `--sdrf corrected.sdrf.tsv` gives a TMT search a corrected SDRF: one that marks a pooled standard `pooled`, or (unreleased) one that regroups a search designed with one plex per file into the deposit's plexes of fractions. It must name exactly the search's files and channels; every other column (plex, sample name, condition, replicates, fraction, `Sample Type`) may change, and `provenance.json` records which did, in how many channels, and the plexes before and after. The conditions are built from the search's condition columns when the search had a curated design and the corrected SDRF has them all; otherwise, and always for a search the engine's default designed (`factor value[group]` = `all`), from the corrected SDRF's own factor value columns. `corrected_sdrf.condition_columns_from` says which. The individuals then come from its `characteristics[individual]`. `--threads N` limits the threads. The batch runs this as stage `06_differential` after each search, unless the machine file says `differential = false`. |
+| `pxreprise labels <deposit folder>... [--decisions decisions.tsv] [--out folder]` | Labels a searched deposit for ptmQtl (decision 0094), from what its folder records; it reads no spectra. Each run's sample type is `whole_proteome`, `ptm_capture`, `protein_pulldown` or `unknown`, from the screen's reading of the record's text checked against the probe search's phospho, GG and acetyl-K shares. The search's cysteine chemistry is `matches`, `mismatch` or `unknown`, from the reagent named, what the search assumed on C and the share of its 1% target peptides that contain C. Each label carries its sources, its evidence and a reason; where the text and the data disagree it is `unknown`. `--decisions` gives a person's decisions, a TSV with the columns `dataset`, `run` (a run, or `*` for every run), `label` (`sample_type` or `cysteine`), `value`, `target`, `by`, `date` and `reason`; they outrank the text and the data. Writes `labels.json` (schema `pxreprise-labels/1`) and its `provenance.json` to `07_labels` in the deposit's folder, or to `--out` (one folder per dataset when several deposits are given). With several deposits, one that has no search yet is listed under `failed`. The batch does not run it yet. |
 
 ## Information
 

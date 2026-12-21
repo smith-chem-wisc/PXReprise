@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using Readers;
 using UsefulProteomicsDatabases;
 
 namespace PXReprise.Discovery;
@@ -41,6 +42,30 @@ public sealed record Acquisition(
     string? EnrichmentEvidence = null)
 {
     public int MsFileCount => MsFiles.Values.Sum();
+}
+
+/// <summary>
+/// What a repository says about a deposit, in the words the screen reads (<see cref="AcquisitionClassifier.Classify(DepositWords)"/>).
+/// The names are PRIDE's, which the screen was written against; another repository fills what it has. A field it does not
+/// give is empty, never guessed, so it decides nothing.
+/// </summary>
+public sealed record DepositWords(
+    string Title, string ProjectDescription, string SampleProcessingProtocol, string DataProcessingProtocol,
+    IReadOnlyList<string> Keywords, IReadOnlyList<string> ExperimentTypes, IReadOnlyList<string> QuantificationMethods,
+    IReadOnlyList<string> ProjectTags, IReadOnlyList<string> Instruments, IReadOnlyList<string> ProjectFileNames)
+{
+    /// <summary>PRIDE's search-index hit, field for field.</summary>
+    public static DepositWords From(PrideProjectSearchResult r) => new(r.Title, r.ProjectDescription, r.SampleProcessingProtocol,
+        r.DataProcessingProtocol, r.Keywords, r.ExperimentTypes, r.QuantificationMethods, r.ProjectTags, r.Instruments, r.ProjectFileNames);
+
+    /// <summary>MassIVE's dataset record: its title, summary, keywords and instrument models, and the file names its
+    /// listing gives. It has no protocols, quantification methods, experiment types or tags, so those are empty.</summary>
+    public static DepositWords From(MassiveDataset d, IEnumerable<string> fileNames) => new(d.Title ?? "", d.Summary ?? "", "", "",
+        d.Keywords ?? [], [], [], [], (d.Instruments ?? []).Select(InstrumentModel).Where(m => m.Length > 0).ToList(), fileNames.ToList());
+
+    /// <summary>A PROXI instrument term's model: its name, or for the generic "instrument model" term (MS:1000031), which
+    /// MassIVE keeps only when it names one, its value. mzLib's <c>CvParam</c> never holds a null name or value.</summary>
+    internal static string InstrumentModel(MzLibUtil.CvParam term) => term.Accession == "MS:1000031" ? term.Value : term.Name;
 }
 
 /// <summary>
@@ -147,6 +172,41 @@ public static class AcquisitionClassifier
         ("affinity_purification", new(@"affinity (purif|enrich|capture)|pull-?down|gfp-?trap|streptavidin|\bflag\b|" + AntiTagResin, Opt)),
     };
 
+    /// <summary>The column in which an SDRF says what each sample was enriched for.</summary>
+    public const string SdrfEnrichmentColumn = "characteristics[enrichment process]";
+
+    // How an SDRF cell words a PTM enrichment ("enrichment of phosphorylated protein"), read before the prose patterns above.
+    private static readonly (string Kind, Regex Pattern)[] SdrfEnrichmentKinds =
+    {
+        ("phospho", new("phosphorylated|phosphopeptide", Opt)),
+        ("ubiquitin_GG", new("ubiquitin|k-?(epsilon|\u03B5)-?gg", Opt)),
+        ("acetyl", new("\\bacetylated", Opt)),
+        ("succinyl", new("succinylated", Opt)),
+        ("glyco", new("glycosylated|glycopeptide", Opt)),
+    };
+
+    /// <summary>
+    /// What <paramref name="doc"/> says its samples were enriched for, in the screen's vocabulary, with the cell that says it:
+    /// "none" for "no enrichment", "other" for an enrichment of no named kind (isolated granules). Null when the sheet does not
+    /// decide for the whole search: it has no such column, a row leaves it empty or not available, or two rows name two kinds.
+    /// </summary>
+    internal static (string Kind, string Evidence)? EnrichmentStated(SdrfDocument doc)
+    {
+        (string Kind, string Evidence)? stated = null;
+        foreach (var row in doc.Results)
+        {
+            string cell = row[SdrfEnrichmentColumn]?.Trim() ?? "";
+            string words = ChemistryDetector.Field(cell, "NT") ?? cell;
+            if (words.Length == 0 || words.StartsWith("not a", StringComparison.OrdinalIgnoreCase)) return null;
+            string kind = words.Equals("no enrichment", StringComparison.OrdinalIgnoreCase) || words.Equals("none", StringComparison.OrdinalIgnoreCase) ? "none"
+                : SdrfEnrichmentKinds.Concat(EnrichmentKinds).FirstOrDefault(k => k.Pattern.IsMatch(words)).Kind
+                  ?? (words.Contains("biotinylated", StringComparison.OrdinalIgnoreCase) ? "affinity_purification" : "other");
+            if (stated is { } s && s.Kind != kind) return null;
+            stated ??= (kind, words);
+        }
+        return stated;
+    }
+
     private static readonly Regex OrbitrapOnly = new("Q Exactive|Exploris", Opt);
     private static readonly Regex Hybrid = new("Velos|Elite|Fusion|Lumos|Eclipse|Orbitrap XL|Orbitrap Tribrid|Orbitrap", Opt);
     private static readonly Regex Thermo = new("Q Exactive|Orbitrap|Exploris|Fusion|Lumos|Eclipse|LTQ|Velos|Elite", Opt);
@@ -154,11 +214,18 @@ public static class AcquisitionClassifier
     private static readonly string[] MsExtensions = { ".raw", ".d.zip", ".d.tar", ".wiff", ".mzml", ".mgf", ".tdf", ".d" };
 
     /// <summary>Every free-text field PRIDE gives for a project (the protocols alone miss labelling, aging S46).</summary>
-    public static string Text(PrideProjectSearchResult r) => string.Join(" ", new[]
+    public static string Text(PrideProjectSearchResult r) => Text(DepositWords.From(r));
+
+    /// <summary>Every free-text field a repository gives for a deposit, in the order PRIDE's were always joined.</summary>
+    public static string Text(DepositWords r) => string.Join(" ", new[]
         { r.Title, r.ProjectDescription, r.SampleProcessingProtocol, r.DataProcessingProtocol }
         .Concat(r.Keywords).Concat(r.ExperimentTypes).Concat(r.QuantificationMethods));
 
-    public static Acquisition Classify(PrideProjectSearchResult r)
+    public static Acquisition Classify(PrideProjectSearchResult r) => Classify(DepositWords.From(r));
+
+    /// <summary>The screen over a repository's words: PRIDE's (<see cref="DepositWords.From(PrideProjectSearchResult)"/>)
+    /// or another repository's. A field the repository does not give is empty and decides nothing.</summary>
+    public static Acquisition Classify(DepositWords r)
     {
         string text = Text(r);
         var dia = Dia.Match(text);

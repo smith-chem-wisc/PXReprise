@@ -26,7 +26,9 @@ public sealed record SearchRequest(
     Discovery.DepositChemistry? Chemistry = null,   // G19: required by a profile with [engine] chemistry = "deposit"
     IReadOnlyDictionary<string, double>? ProbePrecursorOffsets = null,   // [engine] precursor_window = "probe": each probe run's offset, ppm
     IReadOnlyList<string>? LibraryRouteClasses = null,   // v0.4.38: PTM classes the deposit enriches; their spectra go to class chains (LibraryRouting)
-    IReadOnlyCollection<string>? LibraryChainsOff = null);   // v0.4.45: library chains the batch switched off (G46); the others stay on
+    IReadOnlyCollection<string>? LibraryChainsOff = null,   // v0.4.45: library chains the batch switched off (G46); the others stay on
+    string? DiaLibrary = null,   // decision 0072: the prepared .msl a DIA profile searches (search --dia-library); refused for DDA
+    bool LibraryReadOnly = false);   // decision 0115: read the chain's current version and never write one (search --library read)
 
 public sealed record SearchOutcome(bool Success, int ExitCode, bool TimedOut, int? Psms1Pct, IReadOnlyList<string> Flags, string ProvenanceFile);
 
@@ -34,6 +36,8 @@ public sealed record SearchOutcome(bool Success, int ExitCode, bool TimedOut, in
 /// One dataset's MetaMorpheus search under a profile: the QC gate, the pinned engine's default task files edited with
 /// only the profile's settings, one CMD process, the success checks, the derived measurements and an
 /// <c>aging-provenance/3</c> record. It reproduces aging's search_mm.py; the pieces are proven against the aging corpus.
+/// A profile whose task is MetaMorpheus's DiaLibrarySearch takes the DIA mode (decision 0072, <see cref="DiaSearch"/>): one
+/// spectral library as a further database, the DIA task's own tables, and none of DDA's.
 /// </summary>
 public static class SearchStage
 {
@@ -134,6 +138,11 @@ public static class SearchStage
             throw new UsageException($"{p.Key} names contaminant exclusions {p.ListPath(p.ContaminantExclude)}, which is missing");
         if (!p.Databases.TryGetValue(r.Organism, out var db))
             throw new UsageException($"{p.Key} has no database for '{r.Organism}' (has: {string.Join(", ", p.Databases.Keys)})");
+        // Decision 0072: a DIA profile searches one spectral library, given with the search; a DDA profile takes none.
+        bool dia = DiaSearch.IsDia(p);
+        if (!dia && r.DiaLibrary is not null)
+            throw new UsageException($"--dia-library is for a profile whose task is {DiaSearch.TaskType}, and {p.Key} is not one");
+        string? diaLibrary = dia ? DiaSearch.CheckLibrary(p, r.DiaLibrary) : null;
         Directory.CreateDirectory(outDir);
 
         var (proteome, retrieval) = await ProteomeCache.ResolveAsync(db, m.DatabaseDir, ct).ConfigureAwait(false);
@@ -154,6 +163,7 @@ public static class SearchStage
         if (missing.Count > 0) throw new UsageException($"--exclude names {string.Join(", ", missing)}, which are not in {r.SpectraDir}");
         files = files.Where(f => !r.ExcludeFiles.Contains(Path.GetFileName(f))).ToList();
         if (files.Count == 0) throw new UsageException("every file is excluded");
+        if (dia) DiaSearch.RefuseDuplicateRunNames(files);   // one spectra folder, but a case-sensitive one can hold A.raw and a.raw
         foreach (string x in r.ExcludeFiles) standIns.Remove(x);
         var toCalibrate = files.Where(f => !standIns.ContainsKey(Path.GetFileName(f))).ToList();
         var failed = files.Where(f => qc[Path.GetFileName(f)]?["pass"]?.GetValue<bool>() != true).Select(Path.GetFileName).ToList();
@@ -214,7 +224,10 @@ public static class SearchStage
         if (p.GptmdExtraMods.Count > 0) search["gptmd_extra_mods"] = new JsonArray(p.GptmdExtraMods.Select(x => (JsonNode?)x).ToArray());
         if (p.GptmdFilters is { Count: > 0 } gf) search["gptmd_filters"] = new JsonArray(gf.Select(x => (JsonNode?)x).ToArray());
         if (p.GptmdDropMods is { Count: > 0 } gd) search["gptmd_drop_mods"] = new JsonArray(gd.Select(x => (JsonNode?)x).ToArray());
+        if (p.ProteaseMods is { Count: > 0 } pmods)
+            search["protease_mods"] = new JsonObject(pmods.Select(kv => KeyValuePair.Create(kv.Key, (JsonNode?)new JsonArray(kv.Value.Select(x => (JsonNode?)x).ToArray()))));
         if (r.ExcludeFiles.Count > 0) search["exclude_files"] = new JsonArray(r.ExcludeFiles.Select(x => (JsonNode?)x).ToArray());
+        if (diaLibrary is not null) search["dia_library"] = diaLibrary;
         string paramsFile = Path.Combine(outDir, "params.json");
         File.WriteAllText(paramsFile, new JsonObject
         {
@@ -275,8 +288,27 @@ public static class SearchStage
         // isobaric kit has a chain of its own, which starts blank (the maintainer, 2026-10-29).
         // 2026-11-11: with the machine's spectral_library_remote, the chain is fetched from the cloud first and the new version
         // is claimed there (LibraryCloud); a chain another machine moved meanwhile is merged, not refused.
-        using var libraryCloud = p.SpectralLibrary && r.UseLibrary ? LibraryCloud.Open(m.SpectralLibraryRemote) : null;
-        LibraryPlan? lib = p.SpectralLibrary && r.UseLibrary ? SpectralLibrary.Plan(m.SpectralLibraryRoot, r.Organism, kit, libraryCloud) : null;
+        // 2026-11-24: one chain per fragmentation type, as QC called the files (SpectralLibrary.FragmentationKey). Files that
+        // disagree get none. Neither does low-resolution MS2: MetaMorpheus's library mode matches every fragment charge
+        // (v0.4.34, below), so it can neither write nor update a library.
+        var libFragmentation = SpectralLibrary.FragmentationKey(files.Select(f => qc[Path.GetFileName(f)]?["fragmentation"]));
+        bool libraryWanted = p.SpectralLibrary && r.UseLibrary;
+        if (libraryWanted && libFragmentation.Key is null)
+        {
+            prov.Note($"spectral library OFF for this search: a library holds one fragmentation type, and {libFragmentation.Description}");
+            libraryWanted = false;
+        }
+        else if (libraryWanted && libFragmentation.LowRes && !p.IonTrapLibrary)
+        {
+            prov.Note($"spectral library OFF for this search: its MS2 is {libFragmentation.Description}, and MetaMorpheus's library mode matches every fragment charge, which at the low-res tolerance scores decoys as targets (TMT trial, PXD034564: 0 PSMs with it)");
+            libraryWanted = false;
+        }
+        // Decision 0092 (engine.ion_trap_library): low-resolution MS2 reads its own chain (lowcid, ithcd) with neither switch
+        // set, and LibraryFromPsms builds the next version from this search's PSMs after it, by MetaMorpheus's own rule.
+        bool ionTrapLibrary = libraryWanted && libFragmentation.LowRes && p.IonTrapLibrary;
+        // Decision 0115: a read-only search (a search worker's) never opens the shared remote, which it could write to.
+        using var libraryCloud = libraryWanted && !r.LibraryReadOnly ? LibraryCloud.Open(m.SpectralLibraryRemote) : null;
+        LibraryPlan? lib = libraryWanted ? SpectralLibrary.Plan(m.SpectralLibraryRoot, r.Organism, kit, libraryCloud, libFragmentation.Key) : null;
         if (p.SpectralLibrary && !r.UseLibrary)
             prov.Note("spectral library switched OFF for this search by the batch (a previous update-mode search failed)");
         // v0.4.45 (PXD025746, 2026-11-11): only the chain an earlier failed update-mode search read is off. Its iodoTMT search
@@ -287,10 +319,19 @@ public static class SearchStage
             prov.Note($"spectral library {lib.Organism} switched OFF for this search by the batch (a previous update-mode search of that chain failed)");
             lib = null;
         }
+        // Decision 0115: a read-only search reads the chain's current version with neither switch set, and nothing is built or
+        // registered after it; the controller builds the next version from its PSMs. A chain with no version has nothing to read.
+        if (lib is not null && r.LibraryReadOnly && lib.LibraryIn is null)
+        {
+            prov.Note($"spectral library {lib.Organism} OFF for this search: it reads its library only (decision 0115), and the chain has no version yet");
+            lib = null;
+        }
+        bool readOnly = lib is not null && r.LibraryReadOnly;
         if (lib is not null)
             prov.Set("spectral_library", new JsonObject
             {
-                ["organism"] = lib.Organism, ["mode"] = lib.Mode, ["library_in"] = lib.LibraryIn,
+                ["organism"] = lib.Organism, ["fragmentation"] = libFragmentation.Description, ["mode"] = readOnly ? "read" : lib.Mode,
+                ["metamorpheus_mode"] = ionTrapLibrary || readOnly ? "read" : lib.Mode, ["library_in"] = lib.LibraryIn,
                 ["parent_version"] = lib.ParentVersion, ["registry"] = SpectralLibrary.RegistryPath(lib.Root),
                 ["remote"] = libraryCloud?.Remote.Location,
                 ["route_classes"] = new JsonArray((r.LibraryRouteClasses ?? Array.Empty<string>()).Select(c => (JsonNode)c).ToArray()),
@@ -305,28 +346,19 @@ public static class SearchStage
         if (chem?.Park is { } park) throw new SearchSetupException($"the deposit's chemistry cannot be searched as read ({park})");
         int? window = PrecursorWindow(p, r.ProbePrecursorOffsets, prov);
         var artifacts = ArtifactMods(p, chem);
-        var gptmdMods = p.GptmdExtraMods.Concat(artifacts.Select(a => a.ModId)).Distinct(StringComparer.Ordinal).ToList();
-        var settings = new TaskSettings(m.MaxThreads, p.MatchBetweenRuns, gptmdMods, SpectralLibraryMode: lib?.Mode,
+        var remnants = ProteaseMods(p, chem);
+        var gptmdMods = p.GptmdExtraMods.Concat(artifacts.Select(a => a.ModId)).Concat(remnants.Select(m => m.ModId))
+            .Distinct(StringComparer.Ordinal).ToList();
+        string? inputSdrf = InputSdrfFor(p, design, prov);
+        var settings = new TaskSettings(m.MaxThreads, p.MatchBetweenRuns, gptmdMods, SpectralLibraryMode: lib is null ? null : ionTrapLibrary || readOnly ? "read" : lib.Mode,
             Protease: chem is { ProteasePerFile: null } ? chem.Protease.Value : null,
             FixedCysMods: chem?.CysMods.Where(c => c.Fixed).Select(c => c.MetaMorpheusId!).ToList(),
             VariableCysMods: chem?.CysMods.Where(c => !c.Fixed).Select(c => c.MetaMorpheusId!).ToList(),
             // v0.4.43: PRIDE's accession, never a split search's key (PXD027754-mouse is no ProteomeXchange accession).
             WriteSdrf: p.WriteSdrf, ProteomeXchangeAccession: p.WriteSdrf && r.Accession is { } px ? Config.SearchKey.Accession(px) : null,
             PrecursorMassTolerance: window is { } w ? $"±{w}.0000 PPM" : null, QuantifyPpmTol: window,
-            GptmdFilters: p.GptmdFilters, MultiplexKit: kit, GptmdDropMods: p.GptmdDropMods);
-        // v0.4.40 (G66): the classes the deposit enriches, the ones its library spectra are routed by, variable in every task.
-        if (p.EnrichedVariable && r.LibraryRouteClasses is { Count: > 0 } enrichedClasses)
-        {
-            var enrichedMods = LibraryRouting.VariableModsFor(enrichedClasses);
-            settings = settings with { EnrichedVariableMods = enrichedMods, MaxModsForPeptide = Profile.EnrichedMaxModsForPeptide };
-            prov.Set("enriched_variable", new JsonObject
-            {
-                ["classes"] = new JsonArray(enrichedClasses.Select(c => (JsonNode)c).ToArray()),
-                ["variable_mods"] = new JsonArray(enrichedMods.Select(m => (JsonNode)m).ToArray()),
-                ["max_mods_for_peptide"] = Profile.EnrichedMaxModsForPeptide,
-            });
-            prov.Note($"enriched for {string.Join(", ", enrichedClasses)}: {string.Join("; ", enrichedMods.Select(x => x.Replace("\t", " / ")))} variable in every task, MaxModsForPeptide {Profile.EnrichedMaxModsForPeptide}");
-        }
+            GptmdFilters: p.GptmdFilters, MultiplexKit: kit, GptmdDropMods: p.GptmdDropMods, InputSdrfPath: inputSdrf);
+        settings = WithEnrichedVariable(p, r.LibraryRouteClasses, settings, prov);
         if (chem is not null)
         {
             prov.Set("chemistry", Chemistry(chem));
@@ -343,8 +375,9 @@ public static class SearchStage
         // v0.4.34: a search with low-resolution MS2 writes and reads no spectral library. MetaMorpheus's library mode matches
         // every fragment charge (ClassicSearchEngine matchAllCharges, fragmentsCanHaveDifferentCharges), and at the ion trap's
         // ±0.5 Da decoys then score as targets do: the TMT trial's PXD034564 found 0 PSMs at 1% with it, 59,028 without.
-        // The lowres profiles never had one ("ion-trap spectra must never enter the Orbitrap-HCD libraries").
-        if (lib is not null && fragmentation?.Values.Any(c => c.LowRes) == true)
+        // The lowres profiles never had one ("ion-trap spectra must never enter the Orbitrap-HCD libraries"). Decision 0092's
+        // ion-trap chains are read, never written by MetaMorpheus, so they stay on.
+        if (lib is not null && !ionTrapLibrary && fragmentation?.Values.Any(c => c.LowRes) == true)
         {
             prov.Note($"spectral library OFF for this search: {fragmentation.Values.Count(c => c.LowRes)} file(s) have low-resolution MS2, and MetaMorpheus's library mode matches every fragment charge, which at the low-res tolerance scores decoys as targets (TMT trial, PXD034564: 0 PSMs with it)");
             prov.Set("spectral_library", null);
@@ -415,6 +448,19 @@ public static class SearchStage
                 { ["kind"] = a.Artifact.Kind, ["evidence"] = a.Artifact.Evidence, ["gptmd"] = a.ModId }).ToArray()));
             prov.Note($"GPTMD may place {string.Join(" and ", artifacts.Select(a => a.ModId.Replace("\t", " / ")))}: side reaction(s) of the deposit's chemistry ({string.Join(", ", artifacts.Select(a => a.Artifact.Kind))}; ptmQtl PXR-P18/P19)");
         }
+        if (p.ProteaseMods is not null && chem is not null)
+        {
+            prov.Set("protease_mods", new JsonObject
+            {
+                ["proteases"] = new JsonArray(DepositProteases(chem).Select(x => (JsonNode?)x).ToArray()),
+                ["gptmd"] = new JsonArray(remnants.Select(m => (JsonNode?)new JsonObject
+                    { ["mod"] = m.ModId, ["proteases"] = new JsonArray(m.Proteases.Select(x => (JsonNode?)x).ToArray()) }).ToArray()),
+            });
+            prov.Note(remnants.Count == 0
+                ? $"no protease remnant offered to GPTMD: the profile's [protease_mods] names none for {string.Join(", ", DepositProteases(chem))} (D110)"
+                : $"GPTMD may place {string.Join(" and ", remnants.Select(m => m.ModId.Replace("\t", " / ")))}: left by the deposit's protease ({string.Join(", ", remnants.SelectMany(m => m.Proteases).Distinct())}; D110)");
+            if (GgOnACarbamidomethylDeposit(remnants, chem) is { } caution) prov.Note(caution);
+        }
 
         // 2. one invocation for the whole chain
         var (contaminants, panelRecord) = Contaminants(p, m);
@@ -445,6 +491,18 @@ public static class SearchStage
         prov.Input(qcReport);
         foreach (string f in toCalibrate) prov.Input(f);   // a stand-in is recorded where it is searched (JoinCalibrations)
         foreach (string d in dbs) prov.Input(d);
+        // Decision 0072 (dia 026): C labels come only from a protein database MetaMorpheus flags as contaminant by its path;
+        // without one, DiaSearch.Check measures no contamination.
+        bool contaminantsGiven = dbs.Any(DiaSearch.MarksContaminant);
+        if (diaLibrary is not null)
+        {
+            // A -d of its own, after the protein databases: the DIA task finds the one spectral library by its type. The
+            // spectra stay a list of files (Args): MetaMorpheus expands a folder recursively and takes every format in it.
+            dbs.Add(diaLibrary);
+            DiaSearch.RecordLibrary(prov, diaLibrary);
+            // dataRepo PXR-R88 (its 9): the design the design step wrote is listed, though the DIA task reads none.
+            if (File.Exists(designTsv)) prov.Input(designTsv, DiaSearch.DesignRole);
+        }
         string mmDir = Path.Combine(outDir, "mm");
         List<string> Args(IEnumerable<string> taskFiles, IEnumerable<string> spectra)
         {
@@ -539,13 +597,15 @@ public static class SearchStage
 
         // 3. success checks
         string mm = Path.Combine(outDir, "mm");
-        string? sd = Directory.Exists(mm) ? Directory.EnumerateDirectories(mm, "Task*SearchTask").OrderBy(d => d).LastOrDefault() : null;
+        // Decision 0072: each mode reads its own task folder and its own tables; DDA's Task*SearchTask never means a DIA folder.
+        string? sd = dia ? DiaSearch.TaskFolder(mm) : DiaSearch.DdaTaskFolders(mm).OrderBy(d => d).LastOrDefault();
         // An isobaric search writes reporter tables instead of FlashLFQ's (the TMT trial's Task2SearchTask).
-        var keyNames = kit is null
+        var keyNames = dia ? DiaSearch.OutputFiles
+            : kit is null
             ? new[] { "AllPSMs.psmtsv", "AllPeptides.psmtsv", "AllQuantifiedProteinGroups.tsv", "AllQuantifiedPeptides.tsv" }
             : new[] { "AllPSMs.psmtsv", "AllPeptides.psmtsv", "ProteinGroupQuantification.tsv", "PeptideQuantification.tsv" };
         var key = keyNames.ToDictionary(n => n, n => sd is not null && File.Exists(Path.Combine(sd, n)) ? Path.Combine(sd, n) : null);
-        bool ok = run.ExitCode == 0 && key.Values.All(v => v is not null);
+        bool ok = run.ExitCode == 0 && (dia ? DiaSearch.RequiredFiles : keyNames).All(n => key[n] is not null);
         // v0.4.45: a search with calibrated stand-ins logs its calibration run apart; MetaMorpheus's warnings count in both.
         var logFiles = new[] { CalibrationLogName, "metamorpheus.log" }.Select(n => Path.Combine(outDir, n)).Where(File.Exists).ToList();
         string log = string.Concat(logFiles.Select(File.ReadAllText));
@@ -579,6 +639,13 @@ public static class SearchStage
             ok = false;
             prov.Note($"FAILED: the run carries TmtDesign.txt but its reporter quantification did not use it: {tmtWhy}");
         }
+        // Decision 0072: the DIA task's headline, its runs, its contamination and its design check, from its own tables.
+        var diaFlags = new List<string>();
+        if (dia && sd is not null)
+        {
+            (bool diaOk, diaFlags) = DiaSearch.Check(key, files, contaminantsGiven, log, prov);
+            ok &= diaOk;
+        }
         // v0.4.34 (reader fixes R3, R4): what MetaMorpheus 1.1.13 states about its own run. R4: every database a task loaded,
         // and every GPTMD database's parents, must be the bytes this search was given (MetaMorpheus #2898).
         // R3: the identification filter its count lines state, any PEP-not-done sentence (#2919), and the design gaps it
@@ -605,21 +672,26 @@ public static class SearchStage
                     prov.Note($"FAILED (R4): MetaMorpheus searched other bytes than it was given: {bad}");
                 }
             }
-            if (sd is not null && File.Exists(Path.Combine(sd, "results.txt")))
+            // A DIA search filters by its q-value at FilterThreshold, never by IdentificationFilter (dataRepo's check of PLAN_dia-1).
+            if (!dia && sd is not null && File.Exists(Path.Combine(sd, "results.txt")))
             {
-                var (counts, notes) = MetaMorpheusResults.Filter(File.ReadLines(Path.Combine(sd, "results.txt")));
+                var resultsLines = File.ReadAllLines(Path.Combine(sd, "results.txt"));
+                var (counts, notes) = MetaMorpheusResults.Filter(resultsLines);
                 if (counts.Count > 0 || notes.Count > 0)
                     prov.Set("identification_filter", new JsonObject
                     {
                         ["counts"] = new JsonArray(counts.Select(c => (JsonNode?)new JsonObject { ["of"] = c.What, ["filter"] = c.Filter, ["threshold"] = c.Threshold }).ToArray()),
                         ["notes"] = new JsonArray(notes.Select(n => (JsonNode?)n).ToArray()),
+                        // PXR-R80 (dataRepo's ingest reads it): under the PEP q-value filter, whether PEP was trained, true or per
+                        // digestion agent; null under any other filter.
+                        ["pep_trained"] = MetaMorpheusResults.PepTrained(resultsLines),
                     });
             }
             var gaps = MetaMorpheusResults.DesignGaps(log.Split('\n'));
             if (gaps.Count > 0) prov.Set("design_gaps", new JsonArray(gaps.Select(g => (JsonNode?)g).ToArray()));
         }
         prov.Set("success", (JsonNode)ok);
-        if (run.ExitCode == 0 && kit is null && key.GetValueOrDefault("AllQuantifiedProteinGroups.tsv") is null)
+        if (run.ExitCode == 0 && kit is null && !dia && key.GetValueOrDefault("AllQuantifiedProteinGroups.tsv") is null)
             prov.Note("exit 0 but no AllQuantifiedProteinGroups.tsv: FlashLFQ failed silently (pyMM 003 Q4)");
         foreach (string? v in key.Values) if (v is not null) prov.Output(v);
         // Every database GPTMD wrote, each with its sha256 (G33): the search task loads these, not the inputs. Taking only
@@ -630,26 +702,32 @@ public static class SearchStage
         foreach (string a in new[] { "allResults.calibration.txt", "allResults.txt" }.Select(n => Path.Combine(mm, n)).Where(File.Exists)) prov.Output(a);
 
         // 4. derived measurements and automatic flags (they never fail the stage by themselves)
-        var flags = new List<string>();
+        var flags = new List<string>(diaFlags);
 
         // Register the library only when the search succeeded: a failed run's partial library must not become the
         // parent of the next one. A registration problem never fails a search that otherwise succeeded.
         if (lib is not null)
         {
             var libRec = (JsonObject)prov.Record["spectral_library"]!;
-            if (ok && sd is not null)
+            if (readOnly)
+                prov.Note($"spectral library {lib.Organism}: read only (decision 0115), v{lib.ParentVersion:000}; nothing was built or registered here, and the controller builds the next version from this search's PSMs");
+            else if (ok && sd is not null)
             {
                 try
                 {
                     // v0.4.32 (the maintainer, 2026-10-27): every new version is cleaned, judged against
                     // this search's own target databases and the modifications it could name. v0.4.34:
                     // the blocked-C-terminus rule is off for a search that respected cleavage-blocking modifications.
-                    var cleaning = LibraryCleaning.For(
-                        Directory.EnumerateFiles(Path.Combine(Path.GetDirectoryName(cmd)!, "Mods"), "*.txt")
-                            .Concat(p.CustomModifications is { } custom ? new[] { p.ListPath(custom) } : Array.Empty<string>()),
-                        new[] { proteome }.Concat(extras),
-                        blockedCTerm: !p.SearchRespectsCleavageBlocking);
+                    var cleaning = LibraryCleaning.For(p, cmd, new[] { proteome }.Concat(extras));
                     var route = r.LibraryRouteClasses is { Count: > 0 } rc ? rc : null;
+                    if (ionTrapLibrary)
+                    {
+                        // Decision 0092: MetaMorpheus only read the chain. This search's spectra are added here, by its own
+                        // rule, into the file it would have written, and registered from it as any library is.
+                        var built = LibraryFromPsms.BuildNext(lib, sd).Record;
+                        libRec["built_from_psms"] = built;
+                        prov.Note($"spectral library {lib.Organism}: built by PXReprise from this search's PSMs ({(int)built["psms_passing"]!:N0} passing {built["filter_column"]} <= 0.01; {(int)built["added"]!:N0} added, {(int)built["replaced"]!:N0} replaced), because MetaMorpheus cannot write or update a library for low-resolution MS2 (decision 0092)");
+                    }
                     var written = SpectralLibrary.Register(lib, sd, $"{r.RunDate}/{r.Accession}".Trim('/'), r.Accession ?? "", release, cleaning, route, libraryCloud);
                     // A copy: the registry's own node already has a parent there.
                     libRec["written"] = written.DeepClone();
@@ -682,24 +760,22 @@ public static class SearchStage
         if (log.Contains("Calibration failure")) flags.Add("calibration_failed: GPTMD/search ran on uncalibrated spectra (S7)");
         if (skipped.Count > 0)
             flags.Add("quantification_skipped: MetaMorpheus could not use an experimental design and quantified without it (fails the stage when the run carries ExperimentalDesign.tsv, D48)");
+        // A DIA search's precursors are not PSMs: its headline is dia_precursors (above), never an identification rate.
         int? psms = null;
-        if (sd is not null && File.Exists(Path.Combine(sd, "results.txt")))
+        if (!dia && sd is not null && File.Exists(Path.Combine(sd, "results.txt")))
         {
-            var summary = SearchSummary.Read(Path.Combine(sd, "results.txt"));
+            // PXR-R80: the release as the provenance records it (none for a commit pin) decides what a bare "q-value" means
+            // only where results.txt lacks the FDR engine's line.
+            var summary = SearchSummary.Read(Path.Combine(sd, "results.txt"), pin.IsRelease ? banner : null);
             int ms2 = qc.Where(kv => !r.ExcludeFiles.Contains(kv.Key)).Sum(kv => kv.Value!["ms2"]!.GetValue<int>());
-            var idr = SearchMetrics.IdRate(summary, ms2);
-            psms = idr.Psms1Pct;
-            prov.Set("id_rate", new JsonObject
-            {
-                ["definition"] = Search.IdRate.Definition, ["psms_1pct"] = idr.Psms1Pct, ["ms2"] = idr.Ms2, ["rate"] = idr.Rate,
-                ["psms_fdr_engine_1pct"] = idr.PsmsFdrEngine1Pct, ["psms_fdr_engine_definition"] = Search.IdRate.FdrEngineDefinition,
-            });
-            if (idr.Psms1Pct is { } n && ms2 > 0 && (double)n / ms2 < FlagMinIdRate)
-                flags.Add($"low_id_rate: {n}/{ms2} = {Pct((double)n / ms2)} of MS2 identified (S3)");
+            var (block, identified, flag) = IdRateBlock(summary, ms2);
+            psms = identified;
+            prov.Set("id_rate", block);
+            if (flag is not null) flags.Add(flag);
         }
-        if (sd is not null && File.Exists(Path.Combine(sd, "AllQuantifiedPeaks.tsv")))
+        if (!dia && sd is not null && File.Exists(Path.Combine(sd, "AllQuantifiedPeaks.tsv")))
         {
-            var mb = SearchMetrics.Mbr(Path.Combine(sd, "AllQuantifiedPeaks.tsv"));
+            var mb = SearchMetrics.Mbr(Path.Combine(sd, "AllQuantifiedPeaks.tsv"), p.MbrFdrThreshold);
             prov.Set("mbr", new JsonObject
             {
                 ["definition"] = MbrCounts.Definition, ["mbr_rows"] = mb.MbrRows, ["mbr_random_rt_won"] = mb.MbrRandomRtWon,
@@ -708,7 +784,7 @@ public static class SearchStage
             if (mb.MsmsPeaks > 0 && mb.MbrKept > mb.MsmsPeaks)
                 flags.Add($"mbr_kept_exceeds_msms: kept MBR {mb.MbrKept} > MSMS {mb.MsmsPeaks} (DEF-MBR-KEPT v1)");
         }
-        if (key["AllPSMs.psmtsv"] is { } allPsms)
+        if (key.GetValueOrDefault("AllPSMs.psmtsv") is { } allPsms)
         {
             var (shared, sha) = SearchMetrics.SharedAccessions(contaminants, new[] { proteome }.Concat(extras));
             var c = SearchMetrics.Contamination(allPsms, key.GetValueOrDefault("AllQuantifiedProteinGroups.tsv"), shared, sha);
@@ -723,12 +799,12 @@ public static class SearchStage
                 ["shared_accessions_n"] = c.SharedAccessionsN, ["shared_accessions_sha256"] = c.SharedAccessionsSha256,
                 ["top"] = new JsonArray(c.Top.Select(t => (JsonNode?)t).ToArray()),
             });
-            if (c.IntensityShareMax > FlagMaxContaminantIntensityShare)
-                flags.Add($"high_contamination: {Pct(c.IntensityShareMax)} of protein intensity in the worst file, {Pct(c.IntensityShareMedian)} median across {c.IntensitySharePerFile.Count} files (DEF-QC-9 v3.5)");
+            if (c is { IntensityShareMax: { } worst, IntensityShareMedian: { } median } && worst > FlagMaxContaminantIntensityShare)
+                flags.Add($"high_contamination: {Pct(worst)} of protein intensity in the worst file, {Pct(median)} median across {c.IntensitySharePerFile.Count} files (DEF-QC-9 v3.5)");
         }
         // An isobaric search's design is TmtDesign.txt, always from an SDRF that states it (stage 6; v0.4.46, G69: no
         // default), so it has no design flag. Until v0.4.45 a default gave `no_channel_design` here.
-        if (kit is null && !hasDesign)
+        if (kit is null && !dia && !hasDesign)
             flags.Add("no_design_file: FlashLFQ treated each file as its own biorep under one blank condition; no normalization; not usable for condition comparisons (owner: QuantProject projection)");
         // MetaMorpheus #2816: a failed SDRF write never fails the search; it leaves SdrfWriter_crash.txt.
         string? sdrfCrash = Directory.Exists(mm) ? Directory.EnumerateFiles(mm, "SdrfWriter_crash.txt", SearchOption.AllDirectories).FirstOrDefault() : null;
@@ -758,7 +834,7 @@ public static class SearchStage
         // A whole proteome runs 12-26% cysteine-containing target peptides at 1%; every chemistry
         // mismatch found so far (NEM, MMTS searched as carbamidomethyl) sat below 5%. A measurement and a flag, never a gate:
         // an enrichment is cysteine-poor by design, so the manifest keeps the flag only for non-enriched deposits.
-        if (key["AllPeptides.psmtsv"] is { } peptides && CysteineShare(peptides) is double cys)
+        if (key.GetValueOrDefault("AllPeptides.psmtsv") is { } peptides && CysteineShare(peptides) is double cys)
         {
             prov.Set("cysteine_peptide_share", (JsonNode)cys);
             if (cys < CysteinePoorBelow)
@@ -793,6 +869,47 @@ public static class SearchStage
         string[] header = (File.ReadLines(proteinGroupQuant).FirstOrDefault() ?? "").TrimEnd('\r').Split('\t');
         var missing = samples.Where(s => !header.Any(h => h.StartsWith(s + "_", StringComparison.Ordinal))).ToList();
         return missing.Count == 0 ? null : $"{missing.Count} of {samples.Count} design samples have no reporter column ({string.Join(", ", missing.Take(5))})";
+    }
+
+    /// <summary>
+    /// D84: the SDRF a search under <c>engine.input_sdrf</c> gives MetaMorpheus as <c>InputSdrfPath</c>: the search's own
+    /// copy of the SDRF its design came from (<c>design/</c> in the output, the bytes the design used), so the SDRF the search
+    /// writes copies the sample columns of each file's or channel's row. Null for a profile without the key, or a search
+    /// with no SDRF design, which provenance says. MetaMorpheus refuses an SDRF that cannot describe the search one row per
+    /// file or channel by writing no SDRF, and the results stand (<c>no_output_sdrf</c> below).
+    /// </summary>
+    internal static string? InputSdrfFor(Profile p, JsonObject? design, AgingProvenance prov)
+    {
+        if (!p.InputSdrf) return null;
+        string? sdrf = design is not null && design["written"]?.GetValue<bool>() == true ? design["sdrf"]?.GetValue<string>() : null;
+        if (sdrf is null || !File.Exists(sdrf))
+        {
+            prov.Set("input_sdrf", null);
+            prov.Note("input_sdrf: the profile passes the design's SDRF to MetaMorpheus, and this search has no SDRF design, so its written SDRF describes the search only");
+            return null;
+        }
+        string full = Path.GetFullPath(sdrf);
+        prov.Set("input_sdrf", full);
+        return full;
+    }
+
+    /// <summary>
+    /// v0.4.40 (G66): under <c>engine.enriched_variable</c>, the classes the deposit enriches, the ones its library spectra
+    /// are routed by, variable in every task with MaxModsForPeptide raised, recorded in provenance. Otherwise the settings
+    /// as they are. Decision 0112: the only way an ion-trap profile, which runs no GPTMD, searches them.
+    /// </summary>
+    internal static TaskSettings WithEnrichedVariable(Profile p, IReadOnlyList<string>? enrichedClasses, TaskSettings settings, AgingProvenance prov)
+    {
+        if (!p.EnrichedVariable || enrichedClasses is not { Count: > 0 }) return settings;
+        var enrichedMods = LibraryRouting.VariableModsFor(enrichedClasses);
+        prov.Set("enriched_variable", new JsonObject
+        {
+            ["classes"] = new JsonArray(enrichedClasses.Select(c => (JsonNode)c).ToArray()),
+            ["variable_mods"] = new JsonArray(enrichedMods.Select(m => (JsonNode)m).ToArray()),
+            ["max_mods_for_peptide"] = Profile.EnrichedMaxModsForPeptide,
+        });
+        prov.Note($"enriched for {string.Join(", ", enrichedClasses)}: {string.Join("; ", enrichedMods.Select(x => x.Replace("\t", " / ")))} variable in every task, MaxModsForPeptide {Profile.EnrichedMaxModsForPeptide}");
+        return settings with { EnrichedVariableMods = enrichedMods, MaxModsForPeptide = Profile.EnrichedMaxModsForPeptide };
     }
 
     /// <summary>A released MetaMorpheus older than 1.1.13, which refuses a design with a numbering gap. A commit pin is not.</summary>
@@ -920,6 +1037,46 @@ public static class SearchStage
             ? Array.Empty<(Discovery.ChemistryArtifact, string)>()
             : chem.ArtifactsRead.Where(a => map.ContainsKey(a.Kind)).Select(a => (a, map[a.Kind])).ToList();
 
+    /// <summary>The proteases that cut the deposit: each file's where they differ, else the deposit's one (D110).</summary>
+    internal static IReadOnlyList<string> DepositProteases(Discovery.DepositChemistry chem) =>
+        (chem.ProteasePerFile?.Values ?? new[] { chem.Protease.Value }).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
+
+    /// <summary>
+    /// D110: the remnant modifications the profile's <c>[protease_mods]</c> gives the deposit's protease(s), each with the
+    /// proteases that leave it, in the order the profile lists them. A deposit cut by several proteases (per file) gets the
+    /// union: GPTMD's list is one for the whole search. A protease the profile does not name gets none.
+    /// </summary>
+    internal static IReadOnlyList<(string ModId, IReadOnlyList<string> Proteases)> ProteaseMods(Profile p, Discovery.DepositChemistry? chem)
+    {
+        if (p.ProteaseMods is not { } map || chem is null) return Array.Empty<(string, IReadOnlyList<string>)>();
+        var found = new List<(string ModId, List<string> Proteases)>();
+        foreach (string protease in DepositProteases(chem))
+            foreach (string modId in map.GetValueOrDefault(protease) ?? Array.Empty<string>())
+            {
+                int at = found.FindIndex(f => f.ModId == modId);
+                if (at < 0) found.Add((modId, new List<string> { protease }));
+                else found[at].Proteases.Add(protease);
+            }
+        return found.Select(f => (f.ModId, (IReadOnlyList<string>)f.Proteases)).ToList();
+    }
+
+    /// <summary>The ubiquitin remnant trypsin leaves on a lysine, as MetaMorpheus's Mods.txt names it.</summary>
+    internal const string UbiquitinGg = "Trypsin Digested\tGG (Ubiquitination Site) on K";
+
+    /// <summary>
+    /// D110 (the user, 2026-12-09: "offer it, record the reagent"): GG on K has the formula of two carbamidomethyl groups on
+    /// one lysine (C4H6N2O2, 114.0429), a side reaction of iodoacetamide that mimics ubiquitination (Nielsen et al., Nat
+    /// Methods 2008; far rarer with chloroacetamide). So a GG offer on a carbamidomethylated deposit not known to have used
+    /// chloroacetamide carries a note naming the reagent the record gives; null otherwise.
+    /// </summary>
+    internal static string? GgOnACarbamidomethylDeposit(IReadOnlyList<(string ModId, IReadOnlyList<string> Proteases)> remnants, Discovery.DepositChemistry chem)
+    {
+        if (!remnants.Any(m => m.ModId == UbiquitinGg) || chem.Alkylation.Value != "Carbamidomethyl") return null;
+        string reagent = Labels.DepositLabeller.Reagent(chem.Alkylation);
+        return reagent == "chloroacetamide" ? null
+            : $"GG on K is offered to GPTMD on a carbamidomethylated deposit (reagent: {reagent}): GG has the formula of two carbamidomethyl groups on one lysine (C4H6N2O2), an iodoacetamide side reaction that mimics ubiquitination, so a GG site here may be that adduct (D110)";
+    }
+
     /// <summary>
     /// v0.4.28: the custom proteases the deposit's chemistry names (whole deposit or per file), installed into MetaMorpheus's
     /// settings folder before it starts; it reads them only at its start.
@@ -957,6 +1114,9 @@ public static class SearchStage
             ["protease"] = Fact(c.Protease),
             ["protease_per_file"] = c.ProteasePerFile is null ? null : new JsonObject(c.ProteasePerFile.Select(kv => KeyValuePair.Create(kv.Key, (JsonNode?)kv.Value))),
             ["alkylation"] = Fact(c.Alkylation),
+            // D110: the reagent in words, from the words the alkylation was read from (iodoacetamide and chloroacetamide both
+            // read Carbamidomethyl), so a GG site on K can be read against it.
+            ["alkylation_reagent"] = Labels.DepositLabeller.Reagent(c.Alkylation),
             ["cysteine_mods"] = new JsonArray(c.CysMods.Select(m => (JsonNode?)new JsonObject
                 { ["name"] = m.Name, ["unimod"] = m.CustomId is null ? m.Unimod : null, ["fixed"] = m.Fixed, ["metamorpheus"] = m.MetaMorpheusId }).ToArray()),
             ["label"] = Fact(c.Label),
@@ -1050,6 +1210,29 @@ public static class SearchStage
     }
 
     private static string Pct(double x) => (x * 100).ToString("0.00", CultureInfo.InvariantCulture) + "%";
+
+    /// <summary>
+    /// The search's <c>id_rate</c> provenance block, the PSM count the stage reports, and the <c>low_id_rate</c> flag (S3),
+    /// from results.txt's summary and the MS2 spectra of the files searched. D84: <c>psms_1pct</c> and <c>rate</c> stay their
+    /// definition's, the "q-value" line's, so under another filter (MetaMorpheus 1.1.15) they are null; <c>filter</c>,
+    /// <c>psms_filter_1pct</c> and <c>rate_filter</c> carry the filter results.txt names, its count and that count's rate.
+    /// The count reported and the flag then read the filter's own count, and the flag names the filter.
+    /// </summary>
+    internal static (JsonObject Block, int? Psms, string? Flag) IdRateBlock(SearchSummary summary, int ms2)
+    {
+        var idr = SearchMetrics.IdRate(summary, ms2);
+        int? psms = idr.Psms1Pct ?? idr.PsmsFilter1Pct;
+        var block = new JsonObject
+        {
+            ["definition"] = Search.IdRate.Definition, ["psms_1pct"] = idr.Psms1Pct, ["ms2"] = idr.Ms2, ["rate"] = idr.Rate,
+            ["psms_fdr_engine_1pct"] = idr.PsmsFdrEngine1Pct, ["psms_fdr_engine_definition"] = Search.IdRate.FdrEngineDefinition,
+            ["filter"] = idr.Filter, ["psms_filter_1pct"] = idr.PsmsFilter1Pct, ["rate_filter"] = idr.RateFilter,
+        };
+        string? flag = psms is { } n && ms2 > 0 && (double)n / ms2 < FlagMinIdRate
+            ? $"low_id_rate: {n}/{ms2} = {Pct((double)n / ms2)} of MS2 identified (S3{(idr.Psms1Pct is null ? $", {idr.Filter}" : "")})"
+            : null;
+        return (block, psms, flag);
+    }
 
     private static JsonObject Obj(IReadOnlyDictionary<string, double?> d)
     {

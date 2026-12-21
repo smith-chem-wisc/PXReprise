@@ -11,9 +11,9 @@ using UsefulProteomicsDatabases.GeneOntology;
 
 namespace PXReprise.Data.Tests;
 
-/// <summary>The catalog's GO join (<c>CatalogGo.cs</c>) gives the rows of <c>go:DEF-GROUP-GO-ANNOTATION v1</c>: go's own
-/// fixture row for row, and <c>GoGroupAnnotator</c> over a search whose isoform is in another database file than its
-/// entry.</summary>
+/// <summary>The catalog's GO join (<c>CatalogGo.cs</c>) gives the rows of <c>go:DEF-GROUP-GO-ANNOTATION v2</c>: go's own
+/// fixture row for row, whole and split into two database files, and <c>GoGroupAnnotator</c> over a search whose isoform is
+/// in another database file than its entry.</summary>
 /// <remarks>
 /// <para>Each test loads the stored tables into the catalog's GO tables with the build's own loaders, from Parquet the
 /// engines' own row converters wrote, and runs the build's own SQL (<see cref="CatalogBuilder.DeriveGo"/>), so nothing
@@ -31,7 +31,7 @@ namespace PXReprise.Data.Tests;
 /// </remarks>
 public class GoCatalogTests
 {
-    private static string Fixture(string name) => Path.Combine(TestContext.CurrentContext.TestDirectory, "Fixtures", "go-view-v1-a83d1c63", name);
+    private static string Fixture(string name) => Path.Combine(TestContext.CurrentContext.TestDirectory, "Fixtures", "go-view-v2-aad4426b", name);
     private static string Ontology => Path.Combine(TestContext.CurrentContext.TestDirectory, "Fixtures", "go-engine", "go-trimmed.obo");
     private static string Map => Path.Combine(TestContext.CurrentContext.TestDirectory, "Fixtures", "go-engine", "fixture_map.tsv");
 
@@ -195,24 +195,45 @@ public class GoCatalogTests
     // --- go's fixture ----------------------------------------------------------------------------------------
 
     [Test]
-    public void GosFixtureIsReproducedRowForRow()
+    public void GosFixtureIsReproducedRowForRow() => AssertGosFixtureReproduced("go_accession_terms.tsv");
+
+    /// <summary>go's "way 1" (go 021, section 3): the fixture's database split into two files, the second holding only the
+    /// isoforms <c>P04406-2</c> (no GO of its own) and <c>Q13148-3</c>. Each file's (a) is stored alone, so the isoform's
+    /// row there is term-less, and the view must still give the annotator's rows over both.</summary>
+    [Test]
+    public void GosFixtureSplitIntoTwoFilesIsReproducedRowForRow()
+    {
+        var alone = GoAccessionTermsTsv.Read(Fixture(Path.Combine("per_file", "a_file2_alone.tsv")));
+        Assert.That(alone.Rows.Single(r => r.Accession == "P04406-2").GoId, Is.Null.Or.Empty, "file 2 alone gives the isoform no term");
+        AssertGosFixtureReproduced(Path.Combine("per_file", "a_file1.tsv"), Path.Combine("per_file", "a_file2_alone.tsv"));
+    }
+
+    /// <summary>go's fixture through the build's loaders and SQL, its (a) stored as the given files (one per database
+    /// file), its (c) under the search's <c>annotation_db_sha256</c>.</summary>
+    private void AssertGosFixtureReproduced(params string[] accessionTermFiles)
     {
         var terms = GoOntologyTsv.ReadTerms(Fixture("go_terms.tsv"));
-        var accessionTerms = GoAccessionTermsTsv.Read(Fixture("go_accession_terms.tsv"));
         var members = MemberResolutionTsv.Read(Fixture("member_resolution.tsv"));
-        var dbSha = accessionTerms.Header["annotation_db_sha256"];
+        var dbSha = members.Header["annotation_db_sha256"];
         using var con = Catalog(terms, GoOntologyTsv.ReadClosure(Fixture("go_closure.tsv")));
-        CatalogBuilder.LoadGoAccessionTerms(con, Parquet(CatalogBuilder.GoAccessionTermsTable, GoReferenceEngines.AccessionTermRows(accessionTerms)), dbSha, "a");
+        var fileShas = new List<string>();
+        foreach (var file in accessionTermFiles)
+        {
+            var accessionTerms = GoAccessionTermsTsv.Read(Fixture(file));
+            var fileSha = accessionTerms.Header["annotation_db_sha256"];
+            fileShas.Add(fileSha);
+            CatalogBuilder.LoadGoAccessionTerms(con, Parquet(CatalogBuilder.GoAccessionTermsTable, GoReferenceEngines.AccessionTermRows(accessionTerms)), fileSha, "a-" + fileSha);
+        }
         CatalogBuilder.LoadGoMembers(con, Parquet(CatalogBuilder.GoGroupMembersTable, GoReferenceEngines.MemberRows(members)), "FIXTURE", "b", dbSha, "c");
         var groupRows = File.ReadAllLines(Fixture("protein_groups.tsv")).Skip(1).Where(l => l.Length > 0).Select(l => l.Split('\t'))
             .Select(c => (c[0], c[1], c[2] == "true", double.Parse(c[3], CultureInfo.InvariantCulture))).ToList();
         Assert.That(groupRows, Has.Count.EqualTo(18));
         var groups = Groups(con, groupRows);
-        var search = new CatalogBuilder.GoSearch("FIXTURE", "b", dbSha, [dbSha], "go:test", "test", terms.Header["go_release"]);
+        var search = new CatalogBuilder.GoSearch("FIXTURE", "b", dbSha, fileShas, "go:test", "test", terms.Header["go_release"]);
         CatalogBuilder.DeriveGo(con, search, groups);
 
         var (header, expected) = ReadGoFile(Fixture("expected_go_annotation.tsv"));
-        Assert.That(expected, Has.Count.EqualTo(165));
+        Assert.That(expected, Has.Count.EqualTo(163), "v2: X11111, an entrapment entry, carries no GO (go D39)");
         Assert.Multiple(() =>
         {
             Assert.That(CatalogGroupRows(con, search, groups), Is.EqualTo(ExpectedGroupRows(expected)), "every group row, all aspects");

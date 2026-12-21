@@ -39,7 +39,13 @@ is a new version, so every result says exactly which method made it.
   those before pooling results.
 - **Where the ageing project's databases exist:** the newest of each kind, which is what that project runs today:
   `label-free-dda@14` and `label-free-dda-lowres@8` on MetaMorpheus 1.1.13, and `tmt-dda@4` on 1.1.14 (`tmt-dda@5`, on the same
-  MetaMorpheus and databases, is newer). Every other profile names that
+  MetaMorpheus and databases, is newer). The next release adds `label-free-dda@15`, `label-free-dda-lowres@9` and `tmt-dda@6`,
+  all on MetaMorpheus 1.1.15: `lowres@9` on agingPTM-v3, as the earlier ion-trap versions, and the other two on agingPTM-v9.
+  It also adds `label-free-dda@16`, `label-free-dda-lowres@10` and `tmt-dda@7`: `@16` and `tmt-dda@7` on agingPTM-v10
+  (UniProt 2026_04, the first cumulative build), and `tmt-dda@7` and `lowres@10` with ion-trap spectral libraries of their
+  own. And it adds `label-free-dda@17`, `label-free-dda-lowres@11` and `tmt-dda@8`, the same three on MetaMorpheus 1.1.16 and the PEP q-value filter:
+  the versions PXReprise 1.0.0 runs. `label-free-dda@19`, `label-free-dda-lowres@13` and `tmt-dda@9` are on MetaMorpheus
+  1.1.17, and `@19` and `tmt-dda@9` on agingPTM-v11. Every other profile names that
   project's PTM-annotated databases in the machine's `database_dir`. They are not published, so without them these profiles
   cannot search.
 - **Older versions stay shipped** so that a question can keep naming them and the deposits searched under them are not
@@ -70,6 +76,11 @@ is a new version, so every result says exactly which method made it.
 | `label-free-dda@12` | available | `@11` on MetaMorpheus 1.1.13 and agingPTM-v6, with cleavage-blocking modifications respected in every task (below). Its deliveries need datarepo 1.4.0 or newer |
 | `label-free-dda@13` | available | `@12` on agingPTM-v7, the first regular databases: UniProt's own PTM sites stay only where a deposit not enriched for that class identifies them. GPTMD also offers formyl on S and T, and no longer malonyl on K |
 | `label-free-dda@14` | available (0.4.40) | `@13` without MetaMorpheus's individual-file tables. Identifications and quantification are unchanged. Until a MetaMorpheus release writes each file's `MS2 Scans` and `Precursors` lines without those tables (MetaMorpheus #2955), dataRepo has neither per run for these deposits; dataset totals are unchanged. **The ageing project's current label-free method** |
+| `label-free-dda@15` | available (next release) | `@14` on MetaMorpheus 1.1.15 and agingPTM-v9, the PTM sites rebuilt from the ageing catalog of 2026-11-21. Every task filters identifications by the q-value notch at 1%, set in the profile so that no later default moves it. It is not 1.1.15's own default, the PEP q-value: under that, 1.1.15's protein FDR can collapse when many decoys get a PEP of exactly 0, which depends on the deposit. `results.txt` counts by the filter. The deposit's curated SDRF is passed to the search, so the SDRF the search writes carries its sample facts. Each spectral library is corrected at its next update: every entry's precursor m/z is set from its sequence and charge, where earlier releases stored the measured m/z. Match-between-runs transfers are kept below a q-value of 5%, not MetaMorpheus's 1% (decision 0089): at 1%, FlashLFQ refuses a whole file's transfers when its decoys run just over 1 in 100. It writes no per-file mzIdentML, and a raw file needs 2,500 MS2 spectra to pass QC (5,000 before) |
+| `label-free-dda@16` | available (next release) | `@15` on agingPTM-v10 (decision 0091): UniProt release 2026_04, and the first cumulative build, whose PTM sites come from every deposit delivered with a kept bundle, not only those the ageing catalog serves today, less seven deposits with a stated quality problem. Sites on a protein UniProt replaced in 2026_04 moved to the gene's new entry. Human 7,890, mouse 13,186 and rat 2,147 GPTMD sites, against v9's 6,398, 11,670 and 2,049. Nothing else changes |
+| `label-free-dda@17` | available (next release) | `@16` on MetaMorpheus 1.1.16, the release PXReprise 1.0.0 runs, with the PEP q-value at 1% as the identification filter in every task (in place of the q-value notch); nothing else changes. Its peptide-level steps and protein FDR use each peptide's best-scoring match, the one PEP trains on, where 1.1.15 re-picked the lowest-PEP match: a peptide's row, its q-values and the peptides quantified follow that match, and quantification no longer takes peptides the peptide table fails at 1%. GPTMD may also put carbamyl-K on the residue the protease cut after. The PEP q-value is safe again because 1.1.16 ranks protein groups by their best peptide's PEP q-value, which ends 1.1.15's protein FDR collapse under PEP |
+| `label-free-dda@18` | available (next release) | `@17` with ubiquitin's GG offered to GPTMD only where the deposit's protease leaves it (decision 0110): trypsin, Arg-C and our trypsin double digests; Asp-N gets the human SUMO-1 and SUMO-2/3 remnants instead, and other proteases none. Earlier versions offered GG to every deposit. Nothing else changes |
+| `label-free-dda@19` | available (next release) | `@18` on MetaMorpheus 1.1.17 and agingPTM-v11 (#120's selection, and a site on a blocked lysine no longer counts a peptide cut at it: decision 0134); nothing else changes. GPTMD keeps its one filter (decision 0122) |
 | `label-free-dda-uniprot@1` | available (0.4.41) | `@14`'s settings, unchanged, on UniProt reviewed proteomes the engine downloads, with UniProt's own PTM sites and none added. **Use this one on a new installation.** Not the same search as `@14`, so its results are not pooled with it as one method. A question grows its own PTM sites from its own catalog later, under a new version of its own profile |
 | `label-free-dda-lowres@1` | available | label-free DDA whose MS2 is read in the ion trap (CID): MetaMorpheus's Search task alone, each file's fragmentation written from its own scans, no spectral library. A deposit is sent here only when its probe files fail the Orbitrap check and nothing else |
 | `label-free-dda-lowres@2` | available | `lowres@1`, plus MS2 fragmented by HCD and read in the ion trap (a Fusion, Lumos or Eclipse "HCD-IT" method) |
@@ -79,11 +90,21 @@ is a new version, so every result says exactly which method made it.
 | `label-free-dda-lowres@6` | available | `lowres@5` on MetaMorpheus 1.1.13, with cleavage-blocking modifications respected. Its databases stay agingPTM-v3: v4's added sites cost an ion-trap run 4% of its PSMs, and the later releases have not been measured on ion-trap data |
 | `label-free-dda-lowres@7` | available (0.4.40) | `lowres@6` without the individual-file tables, as `@14` |
 | `label-free-dda-lowres@8` | available (0.4.42) | `lowres@7`, plus the modification file and NBF-Cl mapping `@14` ships (below). A deposit whose cysteines carry NBF and whose MS2 is read in the ion trap could not be searched under `lowres@7`: its probe search failed. Any other deposit is searched exactly as under `lowres@7`. **The ageing project's current ion-trap method** |
+| `label-free-dda-lowres@9` | available (next release) | `lowres@8` on MetaMorpheus 1.1.15, with `label-free-dda@15`'s filter and input SDRF. It stays on agingPTM-v3, as `lowres@6` to `@8` do: on an 18-file ion-trap deposit searched on both, v9 found 1.5% fewer PSMs and 3% fewer peptides than v3, most of the gap hydroxylated P and K sites that v9 leaves out. Like `label-free-dda@15`, it keeps match-between-runs transfers below a q-value of 5%, writes no per-file mzIdentML, and passes a raw file with 2,500 MS2 spectra |
+| `label-free-dda-lowres@10` | available (next release) | `lowres@9` with a spectral library of its own (decision 0092): each search reads its ion-trap chain (`<organism>_ithcd`, or `_lowcid` for CID), and PXReprise builds the next version from the search's identifications, because MetaMorpheus cannot write a library for low-resolution MS2. Ion-trap and Orbitrap spectra never share a library. It stays on agingPTM-v3. Measured once, with a library built from a single deposit: peptides -1.9%, protein groups +5.3%; watched as the libraries grow |
+| `label-free-dda-lowres@11` | available (next release) | `lowres@10` on MetaMorpheus 1.1.16 and the PEP q-value filter, as `label-free-dda@17`; nothing else changes |
+| `label-free-dda-lowres@12` | available (next release) | `lowres@11` with a deposit's enriched PTM classes searched as variable modifications, as `tmt-dda@3` and later do ([decision 0112](decisions/0112-enriched-ion-trap-deposits-search-their-enriched-class.md)): phospho (S, T, Y), acetyl-K, succinyl-K and GG-K, with up to 3 modifications a peptide. These profiles run no GPTMD, which is how an Orbitrap search finds the modification a deposit was enriched for, so under `lowres@11` an enriched ion-trap deposit's search placed it only where the database annotates a site. A deposit enriching nothing is searched exactly as under `lowres@11`. Nothing else changes |
+| `label-free-dda-lowres@13` | available (next release) | `lowres@12` on MetaMorpheus 1.1.17; nothing else changes |
 | `tmt-dda@1` | pending | TMT-labelled DDA. Not runnable: a question that lists it gets a count of the TMT deposits it would unlock. Use `tmt-dda@2` |
 | `tmt-dda@2` | available (0.4.35) | Isobaric-labelled DDA (TMT, iTRAQ) on MetaMorpheus 1.1.13: the kit read from each file's spectra, MS2 or SPS-MS3 reporters, Calibration then Search (no GPTMD), reporter-ion quantification on a channel design from the SDRF (else one plex per file, flagged `no_channel_design`), a spectral library per kit. Its deliveries need datarepo 1.4.1 or newer |
 | `tmt-dda@3` | available (0.4.40) | `tmt-dda@2` on the agingPTM-v7 databases, with a deposit's enriched PTM classes searched as variable modifications. Phospho (S, T, Y), acetyl-K, succinyl-K and GG-K are variable in every task when the deposit enriches them, with up to 3 modifications a peptide. Under `tmt-dda@2` an enriched deposit waits (`waiting_isobaric_enriched`), because its sites would be searched only where the database annotates one |
 | `tmt-dda@4` | available (0.4.41) | `tmt-dda@3` on MetaMorpheus 1.1.14 and agingPTM-v8; nothing else changes. 1.1.14 fixes a calibration failure (MetaMorpheus #2939): on one TMT10 SPS-MS3 deposit, 1.1.13 calibrated 16 of 32 files and 1.1.14 all 32, with 16% more PSMs and 15% more peptides at 1% FDR. The label-free profiles stay on 1.1.13 for now: their identifications are identical under 1.1.14, but match-between-runs changes. **The ageing project's current isobaric method** |
 | `tmt-dda@5` | available (next release) | `tmt-dda@4`, plus MS2 fragmented by HCD and read in the ion trap (a Fusion, Lumos or Ascend SPS-MS3 method, its reporters read in the Orbitrap MS3), searched as MetaMorpheus's LowCID, its low-resolution path, in the probe and the search. Under `tmt-dda@4` such a file fails QC (`unsupported_fragmentation`). On one file each of two such deposits (TMT6 and TMT10), LowCID found 9 to 14% more PSMs and 12 to 18% more peptides than HCD at the low-resolution tolerance, at about half the memory, and the reporters matched the Orbitrap MS3. Files with Orbitrap MS2 or ion-trap CID are searched exactly as under `@4`. A search with any low-resolution MS2 uses no spectral library, as under `@4` |
+| `tmt-dda@6` | available (next release) | `tmt-dda@5` on MetaMorpheus 1.1.15 and agingPTM-v9, with `label-free-dda@15`'s input SDRF and q-value notch filter at 1% (not the PEP q-value: under it, 1.1.15's protein FDR fails on isobaric ion-trap searches). It writes no per-file mzIdentML and passes a raw file with 2,500 MS2 spectra; it runs no match-between-runs |
+| `tmt-dda@7` | available (next release) | `tmt-dda@6` on agingPTM-v10 (as `label-free-dda@16`), with its own ion-trap libraries (decision 0092): a search whose MS2 is read in the ion trap reads its kit's LowCID chain (`<organism>_<kit>_lowcid`), and PXReprise builds the next version from the search's identifications. Under `@6` such a search had no library |
+| `tmt-dda@8` | available (next release) | `tmt-dda@7` on MetaMorpheus 1.1.16 and the PEP q-value filter, as `label-free-dda@17`; nothing else changes |
+| `tmt-dda@9` | available (next release) | `tmt-dda@8` on MetaMorpheus 1.1.17 and agingPTM-v11 (as `label-free-dda@19`); nothing else changes |
+| `dia@1` | pending (next release) | label-free DIA, Thermo Orbitrap with HCD, `.raw` files: MetaMorpheus 1.1.16's DIA library search, on its own settings, against one prepared spectral library each search is given (`pxreprise search --dia-library`), with `label-free-dda@17`'s protein databases for protein inference and the contaminant label. Its results are DIA's own tables and counts, never pooled with DDA's ([decision 0072](decisions/0072-dia-search-mode.md)). The batch does not route DIA deposits to it yet |
 
 **A deposit's own chemistry** (`[engine] chemistry = "deposit"`, `label-free-dda@3`). Before any download, PXReprise reads
 which protease made the deposit's peptides, how its cysteines were alkylated, and whether it carries a label.
@@ -112,6 +133,12 @@ which protease made the deposit's peptides, how its cysteines were alkylated, an
     bands): free cysteines meet the gel's acrylamide.
   - Both are typed `Common Artifact` in `profiles/lists/PXReprise_custom_modifications_v2.txt`. Only a deposit whose
     chemistry reads them gets them in its GPTMD list.
+- **A profile can offer a protease's own remnants to GPTMD** (`label-free-dda@18`, `[protease_mods]`; decision 0110). A
+  ubiquitinated lysine carries whatever the protease leaves of ubiquitin: Gly-Gly after trypsin, which cuts after
+  ubiquitin's Arg74, and longer remnants after other proteases. The table maps each protease the chemistry reads to the
+  remnants MetaMorpheus names for it (`Trypsin Digested`, `AspN Digested`), and only a deposit that protease cut gets them
+  in its GPTMD list. GG on K has the formula of two carbamidomethyls on one lysine, an iodoacetamide side reaction, so the
+  search's chemistry names the reagent (`alkylation_reagent`) and notes it beside a GG offer.
 - **A profile can name GPTMD's filters** (`label-free-dda@10`, `[engine] gptmd_filters`). Without one, GPTMD adds every
   placement that fits a mass difference. With `ImprovedScoreFilter` it adds a site only where placing the modification
   raises the match's score. On three test deposits that cut the share of GPTMD's sites that were false from 4-13% to
@@ -160,6 +187,22 @@ experiment record. The spectra win over the text:
 
 Each of these waits is listed for a person in `decisions_needed.tsv`. A deposit that passes is searched as under `@6`.
 
+**Each probe file is searched on its own** (from 1.0.2). Each runs in its own MetaMorpheus search,
+one after another, into `02c_probe_search\<file>`, under the probe's time limit.
+- **A file whose search fails loses only itself.** The deposit is judged on the files that finished, and the state
+  names the others (`probe_search_unfinished`).
+- **A file that runs out of time ends the searching,** since the probe files are alike. A search that hung is a failure,
+  not a timeout.
+- **Only a probe in which no file finished is `probe_search_failed`.** Until then one joint search ran out of time and
+  lost all three files.
+- **Each file's FDR is its own.** The judge's floors were already per run.
+- **A file is searched while the next one downloads.** Once a probe file is verified, it is checked by its own QC and
+  searched, one search at a time, under the profile and chemistry the probe had before the download. The log says
+  `PROBE SEARCH head start`.
+  - Every decision is still taken after the download, on all the probe files.
+  - A file's early result is used only when the probe then searches under the same profile, chemistry and
+    fragmentation. Otherwise it is set aside, and the file is searched again.
+
 **Mass windows without calibration** (`[engine] precursor_window = "probe"`, `label-free-dda-lowres@3`).
 - **Why:** the `label-free-dda` profiles calibrate each file before they search it, so MetaMorpheus's 5 ppm windows suit
   them. The `lowres` profiles do not calibrate. On a deposit whose precursor masses were 8.7 ppm off, `lowres@2`
@@ -206,7 +249,8 @@ one deposit at a time. It downloads the next deposit while the current one is be
 
 1. **Discover.** Search PRIDE for each keyword, and apply the question's relevance rules to each deposit's title,
    description, protocols and keywords.
-2. **Screen and route.** Read the deposit's live PRIDE record: acquisition mode, labelling, instrument, enrichment.
+2. **Screen and route.** Read the deposit's live PRIDE record: acquisition mode, labelling, instrument, enrichment. Where
+   the question has its own SDRF for the deposit, that SDRF decides the enrichment ([Questions](questions.md), `[designs]`).
    Send it to the first of the question's profiles that accepts it, or record what it waits on.
 3. **Size gates.** Whole deposits only: a deposit with more raw files than the profile allows is *deferred*, never
    subsampled, because choosing which runs to keep is a scientific decision.
@@ -226,7 +270,9 @@ one deposit at a time. It downloads the next deposit while the current one is be
 9. **Clean up.** Delete any raw files left; keep the results and every record.
 10. **Deliver,** if the question has a `[publish]` table and the machine names `datarepo`: add the deposit to the manifest,
     run `datarepo ingest`, then delete the search outputs nothing reads. Only `INGEST rc=0` means delivered. The website or
-    other publish step runs on a schedule, not after each deposit.
+    other publish step runs on a schedule, not after each deposit. The datarepo must be the one of the engine's own
+    release (one release holds both programs, under one version): a batch with any other stops at its start, before any
+    deposit.
 
 ## Provenance
 

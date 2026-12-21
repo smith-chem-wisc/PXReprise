@@ -1,0 +1,310 @@
+{
+  "built_utc": "2026-12-21T14:46:25\u002B00:00",
+  "script": "PXReprise tools/ptm-db/BuildPtmDb.cs (C# port of aging results/ptm_db_2026-09-27/build_ptm_db.py)",
+  "tag": "agingPTM-v11",
+  "catalog": {
+    "id": "390105ef13b8d951\u002Bkept62",
+    "datarepo": "1.1.0",
+    "built_utc": "2026-12-19T06:36:41\u002B00:00",
+    "path": "F:/pxreprise_ptmdb_v11/evidence_v11.duckdb"
+  },
+  "from_sites": null,
+  "selection": {
+    "q_max": 0.01,
+    "ambiguity_level": "1",
+    "target_only": true,
+    "min_psms_summed": 5,
+    "modifications": [
+      "Acetylation on K",
+      "Acetylation on X",
+      "GG (Ubiquitination Site) on K",
+      "HexNAc on S",
+      "HexNAc on T",
+      "Hydroxylation on P",
+      "Methylation on K",
+      "Methylation on R",
+      "Phosphorylation on S",
+      "Phosphorylation on T",
+      "Phosphorylation on Y",
+      "Trimethylation on K"
+    ],
+    "only_on_histones": {
+      "modifications": [
+        "Trimethylation on K"
+      ],
+      "histone": "a UniProt entry whose similarity comment starts with one of: Belongs to the histone H1/H5 family; Belongs to the histone H2A family; Belongs to the histone H2B family; Belongs to the histone H3 family; Belongs to the histone H4 family"
+    },
+    "only_before_a_collagen_glycine": {
+      "modifications": [
+        "Hydroxylation on P"
+      ],
+      "rule": "the next residue is a glycine that is one of three in G-x-x-G-x-x-G, in the entry\u0027s sequence"
+    },
+    "excluded_if_uniprot_modified_residue_same_class": true,
+    "uniprot_overlap_ignored_for": [
+      "GG",
+      "oglcnac"
+    ],
+    "enriched_for_excluded": {
+      "rule": "a site of a PTM class is not counted from a deposit that enriches that class (user, 2026-10-07)",
+      "declared_file": "E:/x/pxr-ptmdb-v11/data/ptm-db/enriched_ptm_exclusions_2026-12-21.tsv",
+      "declared_sha256": "936c655a0c8a74c1fd0606d44036b4bbc2ed17743739b22c5058c526a5969644",
+      "measured": {
+        "phospho_pct_min": 5,
+        "gg_pct_min": 2,
+        "over": "1% target PSMs per run (the catalog\u0027s psms_1pct, else each served bundle\u0027s psms.parquet at q and notch q \u003C= 0.01)"
+      },
+      "used_file": "F:/pxreprise_ptmdb_v11/sites\\enriched_exclusions_used.tsv",
+      "used_sha256": "c12e607a5928461442eea3105c708ea9a5c813ca9e2d9cf9f5d8ca8eda2d5b3b",
+      "rows": 91
+    },
+    "blocked_cut_evidence": {
+      "mode": "drop",
+      "rule": "a site of Acetylation on K, GG (Ubiquitination Site) on K, Trimethylation on K is dropped when a target peptidoform of its own datasets that ends on the modified lysine, the protein going on after it, carries it and fewer than 5 PSMs of the others do: trypsin cannot cut at a blocked lysine (the maintainer, 2026-12-21; aging 490); checked after every other rule",
+      "modifications_unimod": {
+        "Acetylation on K": "UNIMOD:1",
+        "GG (Ubiquitination Site) on K": "UNIMOD:121",
+        "Trimethylation on K": "UNIMOD:37"
+      },
+      "matched_by": "catalog peptidoforms (target, any q): same dataset, the site\u0027s accession among theirs, the Unimod id on a K, the residues around it equal to ptm_sites.sequence_window"
+    }
+  },
+  "uniprot_sites": {
+    "mode": "regular",
+    "rule": "a UniProt modified residue is kept only where a deposit not enriched for its class identifies the site (ptm_sites target, best q \u003C= 0.01; same accession and position; mzLib name or Unimod id) (D61, D62)",
+    "enriched_for": "the enriched_for_excluded rows, by class",
+    "leave_out": []
+  },
+  "note": "The sites come from searches of the corpus these databases then search; the PSM floor limits that feedback.",
+  "dotnet": "10.0.10",
+  "organisms": {
+    "human": {
+      "blocked_cut_evidence": {
+        "dropped": 167,
+        "by_modification": {
+          "Acetylation on K": 109,
+          "GG (Ubiquitination Site) on K": 57,
+          "Trimethylation on K": 1
+        },
+        "only_at_the_cut": 97,
+        "tsv": "F:/pxreprise_ptmdb_v11/sites\\blocked_cut_sites_human.tsv",
+        "tsv_sha256": "264524af214f02dcd35df5c7b5e7b83f5f07a5a2cc60a08a9867fcae7c5df8ec"
+      },
+      "source_xml": "F:/aging_data/db/UP000005640_all_genecentric_2026_04.xml",
+      "source_sha256": "de180198c769edd1fa81b0d2ac9b4c4d03ab9232cc5ef3b24243e59a42b37159",
+      "output_xml": "F:/pxreprise_ptmdb_v11/out\\UP000005640_all_genecentric_2026_04_agingPTM-v11.xml",
+      "output_sha256": "c39e0b8b044020ebfefc3f7b454b18d79e97d885b0f6939e05211331c4964d10",
+      "sites_written": 6252,
+      "proteins_touched": 2472,
+      "histones": 64,
+      "sites_by_modification": {
+        "Methylation on K": 1243,
+        "Acetylation on K": 1061,
+        "Phosphorylation on S": 880,
+        "Acetylation on X": 803,
+        "Methylation on R": 709,
+        "Phosphorylation on T": 487,
+        "Hydroxylation on P": 368,
+        "GG (Ubiquitination Site) on K": 276,
+        "HexNAc on T": 159,
+        "HexNAc on S": 140,
+        "Phosphorylation on Y": 125,
+        "Trimethylation on K": 1
+      },
+      "dropped": {
+        "already_in_uniprot": 102,
+        "evidence_only_from_peptides_cut_at_the_blocked_lysine": 167,
+        "not_before_a_collagen_glycine": 3260,
+        "not_in_canonical_xml": 400,
+        "not_on_a_histone": 537
+      },
+      "sites_tsv": "F:/pxreprise_ptmdb_v11/sites\\sites_human.tsv",
+      "uniprot_sites": {
+        "features": 56255,
+        "kept": 14882,
+        "by_class_kept_of": {
+          "phospho": "8716/41512",
+          "acetylK": "1534/4379",
+          "other": "550/2589",
+          "acetylNterm": "1867/2389",
+          "succinyl": "385/1287",
+          "me1R": "450/1024",
+          "hydroxybutyryl": "169/697",
+          "me2R": "243/609",
+          "hydroxyP": "412/579",
+          "glutaryl": "116/264",
+          "me1K": "133/262",
+          "crotonyl": "77/224",
+          "me2K": "58/130",
+          "me3K": "63/122",
+          "hydroxyK": "44/81",
+          "butyryl": "37/62",
+          "malonyl": "28/45"
+        },
+        "tsv": "F:/pxreprise_ptmdb_v11/sites\\uniprot_sites_human.tsv",
+        "tsv_sha256": "dd714e42943d28a78f996161d27d30e000d8bb801c8fd6e92fbd2da3e885251b"
+      },
+      "wall_s": 37.6,
+      "moved_to_current_entry": {
+        "previous_proteome": "F:/aging_data/db/UP000005640_all_genecentric_2026_03_agingPTM-v9.xml",
+        "previous_sha256": "fc4fbdbbe73e9731a5a52915ff55fd1481370c53d362ba39a00ccc494b1d3d3e",
+        "moved": 0,
+        "tsv": "F:/pxreprise_ptmdb_v11/sites\\sites_moved_human.tsv",
+        "rule": "a site on an accession the proteome no longer has moves to the one current entry of its gene (Ensembl gene ID, else primary gene name) where the previous sequence around it (7 residues each side) occurs exactly once (D91)"
+      }
+    },
+    "mouse": {
+      "blocked_cut_evidence": {
+        "dropped": 96,
+        "by_modification": {
+          "Acetylation on K": 70,
+          "GG (Ubiquitination Site) on K": 26
+        },
+        "only_at_the_cut": 48,
+        "tsv": "F:/pxreprise_ptmdb_v11/sites\\blocked_cut_sites_mouse.tsv",
+        "tsv_sha256": "b58449c86e3dadbd60c581ea04e4403a70ef31e693c8b1b5788e373d8590447d"
+      },
+      "source_xml": "F:/aging_data/db/UP000000589_all_genecentric_2026_04.xml",
+      "source_sha256": "4c8675a11f6ef6325ebccdeb321123b1f93e76e4c435e11407c80d18a9c51da4",
+      "output_xml": "F:/pxreprise_ptmdb_v11/out\\UP000000589_all_genecentric_2026_04_agingPTM-v11.xml",
+      "output_sha256": "a473301de4e683e4547db76470cb76eb07d776b69b769ead67e10deb8aa4e664",
+      "sites_written": 10300,
+      "proteins_touched": 3636,
+      "histones": 67,
+      "sites_by_modification": {
+        "Methylation on K": 2111,
+        "Acetylation on X": 1712,
+        "Acetylation on K": 1630,
+        "Phosphorylation on S": 1162,
+        "Methylation on R": 1139,
+        "Phosphorylation on T": 722,
+        "Hydroxylation on P": 521,
+        "GG (Ubiquitination Site) on K": 429,
+        "HexNAc on S": 356,
+        "HexNAc on T": 335,
+        "Phosphorylation on Y": 165,
+        "Trimethylation on K": 18
+      },
+      "dropped": {
+        "already_in_uniprot": 76,
+        "evidence_only_from_peptides_cut_at_the_blocked_lysine": 96,
+        "not_before_a_collagen_glycine": 6310,
+        "not_in_canonical_xml": 259,
+        "not_on_a_histone": 791,
+        "nterm_acetyl_not_at_1_or_2": 1,
+        "replaced_sequence_around_site_found_twice": 4,
+        "replaced_sequence_around_site_not_found": 7
+      },
+      "sites_tsv": "F:/pxreprise_ptmdb_v11/sites\\sites_mouse.tsv",
+      "uniprot_sites": {
+        "features": 50583,
+        "kept": 18242,
+        "by_class_kept_of": {
+          "phospho": "10742/37337",
+          "acetylK": "2239/4295",
+          "other": "643/2054",
+          "acetylNterm": "1738/2050",
+          "succinyl": "808/1439",
+          "me1R": "550/992",
+          "me2R": "281/593",
+          "hydroxybutyryl": "269/538",
+          "hydroxyP": "298/343",
+          "glutaryl": "191/220",
+          "me1K": "124/197",
+          "crotonyl": "120/190",
+          "me3K": "60/93",
+          "me2K": "62/88",
+          "hydroxyK": "52/71",
+          "butyryl": "43/53",
+          "malonyl": "22/30"
+        },
+        "tsv": "F:/pxreprise_ptmdb_v11/sites\\uniprot_sites_mouse.tsv",
+        "tsv_sha256": "becfb8de05fb7255af732a0d1feefbf374dacbe9044ab902aa28cc1bcd4603c9"
+      },
+      "wall_s": 26.9,
+      "moved_to_current_entry": {
+        "previous_proteome": "F:/aging_data/db/UP000000589_all_genecentric_2026_03_agingPTM-v9.xml",
+        "previous_sha256": "9660f829d0f4e21ab26d60d8d550d55a1353e50ada03cf719e3cf290de0d5fcf",
+        "moved": 221,
+        "tsv": "F:/pxreprise_ptmdb_v11/sites\\sites_moved_mouse.tsv",
+        "rule": "a site on an accession the proteome no longer has moves to the one current entry of its gene (Ensembl gene ID, else primary gene name) where the previous sequence around it (7 residues each side) occurs exactly once (D91)"
+      }
+    },
+    "rat": {
+      "blocked_cut_evidence": {
+        "dropped": 22,
+        "by_modification": {
+          "Acetylation on K": 19,
+          "GG (Ubiquitination Site) on K": 3
+        },
+        "only_at_the_cut": 17,
+        "tsv": "F:/pxreprise_ptmdb_v11/sites\\blocked_cut_sites_rat.tsv",
+        "tsv_sha256": "d2c15c7d4b9b031b420bf08fef3495f95529e1dc03831a003aa3b58342b69872"
+      },
+      "source_xml": "F:/aging_data/db/UP000002494_all_genecentric_2026_04.xml",
+      "source_sha256": "5d5cd4e8f2209624f00bb6b5a7cd60c536bb924ef98ac25e4ab382d60e758a6a",
+      "output_xml": "F:/pxreprise_ptmdb_v11/out\\UP000002494_all_genecentric_2026_04_agingPTM-v11.xml",
+      "output_sha256": "0c36542ce505e5625f8a1ac9444f1e898cbc4335e69cbf9f833af43b27d45653",
+      "sites_written": 1663,
+      "proteins_touched": 926,
+      "histones": 48,
+      "sites_by_modification": {
+        "Acetylation on X": 405,
+        "Methylation on K": 389,
+        "Methylation on R": 236,
+        "Phosphorylation on S": 200,
+        "Acetylation on K": 153,
+        "Phosphorylation on T": 111,
+        "Hydroxylation on P": 63,
+        "HexNAc on S": 37,
+        "HexNAc on T": 26,
+        "Phosphorylation on Y": 24,
+        "GG (Ubiquitination Site) on K": 19
+      },
+      "dropped": {
+        "already_in_uniprot": 9,
+        "evidence_only_from_peptides_cut_at_the_blocked_lysine": 22,
+        "not_before_a_collagen_glycine": 1095,
+        "not_in_canonical_xml": 77,
+        "not_on_a_histone": 89,
+        "replaced_no_current_entry_for_its_gene": 6,
+        "replaced_sequence_around_site_not_found": 1
+      },
+      "sites_tsv": "F:/pxreprise_ptmdb_v11/sites\\sites_rat.tsv",
+      "uniprot_sites": {
+        "features": 27355,
+        "kept": 5073,
+        "by_class_kept_of": {
+          "phospho": "2740/19313",
+          "acetylK": "667/2935",
+          "other": "179/1225",
+          "acetylNterm": "671/1138",
+          "succinyl": "215/1138",
+          "me1R": "151/459",
+          "hydroxyP": "183/288",
+          "me2R": "71/251",
+          "hydroxybutyryl": "26/156",
+          "glutaryl": "33/101",
+          "me1K": "29/96",
+          "crotonyl": "14/62",
+          "hydroxyK": "26/53",
+          "me3K": "28/51",
+          "me2K": "27/46",
+          "malonyl": "9/28",
+          "butyryl": "4/15"
+        },
+        "tsv": "F:/pxreprise_ptmdb_v11/sites\\uniprot_sites_rat.tsv",
+        "tsv_sha256": "333dd467ad459e70751c367cc047bf5f9192dc9c2d7104197dc24a5fb6ea9e1f"
+      },
+      "wall_s": 22,
+      "moved_to_current_entry": {
+        "previous_proteome": "F:/aging_data/db/UP000002494_all_genecentric_2026_03_agingPTM-v9.xml",
+        "previous_sha256": "e7c498cf0c813939675eb6356eb2ac6d8d3394d14709d2e9cda18674e8d835ec",
+        "moved": 2,
+        "tsv": "F:/pxreprise_ptmdb_v11/sites\\sites_moved_rat.tsv",
+        "rule": "a site on an accession the proteome no longer has moves to the one current entry of its gene (Ensembl gene ID, else primary gene name) where the previous sequence around it (7 residues each side) occurs exactly once (D91)"
+      }
+    }
+  },
+  "wall_s": 275.5
+}

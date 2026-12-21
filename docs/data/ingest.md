@@ -19,7 +19,8 @@ producer's work root                          bundle store
 ## Install
 
 `datarepo` is one self-contained program: download the archive for your platform from a
-[release](https://github.com/smith-chem-wisc/dataRepo/releases) and unpack it (see
+[PXReprise release](https://github.com/smith-chem-wisc/PXReprise/releases) (from 1.0.0; it holds the
+engine and datarepo) and unpack it (see
 [operating.md](operating.md#1-install-one-released-version)). It reads MetaMorpheus output with
 mzLib, which is inside it, so nothing else is installed.
 
@@ -30,9 +31,9 @@ datarepo doctor                # what this build is, and whether an MCP server i
 `doctor` is the first thing to run on a new machine:
 
 ```
-datarepo 1.5.0  schema 0.0.17
+datarepo 1.0.0  schema 0.0.17
   runtime          .NET 10.0.10
-  mzLib            1.0.598.0
+  mzLib            1.0.602.0
   parquet          ParquetSharp 24.0.0.0
   mcp SDK          ModelContextProtocol 2.2.0.0
 …
@@ -92,6 +93,11 @@ datasets:
     metamorpheus: "1.1.11"
     flags: [low_id_rate, no_design_file, no_output_sdrf]
 ```
+
+`work_root` must be the root the producer's provenance names its inputs against (`"root": "work_root"`): for PXReprise,
+the machine file's `work_root`. The searched databases, the earlier stages' records and `<work_root>/mm_settings/<release>`
+are all read under it, and a database that is not there is skipped, so a wrong root is no error. It costs the bundle its
+databases, its sites in shared peptides and its modification definitions.
 
 Only `include` is ingested. `hold` and `exclude` are **refused with the producer's own reason**:
 
@@ -165,6 +171,8 @@ are part of the bundle id, so renaming the schema gives a new bundle id and noth
 | `AllPSMs.psmtsv`, `AllPeptides.psmtsv` | **mzLib** | `Psm`, `Peptidoform`, `Protein`, `PtmSite` |
 | `AllQuantifiedPeptides.tsv`, `AllQuantifiedProteinGroups.tsv`, `AllQuantifiedPeaks.tsv` | dataRepo | `QuantValue`, `ProteinGroup` |
 | an isobaric search's `TmtDesign.txt`, `PeptideQuantification.tsv`, `ProteinGroupQuantification.tsv` and `AllProteinGroups.tsv` | dataRepo | `Assay` per (file, channel), `QuantValue` (`DEF-TMT-PEP`, `DEF-TMT-PROT`), `ProteinGroup`; `RawQuantification.tsv` is copied, never read |
+| a DIA library search's `AllDiaPrecursors.tsv` and `AllDiaPeptides.tsv` (schema 0.0.18) | dataRepo | `Precursor`, `QuantValue` (`DEF-DIA-PREC`), `Peptidoform`, `Protein`, `PtmSite` |
+| a DIA library search's `AllDiaProteinGroups.tsv` | dataRepo | `ProteinGroup`; `DiaCalibrationSummary.tsv`, `DiaIrtCalibration.tsv`, the library's build record and the design are copied, never read |
 | `ExperimentalDesign.tsv` beside the protein-group table, only when that table is labelled by sample | dataRepo | which run each protein-group `QuantValue` and `PtmStoichiometry` row belongs to |
 | the executed task `.toml` files | dataRepo | `SearchModification` |
 | `results.txt` | dataRepo | `Metric`, and the numbers the ingest reconciles against |
@@ -189,7 +197,11 @@ that applies:
    row, and its source names must group the searched files exactly as the search's
    `ExperimentalDesign.tsv` does (one source name per design sample, and the reverse). Otherwise the
    ingest is refused, naming the files and samples, because the stored protein values belong to the
-   search's samples. The path is not part of the bundle id, but the file's bytes are.
+   search's samples. For an **isobaric** search (from PXReprise 1.0.1; 1.0.0 refused every one), the check
+   is against its `TmtDesign.txt` instead: each channel the design gives a sample (every one not marked
+   `empty`) must be named by exactly one row, by its data file and `comment[label]`. That is because an
+   isobaric value belongs to one file and channel, and is never summed across files. The path is not part
+   of the bundle id, but the file's bytes are.
 2. **The SDRF the search's design came from**, when its provenance's `experimental_design.source` is
    `question` or `deposit`. It is read only if its sha256 is the recorded `sdrf_sha256`. A file edited
    after the search is not that search's record, so the ingest is refused by name; restore the recorded
@@ -289,6 +301,68 @@ tables, one column per file and channel. When the search wrote them:
   channel.
 - The isobaric reader's version is declared into each isobaric bundle's id (`isobaric_reader`), so a change to it moves
   isobaric bundles alone. `bundle.json`'s `isobaric` block counts what each table gave and left out.
+
+**A DIA library search** (schema 0.0.18, ingest path `cs-1.6.0`; G158 (b), D79). MetaMorpheus's
+`DiaLibrarySearch` task, from 1.1.16, writes `AllDiaPrecursors.tsv`, `AllDiaPeptides.tsv` and `AllDiaProteinGroups.tsv`, and no PSMs.
+The bundle has label-free's shape: peptidoforms, protein groups, proteins and sites as a DDA bundle has them. Its per-run
+quantity sits on a precursor where label-free's sits on a peptidoform.
+
+- **The manifest entry routes it:** `acquisition: DIA` with `search_results` naming the DIA task's folder. An entry that
+  says DIA over a folder with no `AllDiaPrecursors.tsv` is refused, and so is the reverse.
+- **One rule, the search's own:** the task writes only the rows that pass its `FilterThreshold` on every q-value it
+  computes. So `datasets.confidence_rule` is `dia_q_value`, and no row is filtered at ingest. A search cut anywhere but
+  0.01 is refused, since its rows would be another set. So is one whose task file names no threshold.
+- **`precursors` holds one row per run and precursor:** the run, the charge, the scores and q-values (per run and global),
+  and the library and apex retention times.
+  - `precursor_id` is `<dataset_id>:<ProForma>/<charge>`, the same in every run.
+  - `protein_accessions` is NULL where the library entry named no protein (`dia_precursors_without_accession`).
+- **`quant_values` holds one `DEF-DIA-PREC` value per filled `Precursor Quantity`**, as `feature_type` `precursor` on the
+  run's assay.
+  - A blank stores no row, as an unmeasured label-free intensity stores none.
+  - A filled quantity that is not finite and above 0 is refused.
+  - `detection_type`, `pip_q_value` and `mbr_kept` are NULL. They name DDA's kinds.
+- **What each quantity is, where the search says it** (schema 0.0.19; MetaMorpheus #3009, unreleased):
+  - `precursors.quantity_kind` is the file's `Quantity State`, word for word: `Value`, `BelowFloor` or `NotLooked`
+    (`DEF-DIA-KIND`). `quantity_floor` is its `Quantity Floor`. A floor of 0 means the floor is not known, so it is NULL.
+  - `ms1_quantity`, `ms1_quantity_kind` and `ms1_quantity_floor` are the MS1 columns (`DEF-DIA-MS1`). They stay out of
+    `quant_values`, so a sum over a DIA dataset's quantities cannot mix MS1 areas with fragment areas.
+  - **Refused:** a kind with another name; a quantity without `Value`, or `Value` without a quantity; a floor that is not a
+    finite number, 0 or more; and, in a file that carries kinds, a row with neither a quantity nor a kind.
+  - 1.1.16 writes none of these, so they are NULL and a blank quantity reads as `NotLooked`. `dia_quantity_kinds_absent`
+    counts the blanks.
+- **`peptidoforms` come from both tables:** every passing precursor, and every row of `AllDiaPeptides.tsv`.
+  - `best_q_value` is the lowest global precursor q-value.
+  - `peptide_q_value` is the peptide table's `QValue_Peptide_Global`, NULL for a peptidoform with no peptide row.
+  - `n_psms`, the notch and the PEP columns are NULL: the task computes none of them.
+- **Sites come from the passing precursors,** placed where the library entry put each modification. The search does not
+  localize, and `n_psms` and `best_ambiguity_level` are NULL.
+- **The protein groups can be left out:** the manifest entry's `leave_out` ([operating.md](operating.md)). The group table is
+  then not read and is no source of the bundle, `protein_groups` has no rows, and `protein_groups_left_out` gives the reason.
+- **A protein's gene and species names** come from the group table. An accession in no group takes them from its own entry in
+  the searched databases, and has none where two databases name it differently.
+- **No occupancy is stored** (`occupancy_not_ingested`). For DIA it comes only from MetaMorpheus's own DIA writer, never
+  from the ingest (D79).
+- **The library is part of what was measured.** Its file name and sha256 come from the search provenance's input of role
+  `spectral_library` (`datasets.spectral_library`, `spectral_library_sha256`). An ingest with no such input is refused.
+  The input of role `spectral_library_build_record` is copied into `sources/`. If its schema is
+  `pxreprise-dia-library-build/1` or `pxreprise-dia-library-search/1`, its `library.sha256` must be the searched
+  library's, or the ingest is refused. Any other record is copied unread (`dia_library_record_unread`).
+- **Every run has rows, unless the search skipped it and says so:** the provenance's `dia_precursors.runs_skipped`.
+  - A run listed there with rows is refused.
+  - A run with no rows that is not listed is refused.
+  - A listed run with no rows is kept, with `dia_run_skipped`.
+- **A `File Name` keeps its extension** (`X.raw`, or `X.mzML` for a search of the runs' mzML). The run is found without
+  it. A name that is no run of the deposit is refused.
+- **Decoys are kept** (G178). From MetaMorpheus #3028 (after 1.1.16) the three tables also list the decoys that pass,
+  labelled `D`. They are stored as a DDA search's decoys are:
+  - `precursors.target_decoy` is `decoy`, and their quantities are in `quant_values`;
+  - every 1% view leaves them out.
+- **Reconciliation:** results.txt counts targets and contaminants, never a decoy, so two counts are compared with it:
+  - the distinct precursors that are not decoys, against `dia_precursors.precursors` (results.txt's headline);
+  - each run's rows that are not decoys, against `dia_precursors.runs`.
+
+  `bundle.json`'s `dia` block counts rows, precursors, quantities and blanks, and keeps the table's note lines
+  (`# contaminants: assessed`). Where the search listed decoys, it also counts them, in `decoy_precursors`.
 
 ## What it writes
 
@@ -525,7 +599,8 @@ is what they have always effectively been. Asked as DATAREPO-26.
 ## Reproducing a bundle
 
 A bundle id is a hash of every input, the schema version and the ingest path's version
-(`BundleWriter.IngesterVersion`, `cs-1.1.0` in 1.1.0 to 1.3.6, `cs-1.2.0` from 1.4.0), so **two sites get the same bundle id exactly
+(`BundleWriter.IngesterVersion`, `cs-1.1.0` in 1.1.0 to 1.3.6, `cs-1.2.0` in 1.4.0 to 1.4.5, `cs-1.5.0` from 1.5.0, which
+PXReprise 1.0.0 carries), so **two sites get the same bundle id exactly
 when they would write the same rows**. To reproduce one:
 
 1. **Use the release that wrote it.** `bundle.json`'s `ingester.version` names the program's version
@@ -542,11 +617,18 @@ when they would write the same rows**. To reproduce one:
 **If a database is missing, the ingest does not fail.** It writes the bundle anyway, and the
 result is not the same bundle:
 
+- a `search_database_missing` finding names each missing file, where it was looked for (against the manifest's
+  `work_root`), and the sha256 the search recorded, which finds a copy kept by hash;
 - sites on single-accession PSMs are still placed, from the producer's own spans;
 - sites for shared peptides on proteins it cannot see are **not written** and are counted in the
-  `unplaced_ptm_sites` finding, which names the missing file;
+  `unplaced_ptm_sites` finding;
 - the missing database is absent from `sources`, so **the bundle id differs** -- which is
   correct, because the rows do.
+
+A MetaMorpheus settings folder that is not on disk (`--mm-settings`, or `<work_root>/mm_settings/<release>`) is the
+same kind of loss: no modification definitions are loaded, so more modifications are left unresolved. It raises
+`search_settings_missing`, naming the folder. A manifest whose `work_root` is not the root the provenance names its
+inputs against raises both at once.
 
 A database that is present but **differs** from the searched one (wrong sha256) stops the ingest, and so does one
 that reads as having **no entries**. A UniProt XML is read in any namespace (UniProt's `http://` or `https://`, or
@@ -586,20 +668,34 @@ It exits 1 on any failure. Against aging's 0.9.0 bundles it fails (PXD036557: 29
 | `sdrf_conflicting_rows` | warning | The SDRF's rows for one source name write different values in a sample-level column (a characteristic, a factor value, material type or their source comments). That sample gets no value there: no `sample_characteristics` row, and the `samples` column read from it is NULL. No row's value is taken over another's. The message names each column, its values and the runs of the rows that wrote them. |
 | `no_sdrf` | warning | No SDRF; each run was given a synthetic, unannotated sample. |
 | `count_mismatch` | warning | A count disagrees with the producer's summary. |
+| `confidence_rule_partly_trained` | warning | The search filtered on the PEP q-value and results.txt says PEP was trained for only some of its target peptides, without saying which. `peptidoforms_1pct` reads each one's PEP q-value where it is in [0, 1] and its notch otherwise (`pep_q_value_or_notch`), which can differ from the producer's set. |
 | `peptide_rows_localization_ambiguous` | warning | Rows of `AllQuantifiedPeptides.tsv` name several full sequences joined by `|`: peptides whose modification site the search did not settle (MetaMorpheus #2917). Their values are not stored, since storing them under one sequence would place them on a site the search never decided. The message gives the number of rows and values, and examples. |
 | `unresolved_modifications` | warning | A modification has neither a UNIMOD accession nor a mass. Its `ptm_sites` rows exist and carry `modification_name`, with `modification` null. |
 | `unmatched_runs` | warning | A run the search reported is not a deposited file. |
 | `ptm_site_residue_mismatch` | warning | A written site names a residue that is not at its position in the searched sequence, or lies beyond the protein. Should never fire; it is the self-check for DATAREPO-32. |
 | `unplaced_ptm_sites` | warning | Some (PSM, protein) pairs got no `ptm_sites` row because the stored peptide is not in that protein's sequence (typically a level 4/5 PSM whose protein carries a different candidate peptide), the protein has no sequence in the searched databases, or a database was missing. Counts are in `bundle.json` under `protein_databases`. |
+| `search_database_missing` | warning | A protein database the search provenance names is not on disk where the manifest's `work_root` puts it. None of its proteins was read: no `dataset_databases` row, specificity decided without them, shared-peptide sites on them not placed. The message gives each path and the sha256 the search recorded. |
+| `search_settings_missing` | warning | The MetaMorpheus settings folder (`--mm-settings`, or `<work_root>/mm_settings/<release>`) is not on disk, so no modification definitions were loaded; those left unresolved are in `unresolved_modifications`. |
 | `collapsed_duplicate_rows` | info | The producer wrote a row more than once, identical in every column; the copies were dropped. |
 | `metric_conflict` | warning | One metric reached the bundle from two sources under one definition, and they disagree. |
-| `isobaric_channels_not_in_sdrf` | warning | Channels of the search's `TmtDesign.txt` that no SDRF row names by file and label; their assays sit on the design's own sample. |
+| `isobaric_channels_not_in_sdrf` | warning | Channels of the search's `TmtDesign.txt` that hold a sample and that no SDRF row names by file and label; their assays sit on the design's own sample. |
 | `isobaric_files_uncalibrated` | info | Files an isobaric search read as acquired, not calibrated (no `-calib` in their searched name). |
 | `isobaric_reference_channels` | info | Channels whose design `Sample Type` is not `study sample`: their values measure that reference; an `empty` channel's assay has no sample (from 1.5.0). |
 | `isobaric_plex_exceeded` | warning | A file of the design has more channels than the manifest's `labelling_plex`. |
 | `isobaric_unlabelled_peptides` | warning | Rows of `PeptideQuantification.tsv` with no multiplex label, stored as written: co-isolated interference (QuantProject 066, rule 4). |
 | `isobaric_rows_ambiguous_*`, `isobaric_rows_repeated_*`, `isobaric_rows_unplaced_*`, `isobaric_columns_missing_*` | warning | Rows of an isobaric table (`_peptides`, `_protein_groups`) not stored: a `|`-joined key, a key on several rows, a key naming no feature of the bundle; or design channels with no column. |
 | `isobaric_values_without_peptidoform_peptides` | info | Peptidoforms with `DEF-TMT-PEP` values and no `peptidoforms` row. |
+| `occupancy_not_ingested` | info | PTM site occupancy was not stored, and the message says why (an isobaric search's count cell is per file; a DIA search's comes only from MetaMorpheus's DIA writer). `ptm_stoichiometry` has no rows because of that, not because no site was modified. |
+| `dia_precursor_quantities_only` | info | A DIA dataset's `quant_values` are of precursors alone: the search writes no peptide or protein-group quantity. |
+| `dia_quantity_kinds_absent` | info | A DIA search's precursor table writes no quantity kinds, so its blank `Precursor Quantity` cells, counted here, are read as `NotLooked` and store no row. Such a file cannot tell a precursor below the floor from one not looked for. |
+| `dia_precursors_without_accession` | info | DIA precursor rows whose library entry named no protein: stored with `protein_accessions` NULL, placing no site. |
+| `dia_precursors_unparsed` | warning | DIA precursor rows whose full sequence gave no ProForma: not stored. |
+| `dia_quantities_colliding` | warning | Two engine full sequences that resolve to one ProForma were quantified in one run at one charge. Neither value is stored, since one cannot be chosen; their `precursors` rows are kept. |
+| `dia_run_skipped` | warning | The DIA search skipped this run (its provenance says why), so it has no precursor and no quantity. The run is kept. |
+| `dia_library_record_missing` | warning | The search provenance names no build record for its spectral library, or the named one was not found with its recorded sha256. |
+| `dia_library_record_unread` | info | The library's build record is copied into `sources/` and not read: its schema is not one the ingest checks against the library searched. |
+| `protein_groups_left_out` | info | The manifest entry leaves this DIA search's protein groups out (`leave_out`), and the message says why. `protein_groups` has no rows because of that, not because no protein was identified. |
+| `dia_peptides_missing`, `dia_protein_groups_missing` | warning | The DIA search wrote no `AllDiaPeptides.tsv` (no peptidoform has a `peptide_q_value`) or no `AllDiaProteinGroups.tsv` (no protein groups). |
 | `sample_quant_not_stored` | warning | A protein-group column is a design sample that belongs to no assay: not one run (several files, a file that is not a run, or a run another sample also names), and not one SDRF sample's files, which would have made it a pooled assay. Its protein-group quantities and occupancy are not stored, so a missing value there means "not stored", not "not measured". |
 
 The producer's own flags arrive as findings too, keeping their original text.

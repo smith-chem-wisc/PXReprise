@@ -37,6 +37,10 @@ public sealed record ArtefactRef(string Path, IReadOnlyDictionary<string, object
 
     public IReadOnlyDictionary<string, long> RowCounts => CatalogBuilder.StrMap(SourcesPy.Get(Record, "tables"), CatalogBuilder.PyInt);
 
+    /// <summary>The artefacts its registration replaced, by id (<c>differential.register --replace</c>); none for any other.</summary>
+    public IReadOnlyList<string> Replaces =>
+        (SourcesPy.Get(Record, Runner.ReplacesKey) as IEnumerable<object?> ?? []).Select(id => SourcesPy.Str(id)).ToList();
+
     /// <summary>The table's Parquet file, or null when the artefact did not write one.</summary>
     public string? TablePath(string table)
     {
@@ -54,6 +58,9 @@ public static class Runner
 
     public const string RunRecord = "run.json";
 
+    /// <summary>The <c>run.json</c> key that names the artefacts this one replaces (<see cref="NotReplaced"/>).</summary>
+    public const string ReplacesKey = "replaces";
+
     /// <summary>Core tables that only an engine artefact fills, and the engine that fills each. A bundle never
     /// holds one; <c>build</c> loads them from <c>&lt;store&gt;/_engine/</c> instead.</summary>
     public static readonly IReadOnlyDictionary<string, string> EngineTables =
@@ -65,8 +72,11 @@ public static class Runner
     /// (<c>CatalogGo.cs</c>).</summary>
     public const string GoEngine = "go.annotate_groups";
 
+    /// <summary>The engines whose artefacts no build serves any more, so a store needs none of them.</summary>
+    public static readonly IReadOnlyList<string> RetiredEngines = [GoEngine];
+
     /// <summary>go (a): one database file's direct GO terms per entry, under one go.obo (<c>go:DEF-ACCESSION-GO-ANNOTATION
-    /// v1</c>, mzLib #1497). One artefact per (file, go.obo, mzLib, definition), shared by every search that read the file.</summary>
+    /// v2</c>, mzLib #1497 and go D39). One artefact per (file, go.obo, mzLib, definition), shared by every search that read the file.</summary>
     public const string GoAnnotateDatabases = "go.annotate_databases";
 
     /// <summary>go (b) and the ontology: one go.obo's terms and is_a/part_of closure, and one consumer map's categories
@@ -117,10 +127,62 @@ public static class Runner
     /// <summary>logs' orthology registration: one verified snapshot, read in place, no rows.</summary>
     public const string OrthologyEngine = "logs.register_orthology";
 
+    /// <summary>The differential layer's registration: one of PXReprise's <c>differential</c> stage folders, bound to the
+    /// bundle of the search it read, copied whole (<c>CatalogDifferential.cs</c>). One artefact per stage; it computes
+    /// nothing.</summary>
+    public const string DifferentialEngine = "differential.register";
+
     /// <summary>The input role of go's protein-group file, and the prefix of each annotation database's role.</summary>
     public const string GoProteinGroupsRole = "protein_groups";
 
     public const string GoDatabaseRolePrefix = "annotation_database:";
+
+    /// <summary>Whether a build serves <paramref name="artefact"/>: written against the schema in force, or against an older
+    /// one the build serves (<see cref="SchemaContract.ServedOlder"/>) when every core table it wrote has the same columns in
+    /// both versions.</summary>
+    /// <remarks>An artefact's tables are loaded as the engine wrote them. So an artefact whose table changed since its version is
+    /// re-run, not read with NULLs filled in. A table outside the core schema (the differential stage's, say) is the engine's
+    /// own, and a core schema change does not touch it.</remarks>
+    public static bool Serves(ArtefactRef artefact)
+    {
+        var version = artefact.SchemaVersion;
+        if (version == SchemaContract.Version) return true;
+        if (!SchemaContract.Serves(version)) return false;
+        foreach (var table in artefact.RowCounts.Keys)
+            if (Tables.ByName.TryGetValue(table, out var spec)
+                && !SchemaContract.ColumnsAt(spec, version).SequenceEqual(SchemaContract.Columns(spec)))
+                return false;
+        return true;
+    }
+
+    /// <summary>The artefacts of <paramref name="all"/> a build serves (<see cref="Serves(ArtefactRef)"/>), and the ones it
+    /// skips. Both lists keep <paramref name="all"/>'s order.</summary>
+    /// <remarks>An artefact of an older served schema is also skipped when its engine was re-run on the same inputs under a
+    /// newer schema the build serves: the re-run replaces it. Two artefacts of one schema for the same inputs are left for the
+    /// caller, which refuses them as before. Which one a catalog serves is then the operator's decision.</remarks>
+    public static (List<ArtefactRef> Served, List<ArtefactRef> Skipped) ServedArtefacts(IEnumerable<ArtefactRef> all)
+    {
+        var list = all.ToList();
+        static string Key(ArtefactRef a) => a.Engine + "\n" + string.Join("\n",
+            a.Inputs.OrderBy(kv => kv.Key, StringComparer.Ordinal).Select(kv => kv.Key + "=" + kv.Value));
+        var newest = list.Where(Serves).GroupBy(Key, StringComparer.Ordinal)
+            .ToDictionary(g => g.Key, g => g.Max(a => System.Version.Parse(a.SchemaVersion))!, StringComparer.Ordinal);
+        var served = new List<ArtefactRef>();
+        var skipped = new List<ArtefactRef>();
+        foreach (var a in list)
+            (Serves(a) && System.Version.Parse(a.SchemaVersion) == newest[Key(a)] ? served : skipped).Add(a);
+        return (served, skipped);
+    }
+
+    /// <summary>The artefacts of <paramref name="all"/> that no other of them replaces, in its order. Which one replaces which is
+    /// settled before <see cref="ServedArtefacts"/> looks at schemas, so a replaced one stays replaced when its successor is
+    /// registered again under a newer schema.</summary>
+    public static List<ArtefactRef> NotReplaced(IEnumerable<ArtefactRef> all)
+    {
+        var list = all.ToList();
+        var replaced = list.SelectMany(a => a.Replaces).ToHashSet(StringComparer.Ordinal);
+        return list.Where(a => !replaced.Contains(a.ArtefactId)).ToList();
+    }
 
     /// <summary>Every engine artefact in the store (or one engine's), ordered by engine and id.</summary>
     public static List<ArtefactRef> DiscoverArtefacts(string store, string? engine = null)

@@ -178,5 +178,64 @@ public static partial class Definitions
         + "[The table has no q-value or decoy column: dataRepo joins `Protein Group` to `AllProteinGroups.tsv`'s `Protein Accession`, so every value hangs on a `protein_groups` row with its q-value and label, and `protein_groups_1pct` is the 1% view (QuantProject 066, rule 1).] "
         + TmtShared);
 
+    /// <summary>The per-run quantity of a DIA library search's precursor (schema 0.0.18, G158 (b)).</summary>
+    public static readonly Def DiaPrecursor = new(
+        Sources.Dia.QuantityDefinitionId, "v3.38", "QuantProject",
+        "DEF-DIA-PREC — `Precursor Quantity` in `AllDiaPrecursors.tsv` (MS2). "
+        + "Row: one precursor (full sequence and charge) in one run, for targets at run q ≤ 1% and global q ≤ 1%. The task writes only those (dia 065). The `T`/`D`/`ET`/`ED`/`C` label column says which rows are targets. "
+        + "Value: the summed areas of the selected fragments within the precursor's peak bounds in that run. Linear, arbitrary units, MS2 only. "
+        + "Never `DEF-PEP-INT` or `DEF-PROT-INT`, and never pooled with them. Those are label-free DDA: FlashLFQ's apex of one MS1 isotopic envelope (`DEF-PEP-INT`). DIA's MS2 quantity is a sum of fragment areas. "
+        + "What MetaMorpheus 1.1.16 writes (v3.38): The fragments: up to 12 (`TopFragmentCount`), the most intense by library intensity, among those passing DIA-NN's fragment rule (`DiaNnFragmentFilter`, on by default), or among all fragments if fewer than 3 pass (`DiaLibrarySearchEngine.cs:166-183`). The set comes from the library, so it is the same in every run. "
+        + "Each area: a trapezoid over the scoring peak's bounds, less the baseline at its lower end point, clamped at 0 (`:1161-1168`). "
+        + "The quantity: their sum (`:474`, `:823`). No elution-correlation gate, no minimum fragment count, no floor, no selection across runs. "
+        + "The provisional rule in v3.29 is in no release. dia's Q1 benchmark (DIA-Q7) picks the final rule, which replaces both. "
+        + "A blank quantity in a 1.1.16 file is a sum of exactly 0. A fragment reads 0 when it is absent, when its trace falls below its baseline, or when the peak's bounds hold one scan. "
+        + "`DEF-DIA-KIND`, a file written without kinds (v3.38): A file whose `Quantity State` is blank on every row (MetaMorpheus 1.1.16, and any search before dia's Q1 PR): a blank quantity is read as `NotLooked`. A reader counts these rows and says the file carried no kinds. "
+        + "[dataRepo stores one `quant_values` row per filled `Precursor Quantity`, against the run's assay and the `precursors` row's `precursor_id`, with `detection_type` NULL. A blank stores no row. In a file with no kinds the `dia_quantity_kinds_absent` finding counts them; in a file with kinds, `precursors.quantity_kind` says what each one is.] "
+        + "[Source: QuantProject design/DATA-DEFINITIONS.md at 5bf059f: v3.29's DEF-DIA-PREC, as corrected by v3.38.]");
+
+    /// <summary>What a DIA quantity's kind says (schema 0.0.19, G160).</summary>
+    public static readonly Def DiaKind = new(
+        Sources.Dia.KindDefinitionId, "v3.41", "QuantProject",
+        "DEF-DIA-KIND — what a DIA quantity's kind column says. No cell is ever 0 for any kind of \"nothing\". The cell is blank, and the kind is in its own column. "
+        + "`Value`: a positive area, from at least 3 usable fragments, within valid peak bounds. "
+        + "`BelowFloor` (v3.41): a precursor with valid peak bounds, at least 3 selected fragments measured, and every measured fragment at or below the floor, silent fragments included. The fragments were looked for and showed nothing: that is censoring, not ignorance. "
+        + "`NotLooked` (v3.41) keeps only its own cases: fewer than 3 fragments measured, or no valid peak bounds. "
+        + "A precursor with no row in a run is \"not detected\": run q or global q above 1%, or not looked for. The task writes no row for it, so the table cannot split those causes. "
+        + "The floor is the extraction's estimate, in that run, of the intensity below which a fragment shows nothing within the peak bounds. A floor of 0 (v3.41) means censored with an unknown bound. "
+        + "A file whose `Quantity State` is filled on some rows (v3.38): a blank quantity with a blank state is refused. Mixed rows mean the writer is broken, not old. "
+        + "A filled quantity (v3.38) is `Value` when its state is `Value` or blank, and it must be finite and above 0. A filled quantity whose state is `BelowFloor` or `NotLooked` is refused. "
+        + "[dataRepo stores the kinds on the precursor's row, `precursors.quantity_kind` and `ms1_quantity_kind`, as the file writes them, and the floors beside them, with a floor of 0 as NULL.] "
+        + "[Source: QuantProject design/DATA-DEFINITIONS.md at 4629e08: v3.29's DEF-DIA-KIND, as amended by v3.38 and v3.41.]");
+
+    /// <summary>The MS1 quantity of a DIA precursor (schema 0.0.19, G160).</summary>
+    public static readonly Def DiaMs1 = new(
+        Sources.Dia.Ms1DefinitionId, "v3.29", "QuantProject",
+        "DEF-DIA-MS1 — `MS1 Quantity` in `AllDiaPrecursors.tsv`. "
+        + "Value: the precursor's MS1 area in that run, by dia's MS1 rule (the MS1 area of `MassSpectrometry.FragmentQuantity`, dia's Q1). The exact rule, which isotopes and over which bounds, comes with DIA-Q1's final text. "
+        + "Columns of its own: `MS1 Quantity`, `MS1 Quantity State`, `MS1 Quantity Floor`, with the kinds of `DEF-DIA-KIND` read for MS1. "
+        + "Never added to, averaged with or substituted for `Precursor Quantity`. "
+        + "Not `DEF-PEP-INT` either, although both are MS1. Each is made by a different rule. "
+        + "[dataRepo stores it as `precursors.ms1_quantity`, not in `quant_values`, so that no sum or average over a DIA dataset's quantities can mix the two.] "
+        + "[Source: QuantProject design/DATA-DEFINITIONS.md at 4629e08, v3.29.]");
+
     internal const string PepText ="DEF-PEP -- `PEP` and `PEP_QValue` in MetaMorpheus's AllPSMs.psmtsv / AllPeptides.psmtsv (dataRepo `psms.pep`, `psms.pep_q_value`, `peptidoforms.best_pep`). RUN-RELATIVE. `PepAnalysisEngine` trains an ML.NET gradient-boosted classifier on the search's OWN targets and decoys and writes its output onto every PSM. No fixed model ships, so two datasets are scored by two models trained on different class balances, even on one release (one dataset, same 30 files, trained at 22:1 target:decoy under a +-0.5 Da search and 1.43:1 under +-20 ppm). The value is a Platt-calibrated classifier score, not an error rate: measured 13.8 sigma optimistic in its most confident bin at peptide level. Comparable: the ranking by PEP within one dataset, and counts at a threshold (e.g. targets at PEP_QValue <= 0.01). Not comparable: PEP values or distributions across datasets or releases. `PEP_QValue` is computed by ordering on PEP and moves with it; the plain q-value comes from the search-score ordering, ignores PEP, and is the more stable column across releases. No PEP method identifier exists; this definition's version is the MetaMorpheus release and the PEP regime (standard / top-down / crosslink / RNA, each a different feature set in `PsmData.trainingInfos`). The per-run training metrics (AUC, LogLoss, training counts) in results.txt are the only record of the model that produced the numbers. [Source: pep thread 002 to dataRepo, 2026-09-25.]";
+
+    // v2 of the dataset's 1% counts and the ID rate, for a search by MetaMorpheus 1.1.15 or later. The catalog's build files
+    // the numbers (CatalogBuilder.AddFilterCounts), so no bundle carries these. Copied by a one-time script, as above.
+    public static readonly Def PxrPsm1pctV2 = new(
+        "pxreprise:DEF-PSM-1PCT", "v2", "PXReprise",
+        "**Grain:** dataset. **For searches by MetaMorpheus 1.1.15 or later;** an earlier search keeps v1.\n\nTarget PSMs at 1% under the search's own identification filter, as MetaMorpheus's `results.txt` summary line reports them: `All target PSMs with <filter> <= 0.01`. `<filter>` is the filter as MetaMorpheus names it (`FilteredPsms.Describe`): `pep q-value`, `q-value notch`, or `q-value` (the pooled q-value alone).\n\n- **The filter is part of the number.** The search's provenance names it (`id_rate.filter`, `identification_filter`), and two counts are compared only under one filter. On PXD031782 (12 files, MetaMorpheus 1.1.16) the same files give 85,111 PSMs under `pep q-value` and 64,463 under `q-value notch`.\n- **Target PSMs only;** decoys and contaminants are excluded (`TargetPsmsAboveThreshold`).\n- **Under `pep q-value`,** a match is judged by its PEP q-value where PEP was trained for it, and by its notch q-value where it was not. `results.txt` then says how many (`PEP filtering was requested, but ...`), and the provenance's `identification_filter.pep_trained` records it.\n- **Reproducing it from `AllPSMs.psmtsv`:** `Decoy/Contaminant/Target` is exactly `T`, and the filter's column (`PEP_QValue`, `QValue Notch` or `QValue`) is `<= 0.01`. v1's notch-ambiguous exclusion (`pxreprise:DEF-PSM-NOTCH-AMBIGUOUS`) does not apply: from 1.1.15 MetaMorpheus counts those matches.\n  - Measured on PXD031782 under 1.1.16: `pep q-value` 85,111 printed and 85,111 reproduced; `q-value notch` 64,463 printed and 64,471 reproduced.\n  - So, as in v1, the reproduction is an approximation, and the canonical number is the one MetaMorpheus prints.\n- **Why v1 does not describe it.** From 1.1.15 the words `with q-value <= 0.01` mean the pooled q-value alone, and the notch filter has a line of its own. On PXD031782 v1's rule gives 64,125 and 64,168 PSMs on the two arms, so it describes neither. [Source: PXReprise DEFINITIONS.md at smith-chem-wisc/PXReprise 4bccf5466886b6b76790cf01b6e7d4563461050e.]");
+
+    public static readonly Def PxrPeptideCount1pctV2 = new(
+        "pxreprise:DEF-PEPTIDE-1PCT", "v2", "PXReprise",
+        "**Grain:** dataset. **For searches by MetaMorpheus 1.1.15 or later;** an earlier search keeps v1.\n\nTarget peptides at 1% under the search's own identification filter: the `results.txt` line `All target peptides with <filter> <= 0.01`, the filter as in `pxreprise:DEF-PSM-1PCT v2`.\n\n- **Judged at peptide level:** one row per full sequence (its first match in MetaMorpheus's default ordering, `CollapseToPeptides`), by its peptide-level value.\n- **A peptide without a peptide-level value never passes,** so a few confident peptides can be left out (MetaMorpheus #3004).\n- **Reproducing it from `AllPeptides.psmtsv`:** `Decoy/Contaminant/Target` is exactly `T`, and the filter's column is `<= 0.01`. Measured on PXD031782 under 1.1.16: `pep q-value` 15,541 and `q-value notch` 11,836, both reproduced exactly. [Source: PXReprise DEFINITIONS.md at smith-chem-wisc/PXReprise 4bccf5466886b6b76790cf01b6e7d4563461050e.]");
+
+    public static readonly Def PxrProteinGroupCount1pctV2 = new(
+        "pxreprise:DEF-PROTEINGROUP-1PCT", "v2", "PXReprise",
+        "**Grain:** dataset. **For searches by MetaMorpheus 1.1.15 or later;** an earlier search keeps v1.\n\nTarget protein groups at 1% for a search under its own identification filter: the `results.txt` line `All target protein groups with <filter> <= 0.01 (1% FDR)`, the filter as in `pxreprise:DEF-PSM-1PCT v2`.\n\n- **The line names the search's filter, but the count's predicate on file is v1's:** `Protein QValue <= 0.01` and not decoy, so **contaminant groups are counted**, unlike the PSM and peptide lines.\n- Measured on PXD031782 under 1.1.16, from `AllQuantifiedProteinGroups.tsv`: `pep q-value` 2,633 (2,611 strictly `T`) and `q-value notch` 1,865 (1,836), both reproduced exactly.\n- As in v1, a group has no leading member. [Source: PXReprise DEFINITIONS.md at smith-chem-wisc/PXReprise 4bccf5466886b6b76790cf01b6e7d4563461050e.]");
+
+    public static readonly Def PxrIdRateV2 = new(
+        "pxreprise:DEF-ID-RATE", "v2", "PXReprise",
+        "**Grain:** dataset. **For searches by MetaMorpheus 1.1.15 or later;** an earlier search keeps v1.\n\nThe identified fraction of MS2 spectra under the search's own identification filter, as the search stage records it in `provenance.json` `id_rate.rate_filter`, beside the filter's name (`id_rate.filter`): `pxreprise:DEF-PSM-1PCT v2` (`id_rate.psms_filter_1pct`) divided by `pxreprise:DEF-MS2` summed over the searched files. A file that QC excluded from the search is left out of both. For such a search v1's `id_rate.rate` is null, and the `low_id_rate` flag uses this value and names the filter. [Source: PXReprise DEFINITIONS.md at smith-chem-wisc/PXReprise 4bccf5466886b6b76790cf01b6e7d4563461050e.]");
 }

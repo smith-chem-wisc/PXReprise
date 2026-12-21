@@ -1,17 +1,1068 @@
 # Changelog
 
-Every release says three things before anything else: whether it needs a different MetaMorpheus, whether your machine
-file needs a change, and whether it is safe to update while a batch is part-way through a queue. How to update:
-section 7, "Updating", of [Getting started](https://smith-chem-wisc.github.io/PXReprise/getting-started.html).
+Every release says four things before anything else: whether it needs a different MetaMorpheus, whether your machine
+file needs a change, whether it is safe to update while a batch is part-way through a queue, and what adopting it costs
+your repository (**Adopting:** a swap only, a swap and a catalog rebuild, or a full re-ingest). The release workflow
+refuses a section whose lead does not say **Adopting:**. How to update: section 7, "Updating", of
+[Getting started](https://smith-chem-wisc.github.io/PXReprise/getting-started.html).
+
+One release holds the engine (`pxreprise`) and `datarepo`, under one version, for Windows, Linux and macOS
+([decision 0073](docs/decisions/0073-one-release-for-the-engine-and-datarepo.md)). datarepo's own version line ended at
+1.5.0; its changes up to then are in [docs/data/CHANGELOG.md](docs/data/CHANGELOG.md).
 
 A new version of the engine never changes a finished result. Methods live in versioned profiles
 (`label-free-dda@2`), and every result's `provenance.json` records the PXReprise version that made it.
 
 ## Unreleased
 
-**MetaMorpheus** unchanged (1.1.14). **Machine file:** no change needed. **Safe mid-batch?** Yes: swap the pin as usual.
-Nothing searched under another profile changes. **Adopting:** a swap only. A question that wants it names `tmt-dda@5`
-before `tmt-dda@4` in its `profiles`, and each deposit QC refused for ion-trap HCD gets a `batch retry`.
+A question can split a deposit by cohort: separate experiments on different animals or donors that one deposit holds. The
+differential stage takes a corrected SDRF that regroups a TMT search's files into the deposit's plexes, so a fractionated
+deposit searched with one plex per file gets its statistics from the stored search. The catalog serves a DIA dataset's
+peptides and precursors (format 19), with or without its protein groups, gives each PTM site its modification's category and sequence window, and reads a
+site that was covered and never seen modified as a bound, not a measured zero (schema 0.0.19). aging's study layer moves
+to 0.8.0.
+
+**MetaMorpheus:** 1.1.17 for the three new profile versions (below); 1.1.16 for the ones PXReprise 1.1.0 runs.
+
+**Machine file:** new optional keys: `temp_dir`, and the search worker's `[worker] role` and `[workers] search_window`,
+`search_quiet_hours` and `search_assignment_hours` (below). Nothing to change: by default temporary files go to a `temp`
+folder under `work_root`, a worker probes, and no whole searches are assigned.
+
+**Databases:** `label-free-dda@19` and `tmt-dda@9` need the agingPTM-v11 files in the machine's `database_dir` (UniProt
+2026_04; their record is `data/ptm-db/agingPTM-v11`). `label-free-dda-lowres@13` reads agingPTM-v3, as before.
+
+**Safe mid-batch?** Yes: swap the pin and its datarepo together, as usual. A question that splits by `cohort` loads only
+on this release and ingests only with its datarepo: write such a block once both are live, since a question the running
+pin cannot read stops the driver.
+
+**Adopting:** a swap and a catalog rebuild, and **one step first for an instance that publishes a study layer: run
+`datarepo study` again with this release before its first publish.** aging's layer moves to 0.8.0, and a build refuses a
+study bundle of another layer. No stored bundle id moves and nothing is re-ingested: the build serves 0.0.17 and 0.0.18
+bundles as written. The first publish derives every deposit's catalog rows once, since the catalog format moves to 19; a
+deposit ingested or re-ingested on this release gets a new bundle id (schema 0.0.19, `cs-1.7.0`). An instance that
+runs ptmQtl's engines runs `ptmqtl.site_pairs` and `ptmqtl.pool_pairs` again (`DEF-PTM-PAIR v4`, below). An instance
+that runs go's three engines runs them again over every dataset, since go's rows are now labelled v2 (below); on aging's
+store that is 85 database files and about 330 searches, and aging's publish already runs them before each build.
+**Differential statistics already stored are worth running again, once** (`pxreprise differential` over each delivered
+search; no search is repeated): their p-values are too small (mzLib 1.0.602, below). The batch registers the new ones in
+place of the old at its publishes.
+
+- **GPTMD looks for ubiquitin's GG only where the protease leaves it: `label-free-dda@18`**
+  ([decision 0110](docs/decisions/0110-protease-remnants-go-to-gptmd-by-protease.md)). Earlier versions offered GPTMD the
+  trypsin remnant of ubiquitin (GG on K) for every deposit, so a Lys-C, Glu-C, Asp-N or chymotrypsin deposit could get GG
+  sites that cannot be ubiquitin's. A profile's new `[protease_mods]` table maps a protease to the remnants it leaves, and
+  a search adds them to GPTMD only for a deposit that protease cut (the union, for one cut file by file). @18 gives GG to
+  trypsin, Arg-C, trypsin+Glu-C and trypsin+chymotrypsin, and the human SUMO-1 and SUMO-2/3 remnants to Asp-N; nothing
+  else in it differs from @17. Every search's chemistry record now names the alkylating reagent in words
+  (`alkylation_reagent`), and a GG offer on a deposit not known to use chloroacetamide carries a note: GG on K has the
+  formula of two carbamidomethyls on one lysine, an iodoacetamide side reaction. A question takes it by naming
+  `label-free-dda@18`; results already searched keep their version.
+- **An enriched deposit whose MS2 is read in the ion trap is searched for what it was enriched for:
+  `label-free-dda-lowres@12`** ([decision 0112](docs/decisions/0112-enriched-ion-trap-deposits-search-their-enriched-class.md)).
+  The engine adds the enrichment modifications (phospho, GG, acetyl) as variable only in the probe search. An Orbitrap
+  deposit's full search reaches them through GPTMD; the ion-trap profiles run no GPTMD, so their search placed the
+  enriched modification only where the database annotates a site. Four enriched ion-trap deposits were searched so, their
+  enrichment detected: PXD007035 (ubiquitin GG), PXD033430 and PXD057544 (acetyl-K) and PXD057502 (phospho). @12 is @11
+  with `engine.enriched_variable`, the switch `tmt-dda@3` and later set: the classes a deposit enriches (phospho on S, T
+  and Y, acetyl-K, succinyl-K, GG-K) are variable in its search, with up to 3 modifications a peptide, and provenance
+  records them (`enriched_variable`). A deposit enriching nothing is searched exactly as under @11; nothing else in it
+  differs. A question takes it by naming `label-free-dda-lowres@12`; results already searched keep their version.
+
+- **mzLib 1.0.602** (from 1.0.601), in the engine and datarepo.
+  - **Differential statistics are `diff-1.2`** (mzLib #1648). The p-values of 1.0.600 and 1.0.601 were too small: on
+    label-free samples that do not differ, 10.6% of proteins had p < 0.05, and now 5.1% do. Each protein is summarized to
+    one value per sample and those values are tested, as MSstats does. Effects move too, so never rank or pool `diff-1.0`
+    and `diff-1.2` rows together. A protein with very many peptides no longer holds the stage for hours: PXD057307, whose
+    titin had not finished after 39 hours, takes 7.4 minutes. No search is repeated.
+  - **Protein tables of a MetaMorpheus built on 1.0.602 are read** (mzLib #1639): 1.0.601 could not parse some of their
+    occupancy cells, and their sites were lost under the finding `occupancy_cells_unparsed`.
+  - **Trimethyl-lysine counts as blocking trypsin** (mzLib #1647). ptmQtl's rule S2c takes mzLib's list, so `ptmqtl.site_pairs`
+    now leaves out a trimethyl-lysine site read from a peptide that ends on it, unless the search itself respected
+    cleavage-blocking modifications. The searches themselves follow MetaMorpheus's own mzLib.
+  - **An AI reader is warned about every TMT row made before `diff-1.2`,** not only those of the peptide model
+    (`p_values_too_small`).
+- **Three profile versions on MetaMorpheus 1.1.17: `label-free-dda@19`, `label-free-dda-lowres@13` and `tmt-dda@9`.** Each
+  changes the release, which came out on 2026-12-21, and `@19` and `tmt-dda@9` also read the agingPTM-v11 PTM databases:
+  - **agingPTM-v11** is cumulative, as v10, on the same UniProt release. It takes no GPTMD dimethyl-K, dimethyl-R or five
+    lysine acylations, trimethyl-K only on histones, and hydroxyproline only before a collagen repeat's glycine (#120). A site
+    on an acetyl-, GG- or trimethyl-lysine no longer counts a peptide cut at that lysine, which trypsin cannot do (285 sites;
+    [decision 0134](docs/decisions/0134-a-site-on-a-blocked-lysine-does-not-count-a-peptide-cut-at-it.md)). Sites: human
+    6,252, mouse 10,300, rat 1,663 (v10: 7,890, 13,186, 2,147).
+
+  What 1.1.17 moves in their searches:
+  - **the PEP q-value holds up on low-resolution data** (MetaMorpheus #3065): on PXD057544, nine mouse ion-trap files, 1.1.16
+    keeps 105 target peptides at 1% and 1.1.17 keeps 4,718, where the q-value keeps 2,623. So `label-free-dda-lowres@13`
+    keeps the PEP q-value filter;
+  - **the PEP column prints an estimated error probability** (#3053). `PEP_QValue`, the q-values and every count are unchanged;
+  - **GPTMD tests a modification on a fixed-modified residue in place of the fixed one**, as the search builds it (#3042).
+    Until now carbamyl and nitrosyl on a carbamidomethylated Cys were scored on top of the carbamidomethyl, 57 Da off;
+  - **every quantified search writes `QuantificationMethods.md`** beside its quantities (#3019).
+
+  GPTMD keeps its one filter
+  ([decision 0122](docs/decisions/0122-gptmd-keeps-the-improved-score-filter-alone.md)): also asking for fragment ions that
+  pin each modification to its residue was measured, and it cost 11% to 31% of the modified peptidoforms, most of them real.
+  A question takes the new versions by name; results already searched keep their version.
+- **A question's curated SDRF decides what a deposit was enriched for** (G179). The screen reads the enrichment from the
+  deposit's text, which describes the whole deposit, so each group of a split took the enrichment of any other: a total
+  proteome beside a phospho arm was recorded as phospho-enriched, and a TMT profile searched it with phospho variable
+  (PXD027540-leptotal and -meptotal, PXD054205-total).
+  - Now an SDRF in `[designs]` whose `characteristics[enrichment process]` says one thing for every row wins: `no enrichment`
+    is none, `enrichment of phosphorylated protein` is phospho, and an enrichment of no named kind (isolated granules) is
+    `other`. A sheet that leaves a row open, or names two kinds, decides nothing, and the text stands as before.
+  - A value curated in the manifest entry still wins over both, so a deposit already delivered keeps its value until its
+    owner changes it. After a re-search the entry's note names the SDRF where the two differ.
+  - `state.json`, the experiment record and the run labels name the source (`curated_sdrf`).
+- **A question can keep the differential stage off one deposit** (`[exceptions.<acc>] differential = false`, or in one
+  group of a split; G176, QuantProject 221 and aging REQ-QP-19). Until now only the machine file could turn the stage off,
+  for every deposit. Such a deposit is searched and delivered as before, with no `06_differential`; its state entry
+  records `differential_off` with the entry's reason, and its manifest note says `differential off`. A stage already on
+  disk from before is never registered, at delivery or by the publish's catch-up. `differential = true` is refused, since
+  it changes nothing. A question with this key loads only on this release.
+- **A question can give one deposit its own protein databases** (`[exceptions.<acc>] extra_xml`, or in one group of a split; aging
+  PXR-A237). Mice that carry a human gene were searched with no human sequence, so its peptides went to the mouse protein or were
+  lost, and `[overlays.mouse]` would add the gene to every mouse search. The files are searched beside the profile's databases and
+  the organism's overlays, for that deposit only, and provenance and the manifest note name each with its sha256. While a file is
+  missing the deposit waits and downloads nothing. A question with this key loads only on this release.
+- **Statistics run again can replace the ones registered** (`datarepo run differential.register --replace`). A catalog serves
+  one differential stage per bundle, so a stage run again over the same search was refused until the operator moved the old
+  artefact out of the store by hand. With `--replace` it is registered, and no build serves the old one. Nothing is deleted:
+  moving the new artefact out brings the old one back. With nothing registered yet, `--replace` changes nothing. The batch
+  passes it, and before each publish registers every stage written after its registration, so statistics run again, by the
+  batch or with `pxreprise differential`, reach the catalog with no hand step (at most 50 a publish). **Once a
+  stage is replaced, 1.1.0 and earlier refuse to build that store.**
+- **The catalog's descriptions fit statistics split by tissue and mzLib's `diff-1.2`.** `differential_results` says
+  that each `stratum` has its own rows, and that rows of two `method_version`s are never ranked or pooled together.
+- **go's rows are labelled v2** (go 021, PXR-G16). Every release since PXReprise 1.0.0 builds on an mzLib from 1.0.598,
+  which computes `go:DEF-ACCESSION-GO-ANNOTATION v2` and `go:DEF-GROUP-GO-ANNOTATION v2` (go D39: an entrapment entry
+  carries no GO unless it comes from a foreign proteome), but go's three engines stamped their artefacts v1. They now
+  write under v2, and the catalog's table descriptions say so. No row changes on a store whose databases give no
+  entrapment entry GO; go knows of none in aging's. Run again on this release, each engine writes its artefacts under
+  schema 0.0.19 and v2, and the build serves those and names the earlier ones in its `engine-coverage` note (`skipped,
+  other schema`), as it does at any schema change, so nothing has to be moved out of the store by hand. The tests read
+  go's fixture v2 (`go-view-v2-aad4426b`), whole and with its database split into two files, an isoform file apart from
+  its entries as in aging's searches.
+- **A corrected TMT SDRF may leave some channels' factor unknown** (`differential --sdrf`; PXR-T41, QuantProject 221).
+  mzLib refused the whole design when any study channel's condition factor read `not available`, so PXD005953,
+  PXD017786 and PXD032900-tmt could not be analysed. The stage now reads the SDRF with mzLib's
+  `UnknownFactorIsOwnCondition`, and leaves each such channel out of every comparison: it stays a sample of the design
+  and of the bundle, and is never compared. `samples_left_out` names each one with its `unknown_factors`, and
+  `corrected_sdrf.unknown_factor_channels` counts them. A pooled reference's `not applicable` is a reference's, and is
+  not counted. A search still refuses such an SDRF.
+- **The differential stage analyses each stratum on its own** (GR-5; PXR-T40 and PXR-T43, QuantProject 221 and 227).
+  Until now every sample of a deposit went into one analysis, so a deposit of two tissues or two subcellular fractions
+  compared, say, old liver with young kidney in one model.
+  - **The default strata:** an SDRF column named `organism part`, `cell type`, `preparation`, `fraction type`,
+    `subcellular fraction` or `cellular component` (`characteristics[...]`, else `factor value[...]`). It is a stratum
+    only where its known values differ among the samples analysed; a column with one value changes nothing.
+  - **A stratum is never part of the condition.** A condition column that is a stratum (PXD025618's `factor
+    value[subcellular fraction]`) is taken out, and each sample's condition is rebuilt from the others. The stage first
+    checks that all of them give the condition the search wrote, and refuses the deposit (`strata_condition_mismatch`)
+    if not.
+  - **A sample whose stratum is `not available`** where others have a value is left out, and `samples_left_out` names it
+    with its `unknown_strata`. It never becomes a stratum of its own.
+  - **A question can name the strata** (`[exceptions.<acc>] strata = [...]`, or in one group of a split): SDRF columns, or
+    `plex` for an isobaric deposit whose plexes hold the same animals (PXD059562). `[]` analyses every sample together.
+    The question's list replaces the default one, and mzLib records it as `curated_marking`. `differential --strata`
+    does the same by hand (`--strata none` for no strata). A question with this key loads only on this release.
+  - **What changes for a delivered deposit:** its analysis, at G163's combined rerun, wherever its SDRF has two organism
+    parts, cell types or fractions. No search is repeated. `provenance.json` records the strata in effect with their
+    levels, those of the list that change nothing, the condition columns taken out, and the samples in each stratum.
+- **A deposit can be split by cohort** (`[splits.<acc>] by = "cohort"`; aging PXR-A241, 2026-12-03). It is for a deposit
+  that holds separate experiments on different animals or donors. Searched whole, its groups would be compared across the
+  experiments.
+  - PXD035171 is an ovariectomy study (eight mice at 14 months, ovariectomy or sham) and a young-against-old study (six
+    mice, 4 or 24 months). It has one species, one tissue and one acquisition method, so none of the other reasons is
+    true. One search would publish four comparisons across the two studies.
+  - Each group names its raw files with `include_files`, as for any split, and gets its own search, statistics and bundle.
+  - `cohort` is the engine's eighth reason (`SplitGroup.Reasons`) and datarepo's (`DatasetEntry.SplitReasons`).
+  - The catalog's descriptions name it from that list.
+  - A datarepo from 1.1.0 or earlier refuses `split_reason: cohort` at ingest.
+- **`pxreprise differential --sdrf` takes a corrected SDRF that regroups the plexes** (QuantProject PXR-T38, 2026-12-03).
+  Until now it refused any change but `Sample Type`.
+  - Keele 2023 (PXD034029) was searched with one plex per file: 240 files that are 20 plexes of 12 fractions. Its
+    statistics come from the stored search with the corrected SDRF; no re-search.
+  - **Why the stored search is enough:** the stage reads each PSM's reporter values per file and groups channels into
+    plexes itself, and MetaMorpheus normalizes nothing by plex. So a (file, channel)'s values are the same whatever plex
+    the design puts it in.
+  - **Still refused:** a corrected SDRF that adds or leaves out a (file, channel), since the stored values would not cover
+    it. Every other column may change: plex, sample name, condition, replicates, fraction and `Sample Type`.
+  - **The stage analyses the corrected rows,** not the search's with the sample type copied in. Its `provenance.json`
+    records, under `corrected_sdrf`, which columns changed in how many channels (`changed`) and the plexes before and
+    after (`plexes`).
+  - **The individuals come from the corrected SDRF** (`individuals.source` = `corrected_sdrf`), since it is the design
+    analysed. A stage run before with `--sdrf`, whose search's SDRF named no individual but whose corrected SDRF does,
+    took none; run again on this release, it fits the individual's random intercept.
+  - **The conditions come from the corrected SDRF's own factors** when the search was designed by the engine's default,
+    or when the corrected SDRF lacks the search's condition columns (AGING-D19, PXR-T39).
+    - **Before:** the stage required the search's condition column of the corrected SDRF. A search the engine designed by
+      default has the one column `factor value[group]`, every channel `all`. So the stage refused every curated design
+      stating real factors (age, treatment), Keele's included.
+    - **Now, a default-designed search:** its column never binds, even when the curated SDRF has a factor of that name
+      among its own (PXD013172: group and age).
+    - **Now, a curated design:** its columns are kept when the corrected SDRF has them all, so its correction keeps its
+      conditions.
+    - **Otherwise:** mzLib builds the condition from the corrected SDRF's factor value columns: the only one, or all of
+      them in order.
+    - **Recorded:** `corrected_sdrf.condition_columns` and `condition_columns_from` (`search` or `corrected_sdrf`) say
+      which.
+- **A search with no per-file contaminant intensity share now records none, not 0** (dataRepo PXR-R97).
+  - **Which searches:** every isobaric search, whose protein-group table has no label-free intensities, and a label-free
+    search whose samples each span several files.
+  - **Before:** `provenance.json`'s `contamination.intensity_share_median` and `intensity_share_max` read 0 beside an empty
+    `intensity_share_per_file`. A reader took that 0 as a measurement: 88 of aging's deposits said no protein intensity
+    was contaminant. `intensity_share_min` was already null there.
+  - **Now:** all three are null when no file has a share. The `high_contamination` flag is raised only from real shares,
+    as before.
+  - **Stored searches keep their 0** until re-searched; datarepo reads a 0 beside an empty per-file map as not computed
+    (dataRepo's side of PXR-R97).
+- **The catalog serves a DIA dataset** (catalog format 19, dataRepo G158 (c)). No catalog has held one yet.
+  - **Fixed: format 18 would serve a DIA dataset with no peptide accepted.** `peptidoforms_1pct` named no DIA rule, so it
+    passed nothing, and so did everything read through it: the peptide index, the modifications placed, the site's counts.
+    It now reads the peptide-level q-value, and a test fails on any rule the schema holds and the view does not name.
+  - **Fixed: a DIA quantity was labelled `label_free_apex`.** Its `quant_scale` is `dia_fragment_area`, so a reader who
+    never pools across scales never pools DIA with DDA.
+  - New: `precursors_1pct`, `dataset_overview.n_precursors_1pct` (its PSM counts are NULL), and four `dia` checks that run
+    where a DIA dataset is served. The site and the MCP tools say precursors where they say PSMs for DDA.
+- **A DIA dataset can be served without its protein groups** (PXR-R98). MetaMorpheus writes them for every DIA search; a new
+  manifest key says not to store them, and why:
+  `leave_out: {protein_groups: <reason>}` ([operating.md](docs/data/operating.md)).
+  - Its peptides, precursors, sites and quantities are unchanged. The reason is a finding, `protein_groups_left_out`.
+  - **Not 0:** `dataset_overview.n_protein_groups_1pct` and `protein_datasets.n_protein_groups` are NULL, the site says "not
+    included", and an MCP answer read from protein groups names the dataset. A DIA search that wrote no groups reads the same.
+  - **The site's protein counts leave it out.** With no parsimony, a peptide counts for every accession it matches.
+  - The key is in the bundle id. An entry without it keeps its id. Any other part, and any non-DIA entry, is refused.
+    datarepo 1.1.0 and earlier ignore the key and store the groups, so ingest such a deposit on this release.
+- **A DIA search that says what each quantity is can be ingested** (dataRepo G160). MetaMorpheus #3009, in no release yet, writes
+  whether each precursor's quantity was measured, with the floor it was judged against, and an MS1 quantity. Until now the
+  ingest refused such a file.
+  - They are five new columns of `precursors`: `quantity_kind` (`Value`, `BelowFloor` or `NotLooked`), `quantity_floor`,
+    `ms1_quantity`, `ms1_quantity_kind` and `ms1_quantity_floor`. They are NULL for a search by 1.1.16.
+  - The MS1 quantity is not in `quant_values`, so no sum over a DIA dataset's quantities can mix it with the fragment areas.
+  - A quantity that does not fit its kind is refused (QuantProject DEF-DIA-KIND), and a fifth `dia` check re-runs the rule
+    on every catalog.
+- **`datarepo prune` frees space in a store** (aging DATAREPO-93). It lists the bundles that a newer one replaced and the runs of
+  an engine that no build serves, and deletes them with `--delete`. See
+  [operating.md](docs/data/operating.md#freeing-space-in-the-store).
+  - Whatever any catalog in the folders named reads is kept, as are a dataset that no catalog reads and a bundle ingested
+    since the last publish.
+  - Each deleted folder leaves its own record in `<store>/_pruned/`.
+  - On aging's store it lists 458 bundles (69 GB) and 502 runs (31 GB).
+- **`--study-latest` takes the newest delivery the build can load,** not the newest of all. A build refuses a delivery of another
+  layer version, so a delivery from a newer datarepo stopped the older one's publish. It now loads its own newest, and prints a
+  `note` naming the newer one it passed over. This helps from the release after this one: 1.1.0 still takes the newest of all.
+- **An AI reader is told when a dataset is unfit for the use at hand.** The operator's `restrictions` and `excluded_runs` were in
+  tables of their own, which a query of the numbers never met: aging restricts 91 datasets. Now a `datarepo_sql` answer that
+  reads those numbers lists them, as `restricted_datasets` and `excluded_runs`, with each reason. No row is taken out.
+- **An AI reader is told that the peptide model's p-values are too small** (QuantProject, DATAREPO-108). Label-free samples that do not
+  differ get p < 0.05 for 10.6% of proteins, where 5% is right. An answer that reads `differential_results` now says so, in
+  `p_values_too_small`. The statistics themselves are corrected when the method is, and run again.
+- **A DIA search that lists its decoys is read right** (dataRepo G178; dia 016). MetaMorpheus #3028, in no release yet, makes
+  the DIA task's three tables list the decoys that pass, labelled `D`, while results.txt still counts only targets and
+  contaminants. The ingest now compares only those with results.txt, so such a search shows no count mismatch, and its
+  bundle says how many decoy precursors it holds (`decoy_precursors`). The decoys are kept with their quantities, as a DDA
+  search's decoy protein groups already are (about 5 million of aging's served quantities). `quant_values`' description now
+  says so, and how to leave them out. Every 1% view, count and check is unchanged.
+- **A search's own account of how it made its quantities is served** (QuantProject DATAREPO-M1). MetaMorpheus #3019, in no release
+  yet, writes `QuantificationMethods.md` beside a search's quantities. The ingest keeps it in the bundle
+  (`sources/QuantificationMethods.md`), and the catalog serves it as written in `quantification_methods`, one row per dataset
+  (format 19). An answer that reads `quant_values`, and `describe` of it, names that table whenever it has a row. A search
+  without the file gives the bundle it always did, so no stored bundle changes and nothing needs a re-ingest.
+- **A DIA dataset's proteins take their gene and species names from the searched databases** where the protein-group table
+  names none. Only the members of a protein group had them.
+- **A PTM site's kind of modification** (PXR-R55, Alex's issue). `ptm_sites_by_chemistry` gains `mzlib_category`, the
+  category MetaMorpheus wrote the modification under, the list `mzlib_categories`, and `sequence_window`. The build reads
+  the category from what each bundle already holds, into `modification_categories`.
+- **Statistics from mzLib 1.0.602 can be registered.** mzLib #1632 adds three columns to `DifferentialResults.tsv` that describe a
+  slope's covariate (`n_covariate_values`, `covariate_min`, `covariate_max`), and `differential.register` refused any file but
+  1.0.601's. It now reads both. `differential_results` has the three columns, NULL for a stage registered without them.
+- **Fixed: a search on MetaMorpheus's PEP filter was flagged `unexplained`** in `catalog_reconciliation`, and named in
+  `catalog_bundles.reconciliation_failed`, though its counts agree with its producer. The build recounted its PSMs on the
+  q-value rule. All 18 such deposits on aging's catalog read so. They agree from the next rebuild.
+- **An AI reader can read the catalog's first answer.** Asked what it holds, the MCP server listed every dataset and bundle: 171,000
+  characters on aging's catalog, more than most AI clients let a tool return. A catalog of more than 25 datasets is now summarised
+  in 17,000. Also, from what an outside reader met:
+  - every table and column has a description, the catalog's own tables among them (`catalog_reconciliation`);
+  - a definition that the catalog names and holds no text of can be looked up;
+  - `low_core_use`, about the machine that ran the search, no longer counts in `dataset_overview.n_open_findings`;
+  - a peptide's q-value is no longer described as a spectrum's (`peptidoforms.best_q_value`). `ptm_sites` reads spectra, so a site
+    can pass 1% on a peptide that does not, and both descriptions now say so;
+  - a search for `phosphorylation` also finds the sites that UniProt names `Phosphoserine`, which are most of them;
+  - the `isobaric_channels_not_in_sdrf` finding names the channels it counts, not every channel;
+  - the hint on a failed query is about what failed;
+  - `differential_results.log2_effect` says which way it points: with young over aged, a protein that rises with age is below 0;
+  - an answer from a working catalog no longer says both that its `catalog_id` is the whole citation and to cite a release;
+  - a DIA dataset has a finding that says its quantities are of precursors alone (`dia_precursor_quantities_only`).
+- **A file's PSMs, peptides and protein groups in the QC payload are counted under the search's own identification filter**
+  (PXR-C15, qc's choice), where MetaMorpheus names one (1.1.15 and later). They were counted by the q-value and the notch
+  together, which such a search does not use: on PXD053698 the files summed to 170,958 PSMs of the search's 208,222. The
+  metrics and distributions describe the same PSMs. `definitions` names v2 of the three `pxreprise:DEF-*-1PCT-RUN`. Searches
+  by earlier versions are unchanged.
+- **A QC report names the filter its identifications passed:** the payload's `dataset.identification_filter`, e.g. `pep q-value` at
+  0.01, as results.txt prints it. A search that names no filter (MetaMorpheus 1.1.14 and earlier) has none, and neither has a DIA
+  search. **It needs qctemplates 0.5.0:** an earlier one refuses a payload with this field, so update it before the pin.
+- **A file's contaminant share follows the search's own filter too** (`aging:DEF-CONTAM-PSM-RUN v3`, PXR-A276), where MetaMorpheus
+  names one other than the notch. It was counted by the q-value and the notch together, so it described other PSMs than the counts
+  beside it. Searches by MetaMorpheus 1.1.14 and earlier, and notch searches, keep v2.
+- **Fixed: the QC payload of a search by MetaMorpheus 1.1.15 or later had no whole-search counts** (PXR-C16): no `dataset_psms`,
+  `dataset_peptides` or `dataset_protein_groups`, so the report showed a dash for each. MetaMorpheus names the search's
+  identification filter on those lines, and the builder knew only the older wording. It reads each wording now, and
+  `definitions` names v2 of the three counts for such a search. A payload already stored keeps its gap until it is built again.
+- **Fixed: a search by MetaMorpheus 1.1.15 or later had no PSM, peptide or protein-group count and no ID rate in `metrics`**
+  (PXR-R84). Such a search counts by its own identification filter, which v1 of those definitions does not describe. The build now
+  files the four numbers under v2, from the copies that each bundle keeps, so nothing is re-ingested. `metrics` gains
+  `definition_version`, and an AI reader that asks for a definition whose versions differ is given each one. A dataset's page on the
+  site shows its ID rate again.
+- **Temporary files stay off the system drive** (machine file `temp_dir`). Any command given `--machine` now points `TEMP`,
+  `TMP` and `TMPDIR` at the machine's temporary folder before it runs, for itself and every program it starts:
+  MetaMorpheus, datarepo, FlashLFQ's PEP models, Chronologer. Before, they landed wherever the starting shell's `TEMP`
+  pointed, usually the system drive, unless a start script set it. The default is a `temp` folder under `work_root`,
+  created if missing. A machine file that does not load changes nothing, and the command reports it as before.
+- **Fixed: a TMT dataset was flagged for its empty channels** (`isobaric_channels_not_in_sdrf`, a warning). It said that nothing is
+  known about the sample in each one, when no sample was put in them. An ingest on `cs-1.7.0` counts only the channels that hold a sample,
+  and the build leaves out a stored warning that counts only empty ones: 18 of the 21 on aging's catalog.
+- **Fixed: a contaminant intensity share nobody computed was stored as 0** (`metrics`,
+  `contamination_intensity_share_median` and `_max`). An ingest on `cs-1.7.0` stores none where no run has a share, and
+  the build leaves out the 0 that a bundle written before holds: 88 of aging's 229, all 76 isobaric ones among them.
+- **A search can read its spectral library without writing one: `search --library read`**
+  ([decision 0115](docs/decisions/0115-a-search-worker-reads-a-frozen-library.md)). It reads the chain's current version,
+  gives MetaMorpheus neither library switch, never opens `spectral_library_remote`, and builds or registers nothing after
+  the search. Provenance records `mode: "read"` and the version read, and the library file is an input with its sha256. A
+  chain with no version yet gives no library. This is how a search worker will search, and how the controller repeats a
+  worker's search by hand for the equivalence test. Nothing changes for the batch.
+- **A covered-zero occupancy is a bound** (QuantProject v3.44, OCCZERO-Q1). N PSMs covered the site and none carried the
+  modification, so its occupancy is probably low. Four `ptm_stoichiometry` descriptions said it was a measured zero or
+  let a reader take it for one. Schema 0.0.19 says it is censored from above: never averaged in as 0, never dropped as NA.
+  No stored value changes. A new ingest (`cs-1.7.0`) copies v3.44's definition into its bundle.
+- **The shared folder's layout and machine keys for a search worker** ([decision 0115](docs/decisions/0115-a-search-worker-reads-a-frozen-library.md);
+  data only). `[worker] role = "search"` names a machine that searches whole the deposits it is assigned (its driver,
+  below). `[workers]` gains `search_window` (default 0: no whole searches assigned), `search_quiet_hours` (2) and
+  `search_assignment_hours` (72).
+  The search worker has its own files on the share, beside the probe worker's: `search\assigned.tsv`,
+  `search\assignments\<accession>\facts.json` (what only the controller knows: profile, chemistry, probe offsets),
+  `search\out\<accession>\` (its packages, schema `pxreprise search package 1`, never with raw files) and
+  `status\search.json`. Control, software, database sets, library sets and the question stay shared.
+- **A modification must be seen in three spectra before ptmQtl tests it** (ptmQtl D96; `ptmQtl:DEF-PTM-PAIR v4`). A site that a
+  deposit's whole-proteome runs show modified in fewer than 3 spectra is left out of its co-varying pairs (type A).
+  - **Why:** a modification seen once is often a wrong identification. By decoys, over 186 deposits, 25 % of modified
+    peptidoforms with one match are wrong, and 4 % of those with three or more (under the notch q-value).
+  - The spectra are `ptm_stoichiometry.n_modified_psms`, summed over those runs. The sites left out are counted in the run
+    record's `left_out`.
+  - Same-molecule pairs (type P) and site-trait fits (`DEF-SITE-TRAIT v2`) are unchanged.
+  - **To adopt it, run `ptmqtl.site_pairs` again on every deposit it has run on, then `ptmqtl.pool_pairs`.** The batch's catch-up
+    does not: it runs only deposits with no result recorded. Until then, `pool_pairs` refuses a pool that holds a v3 deposit,
+    and a publish still goes on.
+  - **Tests.** ptmQtl's reference case v5 (`Fixtures/ptmqtl-reference-v5`, in place of v3) is reproduced row for row.
+- **Library sets for a search worker: `worker libraries` and `worker release --library-set`**
+  ([decision 0115](docs/decisions/0115-a-search-worker-reads-a-frozen-library.md)). `worker libraries` freezes this
+  machine's spectral library chains into the share's `libraries\<time>\`: each chain's current version, a registry of only
+  those (so a search planned on the copy reads exactly what this machine would read now), `set.json` and `SHA256SUMS`, put
+  in place whole. A release names the set in `control\current.toml` (`library_set`, written only once a release names
+  one), and `control\releases.tsv` gains a `library_set` column at its end, an older file's header with it. Name a set
+  only once every worker runs this release: an older build refuses a `current.toml` key it does not know.
+- **The search worker's driver** ([decision 0115](docs/decisions/0115-a-search-worker-reads-a-frozen-library.md)). A machine
+  with `[worker] role = "search"` now runs: for each deposit in `search\assigned.tsv` it takes the controller's facts
+  (`facts.json`: the profile, the probe's precursor offsets, a reagent the probe named, a label the probe's spectra decided,
+  the enriched classes) into its own state, fetches the deposit whole from PRIDE, runs the full QC and the search the
+  controller runs (the same code), reading the release's library set and writing no library, then deletes the raws and
+  the per-file tables (cleanup and prune) and hands the search back in `search\out\<accession>\` with its logs and state,
+  never with raw files. Any end is handed back, a failed search or a QC refusal included; a fetch PRIDE could not finish
+  is tried again later. It starts only when `control\current.toml` names a database set and a library set and its copies
+  match them, stops between deposits on STOP or a new release, searches again a search a restart cut off, and hands a
+  package off again without searching again when the copy failed. It never ingests, publishes, runs the qc payload,
+  differential or ptmQtl stages, or builds a library.
+- **Fixed: a library PXReprise builds from a search's PSMs gave a neutral-loss ion its charge for an intensity**
+  ([decision 0092](docs/decisions/0092-one-spectral-library-per-fragmentation-type.md), the ion-trap chains). mzLib 1.0.601 reads
+  "(y11-97.98)+1:2094" so; mzLib #1644 fixes it, in no release yet, and this build reads the value itself. On a real Orbitrap
+  search, the 71 spectra with such an ion now match MetaMorpheus's own library update (worst cosine 0.047 before,
+  above 0.99999999 now). Versions already built keep their peaks until they are repaired. And where PEP was not trained for
+  every PSM, no library is built, since the PSM table does not say which ones passed; the search says so in its flags.
+- **The controller leaves whole searches to a search worker** ([decision 0115](docs/decisions/0115-a-search-worker-reads-a-frozen-library.md)).
+  With `[workers] search_window` above 0, a deposit that passed its probe goes to the search worker while fewer than that
+  many are out (status `assigned_to_search_worker`): its facts, then its row in `search\assigned.tsv`. No walk here takes it
+  meanwhile, and a copy of it deposited under another accession is still screened out. It is taken back, and searched here
+  with no second probe, when the worker is quiet (`search_quiet_hours`) or the assignment is too old
+  (`search_assignment_hours`; not assigned again). DIA deposits, deposits already downloaded, and everything while STOP
+  drains stay here. `search_window` is 0 by default, and then nothing changes.
+- **The controller takes a returned search in** ([decision 0115](docs/decisions/0115-a-search-worker-reads-a-frozen-library.md)).
+  A finished search from the search worker is checked, moved here, and finished and delivered as one run here.
+  - **Its paths become this machine's.** Every database the search read, and its library, must be here with the same bytes, or
+    the deposit is searched here instead. The worker's own record is kept.
+  - **Its library version is built here,** from the search's PSMs, onto the chain's current version (one chain, one writer).
+  - **A damaged package, or one from another release,** is assigned again, three times at most. A failed search or a QC refusal
+    is recorded as if it had happened here.
+  - A batch that stops half-way through taking one in goes on at its next start.
+- **Fixed: a program reading `state.json`, `batch.log` or the manifest at the wrong moment could end the batch,** and the searches
+  under way with it. Windows refuses a write to a file that another program has open, and the driver took the refusal as fatal.
+  It now tries again for up to 30 s. A log line still refused then goes to stderr only.
+- **Fixed: a search worker could not delete its copy of a delivered deposit,** since a search's written SDRF is read-only and
+  Windows refuses to delete a folder that holds one.
+- **aging's study layer 0.8.0** (aging DATAREPO-92, -104, -106; `DEF-AGE-EFFECT v4`, `-META v1.7`, `DEF-LIFE-COURSE v1`). See
+  [study.md](docs/data/study.md).
+  - A deposit's old-against-young difference is an age effect of its own kind (`effect_kind = stage_contrast`), beside the
+    slopes and never pooled with them.
+  - Each effect names its species' lifespan and life stages. The view `age_effects_by_lifespan` gives a slope per tenth of
+    the species' lifespan.
+  - A refusal is a status row in QuantProject's vocabulary, so a new reason never refuses a delivery.
+  - Two rows for one effect are refused even where the key has empty cells, which a slope's always has.
+  - A build refuses an age effect whose organism is not its dataset's own, or that counts more samples than the dataset has
+    assays. Nothing checked either, so invented rows could be served.
+  - A pooled effect counts its studies (`n_studies`, `study_ids`) apart from its datasets: several datasets of one study are one
+    vote. `n_studies_shared` counts the studies whose number the protein shares with others in its group.
+
+## 1.1.0 (2026-12-02)
+
+The batch registers each deposit's differential stage in the store itself, so the catalog serves it with no operator's
+step, and `differential.register` now binds a stage run with a corrected SDRF to the bundle's identical copy of that
+SDRF (PXR-R95). `pxreprise fetch --repository massive` fetches a deposit that MassIVE hosts. A question can split a
+deposit by acquisition, and give a split group its own `by`. And the engine has a DIA
+search mode: the `dia@1` profile, on MetaMorpheus 1.1.16's DIA library search, which `pxreprise search` runs by hand;
+the batch does not route DIA deposits to it yet. `pxreprise library dia` builds a DIA library's targets from a spectral
+library chain; their decoys wait for a recipe that passes dia's benchmark. datarepo ingests a DIA library search (schema
+0.0.18, ingest path `cs-1.6.0`), and still serves the 0.0.17 bundles that 1.0.0 to 1.0.3 wrote.
+
+**MetaMorpheus:** unchanged. `dia@1` runs 1.1.16, the release the DDA profiles already run.
+
+**Machine file:** no new key. `dia@1` uses the machine's `"1.1.16"` entry.
+
+**Safe mid-batch?** Yes: swap the pin and its datarepo together, as usual. No DDA search changes, and `dia@1` is
+pending, so the batch searches nothing under it. The ingest path moves to `cs-1.6.0`. A deposit ingested after the swap
+gets a schema 0.0.18 bundle; those ingested before keep their 0.0.17 bundles, which the build serves beside them. A
+question that splits by `acquisition`, or gives a group its own `by`, loads only on this release and ingests only with
+its datarepo: write such a block once both are live, since a question the running pin cannot read stops the driver.
+
+**Adopting:** a swap only. The publishes after the swap register every delivered deposit's stage not yet registered,
+50 a publish, so no one-time `differential.register` pass is needed. That includes each stage 1.0.3 refused only
+because it read a corrected SDRF the bundle holds as its `sdrf` source (PXR-R95; six on aging), since an operator's
+refusal is not recorded in `state.json`. No stored bundle id moves, and nothing needs
+re-ingesting: the build serves 0.0.17 bundles as written. A deposit ingested or re-ingested on this release gets a new
+bundle id (schema 0.0.18, `cs-1.6.0`). On a search whose rule is not the plain q-value (a PEP or notch rule), that
+re-ingest places sites by the search's own rule (PXR-R86), so its `ptm_sites` change. A notch-rule search (212 of the
+220 served deposits) loses the sites that only PSMs rejected on their notch supported: its modified peptidoforms with a
+site-placing PSM fall by 1.5% (dataRepo's count over the served PSMs, a bound on sites). A PEP search gains the sites of
+the PSMs its rule accepts.
+
+- **The batch registers each differential stage** (`datarepo run differential.register`, from 1.0.3's catalog format 18).
+  - After a deposit's ingest succeeds, it registers the deposit's `06_differential` against the bundle that ingest wrote
+    (`--bundle <PXD>=<id>`). A re-searched deposit has several bundles, and a stage binds only to the search it read.
+    Where the ingest's reply names no bundle, it takes the newest one (`--latest`).
+  - Before each publish builds the catalog, it registers up to 50 delivered deposits that have a stage on disk and no
+    registration recorded, each against its newest bundle. These are the deposits delivered before this release, and
+    stages written outside the batch. Registering a stage already in the store is "already done" and writes nothing.
+  - A deposit with no stage (the machine turns the stage off, or it failed) has nothing to register.
+  - The result is kept in `state.json` (`differential_register_rc`, `_artefact`, `_bundle`, `_out`, `_log`) and in
+    batch.log (`DIFFERENTIAL registered`). A failure never fails a delivery or a publish, and a recorded result is not
+    retried: a refusal says why, for an operator to decide.
+- **`pxreprise fetch --repository massive`** fetches a deposit that MassIVE hosts, by its PXD or MSV accession.
+  - Its files land in the same folders, with the same manifest and provenance as a PRIDE fetch, so `qc`, `search` and
+    datarepo's ingest read them unchanged. Its single-file Thermo `.raw` runs are fetched; other runs are counted and
+    flagged.
+  - MassIVE gives no checksum, so each file is checked by size, and the fetch records its own SHA-256.
+- **A DIA search mode** ([decision 0072](docs/decisions/0072-dia-search-mode.md)): the `dia@1` profile (status
+  `pending`), keyed on the DIA task's own tables. No DDA reader takes a DIA folder, and no DIA reader a DDA table.
+  - **The search:** MetaMorpheus 1.1.16's `DiaLibrarySearch` task alone, on its own default settings but the thread
+    count; its q-value threshold is its `FilterThreshold`, 0.01. The protein databases are `label-free-dda@17`'s.
+  - **The library:** `pxreprise search --profile dia@1 --dia-library <prepared .msl>`. A path holding "contaminant" or
+    "crap" is refused: MetaMorpheus would flag it as a contaminant database. `04_search/provenance.json` lists it as an
+    input with role `spectral_library`: its sha256, its target and decoy entries, its distinct target precursors, and its
+    build record (the `.json` beside it) by path and sha256. The target counts are every non-decoy entry, the contaminant
+    library's included (an `.msl` marks no contaminants; MetaMorpheus labels `C` from the protein databases), so they
+    cover the same entries as `results.txt`'s target counts. The design step's `ExperimentalDesign.tsv` is listed with
+    role `experimental_design`.
+  - **The checks:** `AllDiaPrecursors.tsv`, `AllDiaPeptides.tsv` and `results.txt` are required. A missing
+    `AllDiaProteinGroups.tsv` is a flag (`dia_protein_groups_missing`): 1.1.16 writes none when no decoy peptide names a
+    decoy protein. A run MetaMorpheus skipped is a flag (`dia_runs_skipped`); a run `results.txt` does not name fails
+    the search. MetaMorpheus keys a DIA run by its file name alone, so two spectra files of one name (in any case) are
+    refused before the search, and a search folder with more than one DIA task folder is refused where it is read.
+  - **The numbers:** the headline `All target precursors with q-value <= t: N`, parsed with its threshold, in
+    `dia_precursors` with each run's count (`pxreprise:DEF-DIA-PRECURSOR-1PCT`, `-RUN`); the contaminant share of the
+    precursor rows in `dia_contamination` (`pxreprise:DEF-DIA-CONTAM-PRECURSOR`), only under the table's
+    `# contaminants: assessed`. No PSM count, identification rate or identification filter is recorded.
+  - **The design check waits:** 1.1.16's DIA task reads no design and its protein-group table has no per-sample
+    columns (`design_check` says so).
+  - **Downstream:** the manifest entry writes `acquisition: DIA`, `quant_method: label-free`, the MetaMorpheus release and
+    `search_results` as the `Task1DiaLibrarySearchTask` folder. The QC payload of a DIA search carries each run's MS2
+    count and `calibration_ok` only, since its identification metrics are defined on PSMs. Pruning finds nothing to
+    delete in a DIA folder, and `differential` refuses one until the DIA statistics are built.
+  - The batch does not fetch from MassIVE yet. Until it does, a deposit hosted there still waits as
+    `waiting_other_repository`.
+- **`pxreprise library dia <chain>`** builds the targets of a DIA search's library from a spectral library chain and
+  the searches that built it (`--machine`, `--databases`, `--out`; `--version` and `--dissociation` optional). It reads
+  the chain and never writes it. It writes `<chain>.v<NNN>.dia-targets.msl` and a `.msl.json` record that holds every
+  step inline, so a bundle that copies the one record names the whole build (dataRepo's PXR-R92).
+  - **The searches:** every version a search wrote or updated, in order, less the deposits a repair took out. Each is
+    read from the folder it ran in, which for a re-searched deposit is the first folder moved aside after the version.
+    Where that folder is gone, the deposit's later search is read, and the record marks the version (`read: a later
+    search`, `own_search: deleted`).
+  - **The contaminant library:** MetaMorpheus writes no contaminant spectra into its libraries, so the searches'
+    contaminant rows at 1% give them, the best per precursor, as the engine's own library update makes a spectrum. The
+    chain's entry is kept for a precursor in both.
+  - **The swap and the replay:** every time becomes Prosit 2025's predicted iRT (Koina), with Chronologer for
+    unmodified peptides of 31 to 50 residues. Then each search's runs put their measured times on iRT through mzLib's
+    `UpdateRetentionTimesAndSave`, each run once: a run is known by its raw file's sha256 from the search's provenance
+    (by its file name where there is none), and each search lists the runs it did not feed and what fed them.
+  - **The accessions:** the union of the 1% identifications' accessions for each base sequence, of the entry's own class.
+    A target still without one takes every protein of `--databases` that contains its base sequence.
+  - **No decoys yet.** The decoy recipe (mzLib #1631) failed dia's entrapment benchmark, so `dia@1` searches no targets
+    built here until a recipe passes.
+- **`datarepo run differential.register` refuses a second stage for a bundle.** Up to 1.0.3 it wrote one, and then
+  every `build` over that bundle refused until the operator moved one out. Now the second registration is refused, and
+  the refusal names the artefact already registered and the stage folder it came from. A stage re-run over the same
+  search is the usual way to meet it. An artefact the build would skip does not count: one of a schema version it does
+  not serve, or one of an older served version registered from the same inputs, which the new registration replaces.
+  `build` still refuses two that it finds, such as one copied in by hand. A registration that is "already done" (the
+  same folder again) is unchanged. No artefact or row changes.
+- **`datarepo run differential.register` binds a stage's corrected SDRF to the bundle's copy of it** (PXR-R95). A stage
+  run with `--sdrf` names that file `corrected_sdrf`, and the ingest keeps the same file as the bundle's `sdrf` source
+  when the manifest names it as `operator_sdrf`. Up to 1.0.3 the roles never matched, so every such stage was refused,
+  even over a bundle holding the identical file. It now binds when its file name and sha256 are both the bundle's `sdrf`
+  source's. Any other SDRF is still refused, and the refusal names the bundle's. No bundle, artefact or row changes. The
+  batch does not retry a refusal it recorded, so register those stages again once this release is live.
+- **`datarepo build` can serve bundles of an older schema, under the minor rule** (dataRepo's D75, built for the DIA
+  ingest). Schema 0.0.17 is listed, so a build serves the 0.0.17 bundles that PXReprise 1.0.0 to 1.0.3 wrote beside
+  0.0.18's, with no re-ingest.
+  - Only a version whose changes since are all additions (a table, a column that may be NULL, an enum value) can be
+    listed. A test diffs its frozen copy against the working schema and fails on anything else.
+  - A bundle of a listed version is served with no re-ingest. A column it lacks reads NULL, a table it lacks holds none
+    of its rows, and `catalog_bundles.schema_version` keeps its version. A passing `catalog_checks` row of kind `schema`
+    names each such bundle.
+  - Engine artefacts of a listed version are served under the same rule when every core table they wrote is unchanged
+    since. A re-run of the same engine on the same inputs under a newer schema replaces the older artefact.
+  - The ptmQtl engines read a bundle of a listed version too.
+- **Schema 0.0.18 and ingest path `cs-1.6.0`** (the DIA ingest, dataRepo's G158 (b)). Every change from 0.0.17 is an
+  addition, so 0.0.17 is frozen in `schemas/datarepo/releases/` and its bundles are served (above). A bundle written
+  now hashes 0.0.18 and `cs-1.6.0`, so its id is not the id 1.0.3 wrote for the same inputs.
+  - **`datarepo ingest` reads a DIA library search** (`acquisition: DIA`, MetaMorpheus 1.1.16's `AllDia*` tables).
+    The bundle has LFQ's shape:
+    - a new `precursors` table, one row per run and precursor, with its run and global q-values and its retention
+      times;
+    - each filled `Precursor Quantity` in `quant_values` (`feature_type = precursor`, QuantProject's `DEF-DIA-PREC`
+      v3.38), with `detection_type` NULL;
+    - peptidoforms from both tables, with the new `peptide_q_value`;
+    - protein groups and proteins as for DDA, and sites from the passing precursors, as the library placed them;
+    - the library's name and sha256 on `datasets`, the search's rule `dia_q_value`, and the build record, calibration
+      tables and design copied as sources.
+  - **No PSMs, fragment ions or occupancy in a DIA bundle.** The search writes no PSMs, and occupancy comes only from
+    MetaMorpheus's DIA writer.
+  - **Refused:**
+    - a DIA search cut at another threshold than 0.01;
+    - a library build record that describes another file than the one searched;
+    - a filled `Quantity State`, `Quantity Floor` or `MS1 Quantity` cell, since they have no column yet;
+    - a run with rows that the provenance lists as skipped, or a run with none that it does not list;
+    - a folder that disagrees with the entry's `acquisition`.
+  - **A DDA PSM places sites when it passes the search's own rule** (PXR-R86), not the plain q-value. A notch-rule
+    search's PSMs rejected on their notch no longer place sites, and a PEP search's accepted PSMs gain theirs.
+  - **`runs.source_repository`** (PXR-R87) names the archive the files came from (PRIDE when the fetch manifest names
+    none). A searched file's checksums are found by its name whatever PRIDE's category for it.
+- **A split by `acquisition`, and a group's own `by`** (`[splits]`; aging's G162, for two MassIVE deposits).
+  - `by = "acquisition"`: the deposit's runs differ in acquisition (DDA and DIA, or MS2 and SPS-MS3 reporter scans), each
+    group searched on its own. PXD052072 acquired each TMT fraction twice, with SPS-MS3 and with MS2 reporter scans, which
+    must never be quantified together. datarepo takes the same word as a manifest entry's `split_reason`; until now it
+    refused it, and one unknown reason refuses the whole manifest.
+  - A group may give its own `by`, one of the same words: it is that group's `split_reason`, so one deposit can give two.
+    PXD070000 splits its DDA runs by region (`tissue`, the deposit's `by`) and its DIA runs off by `acquisition`. A
+    group whose `by` is `species` names its own `species`, whatever the deposit's `by` is.
+  - The catalog's descriptions of `split_reason` name the new word, as they read datarepo's list.
+
+## 1.0.3 (2026-11-28)
+
+datarepo's differential layer: `datarepo run differential.register` registers a deposit's `06_differential` stage
+beside the bundle of the search it read, and `build` serves it in seven `differential_*` tables (catalog format 18).
+Also, ptmQtl's pooling no longer refuses a whole species because one site is keyed two ways across deposits: it leaves
+that site out and counts it.
+
+**MetaMorpheus:** unchanged. The profiles and MetaMorpheus versions are 1.0.0's.
+
+**Machine file:** no new key. `datarepo` must name this release's datarepo (the `datarepo` folder of its archive), as
+for every release: a batch refuses any other at its start.
+
+**Safe mid-batch?** Yes: swap the pin and its datarepo together, as usual. No search, ingest or bundle changes. The
+pooling change applies from the next `ptmqtl.pool_pairs` run, at the next publish.
+
+**Adopting:** a swap and a catalog rebuild, plus one `differential.register` per deposit whose run folder has a
+`06_differential/` stage. There is no re-ingest. No bundle id moves, and the ingest path stays `cs-1.5.0`. The catalog
+format moves from 17 to 18, so every catalog id moves at the rebuild. Each registration copies its stage into the store
+(`_engine/differential.register/`), at about the stage folder's size. On real stages that was 1 MB for a stage that
+analysed nothing, up to 342 MB for PXD011741-cortex's isobaric stage, most of it its 258 MB `isobaric/IsobaricPsms.tsv`.
+No pooled ptmQtl artefact already written changes: a pool that held a site keyed two ways refused, so none exists.
+
+- **`ptmqtl.pool_pairs` leaves out a site keyed two ways, and counts it** (ptmQtl's decision D92). Each deposit keys a
+  modified site by the UNIMOD id its own `ptm_sites` gives the modification, or by the modification's name where it gives
+  none. A site keyed both ways across the deposits being pooled (on aging: P46783 R158, symmetric dimethylarginine,
+  `UNIMOD:36` in PXD027318 and by name in PXD032202) made the pool refuse, so nothing was written for the species.
+  - Such a site is now left out in every deposit, with every pair that holds it.
+  - It is counted as `S5 sites left out: two cross-dataset keys` and `S5 dataset pairs left out: two cross-dataset keys`,
+    apart from `D35 dataset pairs left out`. Its windows no longer enter D35's tally, so it is not counted twice.
+  - The run record's `engine_summary.two_key_sites` lists each such site with its keys.
+  - Every other pair pools as before. `ptmQtl:DEF-PTM-PAIR` stays v3.
+
+### datarepo
+
+- **`differential.register`** (new engine). It takes `--input stage=<run>/<PXD>/06_differential` and one accession. It
+  computes nothing. It refuses a stage unless every input the stage recorded is a source of the bundle, by sha256, or a
+  file the bundle's own copy of its search record lists by sha256 (MetaMorpheus's written `experiment.sdrf.tsv`). Each
+  input an analysis's metadata names by file must be the bundle's source of the same role. `observation_table`, which
+  names no file, is recorded and not bound (PXR-R85, option A). Both tables must have exactly mzLib's `diff-1.0`
+  header, and every cell must read as its column's type. The stage's counts must agree with its files. Every file of the
+  stage is kept in the artefact. A stage that analysed nothing (`one_condition`) is registered too.
+- **Catalog format 18:** `differential_stages`, `differential_analyses`, `differential_results`,
+  `differential_decisions`, `differential_exclusions`, `differential_findings` and `differential_files`, in every
+  catalog, empty when no stage is registered. Two stages for one bundle are refused.
+
+## 1.0.2 (2026-11-27)
+
+Three changes to the batch: a requeued deposit is delivered from its new search (G144), each probe file is searched on
+its own (G143), and a deposit hosted at another repository settles by name. Also the v2 texts of the dataset 1% counts
+and the ID rate, and `datarepo-host`, a separate program that serves a catalog's MCP tools over HTTP.
+
+**MetaMorpheus:** unchanged. The profiles and MetaMorpheus versions are 1.0.0's.
+
+**Machine file:** no new key. `datarepo` must name this release's datarepo (the `datarepo` folder of its archive), as
+for every release: a batch refuses any other at its start.
+
+**Safe mid-batch?** Yes: swap the pin and its datarepo together, as usual. No search changes, and a deposit already
+delivered keeps its bundle. The probe changes apply from the next deposit probed.
+
+**Adopting:** a swap only. No bundle id moves, and the ingest path stays `cs-1.5.0`. For a batch:
+- a deposit PRIDE has no record of, hosted at another repository, settles as `waiting_other_repository` at its next pass,
+  instead of being tried every pass;
+- a probe searches each of its files on its own, each while the next file downloads, so a slow file no longer loses the
+  other two;
+- a requeued deposit whose manifest entry an earlier search wrote is delivered from its new search. A deposit that 1.0.1
+  searched again this way, and delivered from its old search, is delivered from a new one when it is next searched (a
+  requeue, or `batch research`).
+
+Nothing for a store. `datarepo-host` is a separate program (`src/PXReprise.Host`), and the release archives do not carry
+it yet: build it from the source.
+
+- **A requeued deposit is delivered from its new search, not its old one** (G144).
+  - **Before:** the manifest kept a deposit's existing entry unless the deposit had been re-searched with
+    `batch research`. So a deposit requeued another way (`batch retry`, a requeue) was searched again, but its ingest read
+    the outputs the old entry named.
+    - The ingest reported `unchanged`, yet the log said `MANIFEST entry appended` and `delivery: delivered`.
+    - On aging, 2026-11-27: PXD027318 and PXD036557, whose entries were the Python batch's (MetaMorpheus 1.1.11).
+  - **Now:** an entry is kept only when it describes this search: the same run folder and search results, MetaMorpheus
+    release and file count.
+    - Any other entry is replaced, as a re-search replaces one. It keeps what its owner wrote (status, owner's fields,
+      flags, enrichment) and quotes its old notes, under a `REPLACED:` note naming the search it described.
+    - The log says `MANIFEST entry appended`, `replaced` or `kept`.
+- **Each probe file is searched on its own** (G143; the user, 2026-11-27: "it could run three separate 1 file runs").
+  - **Before:** a profile with a probe search searched its three probe files in one MetaMorpheus run. A run that ran
+    out of time lost all three: PXD031710's ion-trap files did so at 240 min.
+  - **Now:** each file has its own run, into `02c_probe_search\<file>`, one after another, each under the probe's time
+    limit. The measures and the judge were already per run.
+  - **A file whose search fails loses only itself.** The deposit is judged on the files that finished, and the state
+    names the others (`probe_search_unfinished`). A later probe whose every file finishes clears it.
+  - **A file that runs out of time ends the searching,** since the probe files are alike. A search killed for using no
+    CPU (hung) is a failure, not a timeout.
+  - **Only a probe in which no file finished is `probe_search_failed`.**
+  - **The reagent probe reads the files whose search finished.**
+  - **Each file's FDR is now its own,** not the three files' together.
+  - **A file is searched while the next one downloads** ("the runs could begin as each file finishes its own
+    download").
+    - Once a probe file is verified, its own QC checks it, and it is searched under the profile and chemistry the probe
+      had before the download. Searches run one at a time.
+    - Every decision is still taken after the download, on all the probe files.
+    - An early result is used only when the probe then searches under the same profile, chemistry and fragmentation.
+      Otherwise it is set aside, and the file is searched again.
+    - batch.log names these lines `PROBE SEARCH head start`. Its QC writes to `02b_qc_probe_early`.
+
+- **A deposit hosted at another repository settles by name.** When PRIDE has no record of a deposit, the screen asks
+  ProteomeXchange which repository hosts it (`hostingRepository`).
+  - **Hosted elsewhere** (MassIVE, iProX, jPOST): the deposit settles as `waiting_other_repository`. The host is
+    recorded in its state entry (`hosting_repository`) and named in its detail.
+  - **Hosted by PRIDE** (not public yet), **unknown to ProteomeXchange**, or **ProteomeXchange unavailable:** the
+    deposit is tried again next pass, as before.
+  - Until now such a deposit stayed `probing` and was tried every pass for ever.
+  - The batch's PRIDE wrapper (`DepositSearch`) now passes the ProteomeXchange call through. It used to answer it with
+    the interface's default, nothing.
+- **A failure mzLib marks as transient is retried.** That is `ServiceFailure.IsTransient`: mzLib gave up only because
+  its retries ran out. Such a failure is now unavailability, whatever its shape (`Envelope.IsUnavailable`, and with it
+  `FetchStage.IsTransient`).
+  - MassIVE's FTP client throws a status-less `HttpRequestException` for a dropped transfer, a 4xx reply or an empty
+    listing. Read by its shape alone, that settled a deposit at once.
+  - For PRIDE, the one difference is EBI's 403 on its FTP host (its rate limit), which mzLib marks transient.
+    `FetchStage.IsTransient` already retried it; now every caller of `Envelope.IsUnavailable` does too.
+
+- **v2 of the dataset 1% counts and the ID rate** ([DEFINITIONS.md](DEFINITIONS.md)): `pxreprise:DEF-PSM-1PCT`,
+  `DEF-PEPTIDE-1PCT`, `DEF-PROTEINGROUP-1PCT` and `DEF-ID-RATE`, for searches by MetaMorpheus 1.1.15 or later.
+  - Each is the count at 1% under the search's own identification filter, as `results.txt` names it. The filter is part
+    of the number. Each is the twin of aging's v2 (aging thread 353).
+  - **These are texts only.** datarepo 1.0.x files no 1% count and no ID rate into `metrics` for such a search, under
+    any filter. A later datarepo files them under v2 (dataRepo's thread 145).
+  - Until then the counts stay in each search's provenance (`id_rate.filter`, `psms_filter_1pct`, `rate_filter`) and in
+    its `results.txt`.
+  - The per-run counts in the QC payload keep v1. The engine still computes them under v1's rule, whatever the
+    search's filter, so v1 still describes them. Their v2, under the search's own filter, is a later engine change.
+
+- **`datarepo-host`**: the three MCP tools over Streamable HTTP at `/mcp`, a separate program (`src/PXReprise.Host`).
+  A bearer token from `DATAREPO_HOST_TOKEN` is required on any address that is not loopback, an `Origin` that is not
+  named gets 403, each client address has a rate limit, and `GET /healthz` names the catalog. Ported from dataRepo's
+  `feat/ai-contributions` branch, without its session record and save tool
+  ([mcp.md](docs/data/mcp.md#over-http-datarepo-host)).
+
+## 1.0.1 (2026-11-26)
+
+One fix, in datarepo: it ingests an isobaric search's operator SDRF (G107), which 1.0.0 refused.
+
+**MetaMorpheus:** unchanged. The profiles and MetaMorpheus versions are 1.0.0's.
+
+**Machine file:** no new key. `datarepo` must name this release's datarepo (the `datarepo` folder of its archive), as
+for every release: a batch refuses any other at its start.
+
+**Safe mid-batch?** Yes: swap the pin and its datarepo together, as usual. No search changes.
+
+**Adopting:** a swap only, plus a re-ingest of each isobaric deposit whose manifest entry names an `operator_sdrf`
+(1.0.0 refused every one). No other bundle id moves, and the ingest path stays `cs-1.5.0`.
+
+- **datarepo ingests an isobaric search's `operator_sdrf`** (G107). 1.0.0 checked an operator SDRF only against a
+  label-free `ExperimentalDesign.tsv`, so every TMT or iTRAQ search that named one was refused ("there is no
+  ExperimentalDesign.tsv ... to check it against"). The check now reads the search's `TmtDesign.txt`: every channel the
+  design does not mark `empty` must be named by exactly one SDRF row, by its data file and `comment[label]`. PRIDE's
+  `TMT131` names TMT10's 131N, as it already did when placing assays. A channel that no row names, or that two rows
+  name, is refused by name. Before this, a second row would have been dropped silently, and an unnamed channel would
+  have fallen back to the design's own sample. On aging's store this lets in ten TMT deposits whose operator SDRFs carry
+  aging's reference groups.
+
+## 1.0.0 (2026-11-26)
+
+The first release to hold the engine and datarepo as one program under one version (decision 0073). Its headline
+changes are three. The profiles run MetaMorpheus 1.1.16 with the PEP q-value at 1% (decision 0099). The reagent probe
+names a deposit's cysteine reagent from its spectra when its cysteines look suspicious (decision 0100). And ptmQtl's
+engines run in the batch (decision 0096).
+
+**MetaMorpheus:** 1.1.16 for `label-free-dda@17`, `label-free-dda-lowres@11` and `tmt-dda@8`, the versions this release
+runs. 1.1.15 for the six before them: `label-free-dda@15` and `@16`, `label-free-dda-lowres@9` and `@10`, and
+`tmt-dda@6` and `@7`. Every other profile keeps its own.
+
+**Databases:** `label-free-dda@16` and `@17`, and `tmt-dda@7` and `@8`, need the agingPTM-v10 files in the machine's
+`database_dir` (UniProt 2026_04; their record is `data/ptm-db/agingPTM-v10`).
+
+**Machine file:** `"1.1.16"` under `[metamorpheus]` (and `"1.1.15"` for the six), each naming the `CMD.dll` of that
+MetaMorpheus release's CommandLine zip; each zip's sha256 is in `tests/metamorpheus-output/releases.tsv`. And
+`datarepo` must name the datarepo of this release (the `datarepo` folder of its archive): a batch refuses any other at
+its start.
+
+**Safe mid-batch?** Yes: swap the pin and its datarepo together, as usual. Nothing searched under another profile
+changes.
+
+**Adopting:** a swap and a full re-ingest. This release's datarepo writes bundle schema 0.0.17 on ingest path
+`cs-1.5.0`, and a catalog never mixes schemas, so every stored deposit is ingested again before the next catalog build.
+For a store of aging's size that took 6 h 14 min of ingest, three at a time, on dataRepo's 1.5.0 trial, and about 7 h
+with the first build. Move every pin that names a datarepo at once.
+
+A question takes the MetaMorpheus 1.1.16 profiles (or the 1.1.15 ones) by naming them before their earlier versions in
+its `profiles`. Deposits already searched keep their profile, and whether to search them again is a separate choice. A
+question that wants TMT names `tmt-dda@5` before `tmt-dda@4`, and each deposit QC refused for ion-trap HCD gets a
+`batch retry`. So does each deposit refused for `no_isobaric_reporters` whose record text says TMT while PRIDE's
+quantification names label-free too (below). A probe whose cysteines look suspicious now runs the reagent probe, so
+that deposit's probe takes longer: about 2.4 times on Orbitrap.
+
+- **Three profile versions on MetaMorpheus 1.1.16 and the PEP q-value filter: `label-free-dda@17`,
+  `label-free-dda-lowres@11` and `tmt-dda@8`** (@16, @10 and @7 with only the MetaMorpheus release and the identification
+  filter changed; the guard test checks them line by line).
+  - **Each peptide is judged by its best-scoring match, the one PEP trains on** (MetaMorpheus #2983): the peptide
+    table's row, the peptide q-values, protein FDR and the peptides FlashLFQ quantifies all follow that match. 1.1.15
+    re-picked each peptide's lowest-PEP match, so FlashLFQ's list held peptides the peptide table fails at 1% (2,645 on
+    PXD000279, 445 on PXD031782).
+  - **GPTMD may put carbamyl-K on the residue the protease cut after** (MetaMorpheus #2995).
+  - **The identification filter is the PEP q-value at 1% in every task**, in place of the q-value notch decision 0087
+    set for 1.1.15 (the user, 2026-11-26: "yes. move to the pep filter"). Under that filter #2983 ranks protein groups
+    by their best peptide's PEP q-value, then by score. That ends 1.1.15's protein FDR collapse: a build of #2983 gave
+    4,720 protein groups at 1% on PXD019690-astro (114 on 1.1.15) and 6,005 on PXD031710 (907), decoys 1.0% of targets.
+    `results.txt` counts by it ("All target PSMs with pep q-value <= 0.01"), and datarepo reads its counts by the
+    same rule.
+  - **Databases unchanged:** agingPTM-v10 (`lowres@11` agingPTM-v3). Nothing was delivered after v10 was built.
+
+- **The reagent probe names a deposit's cysteine reagent from its spectra** (decisions 0095 and 0100), when the probe's
+  pooled share of peptides with C is under 10%.
+  - **How:** it searches the probe's files again with no fixed cysteine modification and ten candidate reagents
+    variable. It names the reagent family holding at least 60% of the modified cysteines, and reports the unmodified
+    share apart.
+  - **What the call sets:** a named reagent is the alkylation the full search declares (source `probe_spectra`),
+    variable unless one form covers 95% of the cysteines. It outranks the deposit's words; only a question's "never
+    alkylated" exception outranks it.
+  - **Where it runs:** wherever the probe runs. The worker's call reaches the controller in its package's state.
+  - **The `labels` verb** reports such a search's cysteine chemistry as `matches`.
+  - **The other calls:** "mixed" and "unknown" change nothing. "None" removes the cysteine modification only where the
+    deposit named no reagent.
+  - **Cost:** 8 to 38 min on three Orbitrap probe files; ion trap searches one file.
+  - **Evidence:** calibrated on 13 deposits of known chemistry (it found PXD057499 and PXD057490's iodoethanol, which
+    the words left as carbamidomethyl).
+
+- **The batch runs ptmQtl's engines** (decision 0096), when the machine file has a `[ptmqtl]` table naming ptmQtl's
+  three lists (`enrichment`, optional `capture_runs`, `cysteine`). `ptmqtl.site_pairs` runs on each label-free deposit
+  as it is delivered, on its newest bundle. Before each publish, a catch-up pairs deposits delivered before the engines
+  ran (`catch_up_per_publish` of them, 20 by default), then `ptmqtl.pool_pairs` pools every paired deposit (one result
+  per species). Each run's result, artefact and whole output are in the deposit's state (`ptmqtl_site_pairs_*`) and the
+  publish record (`ptmqtl_pool_*`). A failed run never stops a delivery or a publish, and isobaric deposits are never
+  run. **datarepo's catalog:** a pooled artefact whose members all sit in a larger pool of the same species is that
+  pool's earlier version, and gives way to it. Before, the second pool of a species stopped the catalog build.
+
+- **The batch can run ptmQtl's per-site trait fit (`site_traits`), and writes its traits files** (decision 0096). It
+  is off by default (`[ptmqtl] site_traits = true` and `catalog`, the catalogs folder). It needs ptmQtl's engine change
+  and the mzLib release it comes with, so leave it off until the pin carries both.
+  - **A question says where each trait comes from** in a new `[traits.<id>]` table, using its curated tables' names,
+    never code:
+    - `design_factor` and/or `sample_value` (`table.column`); the sample's value wins, and any disagreement is said;
+    - `scale` (0.1 turns years into decades) and `trait_id` (`age_decades`, so the unit travels with the trait);
+    - `sample_exclude_when`, flags such as a range or a lower bound, whose samples are left out and counted;
+    - `covariates` and `covariate_factor_role`: with the latter, every other design factor of that role is a covariate
+      too;
+    - `stratum_factor_role`: a factor of that role (a tissue) is never pooled. Its levels are fitted apart, so until
+      that fit is built, a deposit where one varies is left out.
+  - **Before each publish,** for each such trait, the batch reads the latest catalog (`datarepo query`) and writes one
+    traits file per delivered label-free deposit. It then runs `site_traits` on each deposit by itself, one at a time,
+    so one refused bundle stops nothing else.
+  - **A covariate is written only where it can be fitted:** complete, at least two levels, and each level held by at
+    least two individuals (counted by animal, not by run). A second covariate that splits the samples exactly as an
+    earlier one does is dropped. A covariate in `never_drop` (a batch) is written whenever it has two levels, however
+    thin, and the engine judges whether the trait is still estimable. A deposit where one is incomplete is left out.
+  - **A deposit is left out whole if any run lacks a curated individual,** so an injection is never counted as an
+    animal. So is one whose trait has one value once exclusions are applied, since it has no slope. Every deposit left
+    out is logged with its reason.
+  - **Which deposits are fitted is the engine's rule.** It refuses a capture, and the log then says "file written, no
+    fit", with its reason.
+  - Each result is recorded in the deposit's state (`ptmqtl_site_traits_<trait>_*`). A failure never stops the publish.
+    A deposit whose file, datarepo and delivery are unchanged since its last run is not asked again, so an engine's
+    refusal (a capture) is not repeated at every publish; a swap or a re-ingest asks again.
+
+- **New `labels` verb: each run's sample type and each search's cysteine chemistry** (decision 0094), for ptmQtl to
+  read in place of its hand lists. `pxreprise labels <deposit folder>... [--decisions FILE] [--out DIR]` reads what a
+  deposit's folder records (its search's spectra files, chemistry and cysteine-peptide share; the screen's
+  enrichment; the probe's per-run phospho, GG and acetyl-K shares) and writes `07_labels/labels.json`. A run is
+  `whole_proteome`, `ptm_capture`, `protein_pulldown` or `unknown`; a search's cysteine chemistry `matches`, is a
+  `mismatch` or is `unknown`. Each label carries its source, its evidence and a reason; where the text and the data
+  disagree it is `unknown`. A person's decisions (a TSV: dataset, run, label, value, target, by, date, reason)
+  outrank both. Nothing else changes: the batch does not run it yet, and no bundle carries the labels yet.
+
+- **mzLib 1.0.601** (from 1.0.600), the mzLib of the MetaMorpheus release after 1.1.15. One answer changes: on an
+  isobaric differential table, `n_peptides` now counts distinct peptides, as mzLib documents it (mzLib #1622). 1.0.600
+  counted model levels, one per peptide ion per plex run, so the number falls wherever a peptide was seen at more than
+  one charge or in more than one plex run. No estimate, standard error or p-value changes, and neither do the
+  `analysis_id` or `method_version`. The differential record's `tools.mzlib` tells the two versions apart. Label-free
+  tables do not change. mzLib now refuses a normalization setting it does not know (#1622), but the differential stage
+  passes none and gets the default, which is unchanged. The release's new capabilities (the glycoproteases, PRIDE
+  zip-entry reads, DIA precursors in the statistics) are not used yet.
+
+- **Three more profile versions: `label-free-dda@16`, `label-free-dda-lowres@10` and `tmt-dda@7`** (@15, @9 and @6
+  with only these changes; the guard test checks them line by line).
+  - **agingPTM-v10 databases** in `@16` and `tmt-dda@7` (decision 0091): UniProt release 2026_04, and the first
+    cumulative build, whose sites come from every delivered deposit with a kept bundle, not only those the question's
+    catalog serves today (`tools/ptm-db/EvidenceCatalog.cs`), less `data/ptm-db/evidence_dropped.tsv`'s seven quality
+    problems. Sites on an accession 2026_04 replaced move to the gene's new entry (`BuildPtmDb.cs --previous-proteome`,
+    226 sites). Human 7,890, mouse 13,186, rat 2,147 GPTMD sites (v9: 6,398, 11,670, 2,049). `lowres@10` stays on
+    agingPTM-v3 (D44).
+  - **Ion-trap spectral libraries** in `tmt-dda@7` and `lowres@10` (`engine.ion_trap_library`, decision 0092): a search
+    of ion-trap MS2 reads its own chain and PXReprise builds the next version from its PSMs. `lowres@10` also turns its
+    spectral library on (`lowres@9` had none). Measured once with a one-deposit library: peptides -1.9%, protein groups
+    +5.3%.
+
+- **Three profile versions on MetaMorpheus 1.1.15: `label-free-dda@15`, `label-free-dda-lowres@9` and `tmt-dda@6`**
+  (@14, @8 and @5 on the new release). The guard test allows each only the changes below, line by line.
+  - **One identification filter, the q-value notch at 1%, in every task** (decision 0087, which replaces 0082):
+    `IdentificationFilter = "QValueNotch"` and `FilterThreshold = 0.01`, set in the profile, never MetaMorpheus 1.1.15's
+    default (the PEP q-value for bottom-up searches). Under the PEP q-value, 1.1.15's protein FDR collapsed on some
+    deposits (an isobaric ion-trap one kept 106 target protein groups at 1%, against 4,590 under the notch). The probe
+    search takes its profile's filter, and its measures read only what that filter passed.
+  - **Match-between-runs transfers kept below a q-value of 5%** in the two label-free versions (decision 0089):
+    `MbrFdrThreshold = 0.05`, mzLib FlashLFQ's own default (MetaMorpheus sets 0.01). At 1%, FlashLFQ refuses a whole
+    file's transfers when its decoys run just over 1 in 100; on a 143-file deposit, 27 files kept none at 1% and 2 at
+    5%. About 1 kept transfer in 20 is then estimated wrong, against 1 in 100. The provenance's `mbr` block and the QC
+    payload count kept transfers at the search's own threshold.
+  - **agingPTM-v9 databases** (decision 0029; built on aging's catalog of 215 deposits). `label-free-dda-lowres@9` stays
+    on agingPTM-v3: v9 lost 1.5% of an ion-trap deposit's PSMs, mostly hydroxylation.
+  - **The design's curated SDRF passed to the search** (`engine.input_sdrf = true`, MetaMorpheus's `InputSdrfPath`), so
+    the SDRF the search writes carries the sample facts it states.
+  - **The QC's MS2 floor at 2,500 spectra a file** (`[qc] min_ms2`; 5,000 in every earlier version), so thin but real
+    files such as a fractionated deposit's late fractions pass.
+  - **No per-file mzIdentML** (`WriteMzId = false`): MetaMorpheus wrote one per raw file even with individual-file
+    tables off, and nothing read them.
+
+- **One spectral library per fragmentation type** (decision 0092). QC's per-file fragmentation call becomes part of the
+  chain key: Orbitrap HCD keeps today's chains (all of which hold Orbitrap HCD only), and Orbitrap CID, ETD and EThcD
+  get chains of their own (`human_cid`, ...), written by their first search and updated by the next. A search whose
+  files differ in fragmentation gets no library, and says so in its provenance notes. Ion-trap MS2 still gets none from
+  MetaMorpheus (v0.4.34). The provenance's `spectral_library` record gains `fragmentation`.
+
+- **Ion-trap MS2 gets its own libraries, built by PXReprise** (decision 0092; a profile's new `engine.ion_trap_library`,
+  which needs `engine.spectral_library`). The search reads its chain (`lowcid` or `ithcd`) with neither library switch
+  set, so MetaMorpheus never matches fragments at every charge, and PXReprise then builds the next version from the
+  search's `AllPSMs.psmtsv` by MetaMorpheus's own update rule (`LibraryFromPsms`: 1% PSMs of the filter `results.txt`
+  names, targets, unambiguous, the best per precursor; a stored spectrum kept when it holds more fragments than the new
+  score). The provenance's `spectral_library` record gains `metamorpheus_mode` (`read`) and `built_from_psms`. No
+  shipped profile sets it yet; every existing profile version keeps no library for ion-trap MS2.
+
+- **`pxreprise library repair <chain> --remove-deposits PXD1,PXD2`** takes out of a spectral library what those
+  deposits' searches put in it, for a deposit with a stated quality problem. Each version a deposit's search registered
+  is compared with its parent. Where the current library still holds a spectrum that search added or replaced, it goes
+  back to the spectrum its name held before, or is left out when the name held none. A spectrum a later search replaced
+  stays. Spectra are compared by name, retention time and peaks, not by precursor lines or peak annotations (whose
+  spelling changed between MetaMorpheus versions). The new version records what was removed and restored.
+
+- **ptmQtl's site-trait fits are `ptmQtl:DEF-SITE-TRAIT v2`: effects in log2 odds** (ptmQtl D33, G64).
+  - `datarepo run ptmqtl.site_traits` fitted the natural-log odds of occupancy (v1). It now fits the log2 odds, as
+    ptmQtl reports them. A site-trait effect then shares QuantProject's `DEF-DIFF` base (`occupancy_log2_odds_*`).
+    - Every effect and standard error is v1's divided by ln 2 (about 0.693), and the variances by (ln 2)².
+    - df, p and q do not change, and neither does the model: mzLib's `SiteTraitEffects` with
+      `SiteTraitOptions.Scale = Log2Odds`.
+  - `trait_effects.response` is `log2_odds_occupancy` (v1 wrote `logit_occupancy`), so a v1 row is never read as v2.
+    `definition_id` is `ptmQtl:DEF-SITE-TRAIT v2`, and so a new artefact id.
+  - Still without bounds: the fit reads quantified cells only, as v1 did. A cell seen in one form (a ceiling, a
+    covered-zero) is left out of it, unlike type A's.
+  - **Tests.** The site-trait rows of ptmQtl's reference case v3 (`Fixtures/ptmqtl-reference-v3`) are reproduced row for
+    row. The v1 fixture, which only the site-trait test still read, is removed.
+  - No ptmQtl row is stored yet, so nothing stored changes.
+
+- **ptmQtl's observations (its S7) are the PSMs the search's own identification filter kept** (ptmQtl D82, PXR-P23;
+  replaces ptmQtl D36).
+  - `datarepo run`'s ptmQtl engines (`site_pairs`, `site_traits`) took one quantified-PSM tier per search (mzLib's
+    `QuantifiedPsmRule.ChooseTier`: the PEP q-value wherever PEP trained) and cut strictly below 0.01. MetaMorpheus
+    quantifies, and builds the occupancy cells the engines read, from the PSMs its own filter keeps, so a site could
+    count as covered by PSMs it never quantified.
+  - Now a bundle's filter is the one its `results.txt` names, read as the ingest reads it (`Identifications.FilterOf`),
+    and the cut is the search's, `<= 0.01`. Up to 1.1.14 that is the q-value and the notch, with the notch resolved
+    (`psms_1pct`'s rule); from 1.1.15 it is the filter the search names. A search from 1.1.15 on whose results.txt names
+    no filter is refused, never read on a guess.
+  - The run record's `quantified_psm_tier` (one tier per search) becomes `identification_filter` (the bundle's filter).
+  - Every served search is 1.1.14 or earlier, so S7 keeps about 19 % fewer target PSMs than under D36: 105.3 M against
+    129.3 M over aging's 215 served bundles, from 0.38 to 1.63 times per bundle (dataRepo's measure, 2026-11-23, before
+    S7's ambiguity-level-1 cut). No ptmQtl row is stored yet, so nothing stored changes.
+
+- **ptmQtl's co-varying pairs (type A) are `ptmQtl:DEF-PTM-PAIR v3`: one-form cells as bounds, correlated given depth,
+  with a depth null per deposit** (ptmQtl D37, D40, D42-D44, D78, D83). This is ptmQtl's reported method (their v5).
+  - **Bounds.** A run where a site was seen in one form is no longer dropped. A covered-zero or a floor is tied lowest
+    in the site's ranks; a ceiling, or a count-only cell with only the modified form, is tied highest.
+    - Covered-zeros are MetaMorpheus's own from 1.1.13 on (`covered_zero`, which the engines now read).
+    - Up to 1.1.12, MetaMorpheus wrote none, so the engine reads them from the observations' coverage. The two are
+      never mixed.
+  - **Depth.** The correlation is partial, given each sample's depth: log2 of the target PSMs that S7's filter keeps,
+    over all of the sample's runs. A sample with none is left out of every pair.
+  - **The depth null.** Per deposit, each site's cells are permuted within blocks of 3 samples of similar depth, 3
+    times. A deposit whose null calls reach 10 % of its real calls is depth-like.
+    - Its type A rows, and pooled rows with it behind them, carry the new `PairFlag` value `depth_like` (schema
+      0.0.17). The rows are kept.
+    - The null's counts are in the `site_pairs` run record, beside each run's `target_psms`.
+  - **Python parity.** `SchemaContract.AddedEnumValues` hides enum values added since Python's schema 0.0.13 inside a
+    parity scope, as `AddedColumns` hides columns, so the MCP parity answers stand.
+  - **Tests.** ptmQtl's reference case v3 (`tests/PXReprise.Data.Tests/Fixtures/ptmqtl-reference-v3`) is reproduced
+    row for row. The site-trait fit is unchanged (`DEF-SITE-TRAIT v1`), and is still checked against v1's fixture.
+  - **The reference builder moved here:** `tools/ptmqtl-reference`, from ptmQtl's `tools/ReferenceCase`. It applies
+    ptmQtl's definitions through mzLib calls only, not through `PXReprise.Runner`, and regenerates the v3 fixture.
+  - **Cost.** The null takes type A three more times per deposit. ptmQtl's v5 pairs took 37 min for 121 deposits on 64
+    cores, so expect about four times that. No ptmQtl row is stored yet.
+
+- **A bundle's 1% rule is the search's own identification filter too** (dataRepo D78, PXR-R81; ingest path `cs-1.5.0`).
+  - datarepo 1.5.0's plan (D55, never released) had `peptidoforms_1pct` and `peptidoform_ions` read the tier mzLib's
+    `ChooseTier` picks, the PEP q-value wherever PEP trained, cut strictly below 0.01. Our maintainer ruled one filter,
+    set in the search and nowhere else.
+  - Now `datasets.confidence_rule` is the filter the search's results.txt names, cut at or below 0.01 as the search
+    cuts:
+    - `q_value_and_notch` for every MetaMorpheus up to 1.1.14 (a new value), which is exactly the rule datarepo 1.4.5's
+      `peptidoforms_1pct` read, so the 1% peptidoforms aging serves do not move;
+    - from 1.1.15, `q_value_notch`, `q_value` or `pep_q_value`;
+    - `pep_q_value_or_notch` where a PEP filter trained for only some peptides, with a finding saying so.
+  - One predicate serves all three readers: `Identifications.PassesRuleSql` for `peptidoforms_1pct`,
+    `Identifications.PassesRule` for `peptidoform_ions`, and `Identifications.PsmPassesSql` (that predicate with the PSM
+    notch clause) for ptmQtl's S7.
+  - D55's two findings, `confidence_rule_fallback` and `confidence_rule_fewer_peptides`, are gone. A search from 1.1.15
+    whose results.txt names no filter is refused, as S7 refuses it.
+
+- **One release for the engine and datarepo, under one version** (decision 0073).
+  - **The problem.** The two programs were released apart. The engine's `v<version>` tags published notes only, and
+    datarepo's own `datarepo-v<version>` tags made draft releases of its programs. Nothing tied a machine's two programs
+    together: an engine release's notes said which datarepo it needed, and a batch ran with any.
+  - **One tag, one version, both programs.** A `v<version>` tag now publishes "PXReprise <version>" with one archive per
+    platform, `pxreprise-<version>-<rid>` (`.zip` for win-x64; `.tar.gz`, which keeps the executable bit, for linux-x64,
+    osx-arm64 and osx-x64). Each holds a `pxreprise/` and a `datarepo/` folder, both self-contained. Before anything is
+    published, each platform's programs run with no .NET on `PATH`: the engine's `version` must report the release,
+    `datarepo --version` must print `datarepo <version>`, and datarepo runs the fixture instance end to end, from its
+    folder and again from the unpacked archive.
+  - **The version is the csproj's `<Version>`;** datarepo has none of its own (`src/Data.Build.props` keeps `0.0.0-dev`
+    for every build that is not a release). The `datarepo-v*` tags end. datarepo's last own numbers were 1.4.5 and 1.5.0,
+    and its version restarts at the joint 1.0.0.
+  - **A batch refuses a datarepo from another release.** At its start a batch reads `datarepo --version`; any version but
+    the engine's own (its `+commit` aside) stops it before any deposit, naming both versions ("use the datarepo from the
+    same PXReprise release"). `batch status --machine` makes the same check and shows the datarepo's version, so check a
+    new install with it before stopping a running batch. A datarepo that cannot be started at all is left to its ingest,
+    as before. A datarepo of the engine's own release is read through its `--json` envelope, a pair the binaries
+    workflow stamps `0.0.0-dev` included: before, only datarepo 1.0 or later was, so a developer's pair read only the
+    exit code.
+  - **Every release says what adopting it costs:** a swap only, a swap and a catalog rebuild, or a full re-ingest, in its
+    lead (above). The catalog id hashes datarepo's version, which is now every release's, so adopting any release, even
+    one that changes only the engine, costs at least a swap and a catalog rebuild.
+  - The push-time `datarepo-binaries` workflow now checks both programs on every platform, with the release's own steps
+    (`.github/workflows/binaries.yml`).
+  - **datarepo's tutorial follows** (`docs/data/getting-started.md`). It clones PXReprise at the release's tag, downloads
+    the release's archive, and copies the example instance from `tests/datarepo-instance`. It had pointed at dataRepo's
+    own 1.5.0 release and its `tests/data`. Its test now fails on a page that names another repository, archive or
+    instance folder.
+
+- **A new question's manifest now names the machine's `work_root`, not the question's run root** (dataRepo's seam test).
+  - **The problem.** When a question's `[publish] manifest` did not exist yet, the batch wrote it with `work_root` set to
+    the question's `run_root`. But every `provenance.json` names its inputs relative to the machine's `work_root`: the
+    searched databases, the fetch and QC records, and (by default) MetaMorpheus's settings folder. datarepo reads all of
+    them against the manifest's `work_root`, so it found none of them. Each bundle then had no databases, left
+    Carbamidomethyl and other modifications unresolved, and kept only the search's own provenance record, and
+    `datarepo ingest` still exited 0. Measured on a replayed real search: 0 database rows instead of 2, 26 PTM sites
+    instead of 36, no stoichiometry instead of 4 rows.
+  - **Now the manifest names the machine's `work_root`,** relative to the manifest where one folder holds the other and
+    absolute otherwise, and each entry's `run` is relative to that root (`runs/PXD000210`).
+  - **An existing manifest is never rewritten.** One the batch wrote under an earlier version needs its `work_root` set
+    to the machine's by hand, and each entry's `run` changed to match. A hand-written manifest whose `work_root` is
+    already the machine's (aging's) is not affected.
+
+- **datarepo names a searched database or settings folder that is not on disk** (ingest path `cs-1.4.0`).
+  - **The problem.** A protein database the search provenance names, or the MetaMorpheus settings folder, could be
+    missing where the manifest's `work_root` puts it, and the ingest still exited 0. A missing database was named
+    only at the end of the `unplaced_ptm_sites` finding, which is about sites. A missing settings folder only showed as
+    a longer `unresolved_modifications` list. The manifest the batch wrote before the fix above lost both for every
+    deposit.
+  - **Now each is a warning of its own.** `search_database_missing` gives each missing path and the sha256 the search
+    recorded, and says what the bundle lacks without it. `search_settings_missing` names the folder, and whether it
+    came from `--mm-settings` or the default `<work_root>/mm_settings/<release>`.
+  - **The ingest path moves to `cs-1.4.0`,** which also covers 1.1.15's reconciliation counts (#38, #42). So a
+    re-ingest writes a new bundle id for every deposit. A bundle written at `cs-1.3.0` (schema 0.0.17) is still served
+    as it is; a store on datarepo 1.4.x re-ingests once anyway, as the lead above says.
+
+- **The spectra now decide when the record text, not PRIDE's list, chose the TMT profile** (PXD032900-lfq, 2026-11-20).
+  - **The problem.** Since 0.4.45, a deposit routed to the isobaric profile by PRIDE's words goes back to its label-free
+    profile when those words name label-free too and no probe file carries reporter ions (D34: spectra beat text). But the
+    probe kept a profile to go back to only when the chemistry step (PRIDE's quantification list) had routed the deposit.
+    When the record text itself said TMT, the screen routed it first, and the rule was never asked. PXD032900-lfq, the
+    case the rule was written for, has "TMT-based quantification" in its record, so it was refused under 0.4.45 anyway:
+    KMS_1Y, KMS_4Ag and KMS_6Ag, all `no_isobaric_reporters`.
+  - **Now the screen keeps the profile a label-free reading would have had** (`routed_isobaric: screen` in the state), so
+    the same rule applies to it. A label the spectra decided on an earlier pass takes that profile at once, before any
+    download. A deposit PRIDE files as TMT alone, or with a kit in any probe file, is still not second-guessed by the
+    spectra.
+  - **A question's curated SDRF that names every file `label free sample` now decides the label** (PXD015728, PXD019690's
+    Purkinje runs). Before, a label-free cell decided nothing, in any SDRF, and the text's TMT stood. A curated SDRF is a
+    person's statement for the deposit, so it now outranks PRIDE's list and the text. When the text had chosen the TMT
+    profile, the deposit goes back to the label-free profile before anything is downloaded. A deposited SDRF saying the
+    same still decides nothing: community SDRFs have called whole TMT deposits label-free (PXD019316, PXD024356).
+  - **A question's curated SDRF that names a protease for every file now outranks the screen's reading of non-specific
+    cleavage** (PXD033714). The record of a tryptic plasma-membrane screen also named an immunopeptidome, so the screen read
+    non-specific cleavage and parked the deposit (`waiting_nonspecific_cleavage`) before any SDRF was read. Now such a curated
+    SDRF lets the screen route it as digested, and the chemistry step reads the protease from that SDRF.
+  - **A deposit refused or parked this way does not reopen by itself:** run `batch retry` on it once its curated SDRF
+    is in place.
+
+- **A deposit can be split by plex** (`[splits.<acc>] by = "plex"`; aging PXR-A214, 2026-11-20). It is for a deposit of
+  many isobaric plexes of one design, too large to search whole, searched one plex (or set of plexes) at a time: PXD011967
+  is twenty TMT6 sets, 1.9 TB. `tissue` would pass and be untrue. Groups name their raw files with `include_files`, as for
+  any split. Delivering such a group needs a datarepo that reads `split_reason: plex` (1.5.0 here); 1.4.5 refuses it at
+  ingest.
+
+- **Ahead of MetaMorpheus 1.1.15: a bare `q-value` count is the 1% definition's only up to 1.1.14, and the search
+  provenance says whether PEP was trained** (dataRepo PXR-R80).
+  - Up to 1.1.14 a results.txt line "All target PSMs with q-value <= 0.01" counts by the q-value and the notch together,
+    the rule `DEF-PSM-1PCT v1` describes; from 1.1.15 the same words mean the q-value alone. The search's `id_rate`
+    files the count under the definition (`psms_1pct`, `rate`) only where the line means the older rule, decided as
+    datarepo decides it: by the FDR engine's own line ("PSMs within 1% FDR" up to 1.1.14, "PSMs with <filter> <= t" from
+    1.1.15), else by the release. Otherwise it stays under `psms_filter_1pct` and `rate_filter`, beside `filter`.
+  - `identification_filter.pep_trained`: under the PEP q-value filter, `true` when PEP was trained for every target PSM,
+    or one entry per digestion agent results.txt names as untrained (`{"trypsin": false}`); null under any other filter.
+  - A search under MetaMorpheus 1.1.14 or earlier records the same counts as before.
 
 - **A new TMT profile, `tmt-dda@5`: `tmt-dda@4` plus MS2 fragmented by HCD and read in the ion trap,** searched as
   MetaMorpheus's LowCID.
@@ -26,6 +1077,49 @@ before `tmt-dda@4` in its `profiles`, and each deposit QC refused for ion-trap H
     in the engine since 0.4.28, for the label-free ion-trap profiles. The call is made per file from its MS2 headers, so
     files with Orbitrap MS2 or ion-trap CID are searched exactly as under `@4`. A search with any low-resolution MS2 uses
     no spectral library, as under `@4`. MetaMorpheus and the databases are `@4`'s, so no PTM database is rebuilt.
+
+- **A deposit's own MS2 floor: `min_ms2` in `[exceptions]` and in each group of a split.**
+  - **The problem.** QC refuses a file with fewer MS2 spectra than its profile's `[qc] min_ms2` (5,000) as `too_few_ms2`.
+    PXD016039's 19 high-pH fractions hold 2,790 to 4,978 MS2 each, against medians of 5,919 and 5,471 in the same plexes:
+    real fractions, not blanks. Refused, they were more than a tenth of the deposit, so the whole deposit waited.
+  - **The change.** A question can now lower (or raise) the floor for one deposit, for example `min_ms2 = 2500`. The probe's
+    QC and the full QC both judge by it. The QC's `provenance.json` records the floor it used, with a note when it is the
+    deposit's own, and the delivery's manifest note quotes the exception, as for every exception key. It must be at least
+    1, so a file with no MS2 at all is still a blank.
+  - **Adopting:** a swap only. A deposit already refused at full QC (`skipped_acquisition_full`) needs a `batch retry`
+    once the block is in its question; the exception alone does not reopen it.
+
+- **Differential abundance for each finished search: the `differential` command and the batch's stage `06_differential`**
+  (D84; QuantProject 155).
+  - **The problem.** The pipeline delivered per-sample peptide and protein intensities, but no comparison between a
+    deposit's conditions. mzLib 1.0.600 carries QuantProject's runner (`DifferentialAnalysis.Run`, mzLib #1591), and
+    nothing called it.
+  - **The change.** After each search, the batch runs mzLib's analysis on the tables the search wrote, with
+    QuantProject's defaults: every pair of the design's conditions, one model per protein group. `pxreprise differential
+    --search <04_search> --out <06_differential>` runs it by hand, also on a search delivered before this version.
+    - Label-free: the peptide table, once per basis (`msms_only`, and `mbr_kept` when the search ran match-between-runs).
+    - TMT: the PSMs MetaMorpheus quantified.
+    - Each analysis writes mzLib's `DifferentialResults.tsv`, `DifferentialResults.metadata.json`, `DifferentialDecisions.tsv`
+      and `StatisticalReport.md` with its figures, and QuantProject's `DifferentialAssumptions.md`.
+    - A sample whose condition is `not available` is left out and listed. The individual comes from the SDRF the search
+      wrote.
+    - A search that cannot be analysed, such as one condition, no replicates or a design the runner refuses, is recorded
+      in the stage's `provenance.json`, and the deposit is delivered as before.
+  - **A file that lost every match-between-runs transfer** while its sibling files kept theirs is named in the stage's
+    provenance. The batch also writes it to the run's `notices.tsv` and to `batch.log` as a `NOTICE (lost_transfers)`, to be
+    told to QuantProject (their PXR-T19).
+  - **The release notes say:** "Differential abundance by QuantProject's `DEF-DIFF v1` (mzLib 1.0.600): a peptide-level
+    model per protein group, one comparison per pair of conditions. A peptide with no value in a sample is treated as
+    missing at random; a value below detection is not modelled, so where absence means low abundance the size of a change
+    can be understated. Rows with match-between-runs values are reported separately (`quant_basis`), and a file that lost
+    every transfer is named in the deposit's provenance."
+  - **A TMT design whose SDRF marks a pooled reference channel can now be searched.** mzLib writes its own `Sample Type`
+    column for such a design. The engine refused the design at set-up, so a curated SDRF that wrote `pooled` could not be
+    used. `--sdrf` gives the differential step such a corrected SDRF for a search already made. Its design must match the
+    search's in every column but `Sample Type`.
+  - **Machine file:** optional `differential = false` turns the stage off; it is on by default.
+  - **Not yet in the bundle:** datarepo does not ingest these files yet (dataRepo's part). Until it does, they stay in the
+    run folder.
 
 ## 0.4.50 (2026-11-17)
 

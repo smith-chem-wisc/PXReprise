@@ -632,6 +632,35 @@ public class CurrentRulesTests
         });
     }
 
+    /// <summary>The producer writes a median and a maximum of 0 where no run has a contaminant intensity share. A 0 stored there
+    /// reads as "no contaminant", so nothing is; a real 0, beside the runs it summarises, is kept.</summary>
+    [Test]
+    public void ASummaryOfNoRunsContaminantShareWritesNoMetric()
+    {
+        static Dictionary<string, object?> Doc(params (string Run, double? Share)[] runs) => new()
+        {
+            ["contamination"] = new Dictionary<string, object?>
+            {
+                ["psm_share"] = 0.04,
+                ["intensity_share_per_file"] = runs.ToDictionary(r => r.Run, r => (object?)r.Share),
+                ["intensity_share_median"] = 0L, ["intensity_share_min"] = runs.Length == 0 ? null : 0L, ["intensity_share_max"] = 0L,
+            },
+        };
+        static List<string> Names(Dictionary<string, object?> doc, IngestRules rules) =>
+            Provenance.ContaminationMetricRows(doc, "PXD1", rules: rules).Select(r => (string)r["name"]!).ToList();
+        Assert.Multiple(() =>
+        {
+            Assert.That(Names(Doc(), IngestRules.Current), Is.EqualTo(new[] { "contamination_psm_share" }));
+            Assert.That(Names(Doc(("a", null)), IngestRules.Current), Is.EqualTo(new[] { "contamination_psm_share" }), "a run listed with no share");
+            Assert.That(Names(Doc(), IngestRules.Python0320), Does.Contain("contamination_intensity_share_max"), "0.32.0 wrote the 0");
+            Assert.That(Names(Doc(("a", 0)), IngestRules.Current), Is.EqualTo(new[]
+            {
+                "contamination_psm_share", "contamination_intensity_share", "contamination_intensity_share_median",
+                "contamination_intensity_share_min", "contamination_intensity_share_max",
+            }));
+        });
+    }
+
     // ---------------------------------------------------------------- items 14 and 15: task files
 
     private static string Task(string fileName, string body) => TempFile(fileName, body);
