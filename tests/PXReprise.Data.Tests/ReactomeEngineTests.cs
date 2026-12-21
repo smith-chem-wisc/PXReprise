@@ -241,8 +241,9 @@ public class ReactomeEngineTests
             Assert.That(() => ReactomeEngines.MembershipRun(Store, [], ReleaseInputs, FakeDefinition, StandInInstall),
                 Throws.TypeOf<RunnerException>().With.Message.Contains("takes no --input"));
             Assert.That(() => ReactomeEngines.ReleaseRun(Store, ReleaseInputs, FakeDefinition, null, StandInInstall),
-                Throws.TypeOf<RunnerException>().With.Message.Contains("not a Reactome release this runner reads").And.Message.Contains("release 96"),
-                "the trimmed files are not release 96's own");
+                Throws.TypeOf<RunnerException>().With.Message.Contains("not a Reactome release this runner reads")
+                    .And.Message.Contains("Known: release 96, release 97"),
+                "the trimmed files are not release 96's own, and the refusal names every release read");
             Assert.That(() => ReactomeEngines.ReleaseRun(Store, new Dictionary<string, string> { ["pathways"] = PathwaysFile, ["relation"] = RelationFile + ".missing" }, FakeDefinition,
                     FixtureReleases, StandInInstall),
                 Throws.TypeOf<RunnerException>().With.Message.Contains("no such file"));
@@ -265,6 +266,39 @@ public class ReactomeEngineTests
         File.Delete(database);
         Assert.That(() => ReactomeEngines.MembershipRun(Store, [bundle], NoInputs, FakeDefinition + " v2", StandInInstall),
             Throws.TypeOf<RunnerException>().With.Message.Contains("is not on disk").And.Message.Contains("fetches nothing"));
+    }
+
+    /// <summary>
+    /// Release 97, the one UniProt 2026_04 cites (kegg 017, PXR-K6), from Reactome's own two files, as this datarepo lists
+    /// them. The repository does not carry them (Reactome's, 2.3 MB), so the test runs where <c>PXREPRISE_REACTOME_97</c> names
+    /// a folder holding <c>ReactomePathways.txt</c> and <c>ReactomePathwaysRelation.txt</c> from
+    /// <c>https://download.reactome.org/97/</c>. kegg's counts with mzLib's <c>ReactomeRelease</c>: 23,603 pathways, 23,717
+    /// pairs, 415 roots, 101,068 ancestor rows, and every human, mouse and rat pathway has its human equivalent.
+    /// </summary>
+    [Test]
+    public void Release97IsReadFromReactomesOwnFiles()
+    {
+        if (Environment.GetEnvironmentVariable("PXREPRISE_REACTOME_97") is not { Length: > 0 } dir)
+        {
+            Assert.Ignore("PXREPRISE_REACTOME_97 names no folder holding release 97's two files");
+            return;
+        }
+        var run = ReactomeEngines.ReleaseRun(Store, new Dictionary<string, string>
+        {
+            ["pathways"] = Path.Combine(dir, "ReactomePathways.txt"), ["relation"] = Path.Combine(dir, "ReactomePathwaysRelation.txt"),
+        }, ReactomeEngines.DefinitionId, null, StandInInstall);
+        var release = run.Written.Single();
+        var pathways = Rows(release, "reactome_pathways");
+        Assert.Multiple(() =>
+        {
+            Assert.That(Summary(release)["reactome_release"], Is.EqualTo("97"), "matched by the two files' sha256s");
+            Assert.That(Summary(release)["roots"], Is.EqualTo(415L));
+            Assert.That(pathways, Has.Count.EqualTo(23603));
+            Assert.That(Rows(release, "reactome_hierarchy"), Has.Count.EqualTo(23717));
+            Assert.That(Rows(release, "reactome_ancestors"), Has.Count.EqualTo(101068));
+            Assert.That(pathways.Where(r => r["pathway_id"] is string id && (id.StartsWith("R-HSA-") || id.StartsWith("R-MMU-") || id.StartsWith("R-RNO-")))
+                .Where(r => r["human_equivalent_id"] is null), Is.Empty, "every human, mouse and rat pathway has its human equivalent");
+        });
     }
 
     /// <summary>A database whose entries mzLib cannot write (an accession holding a tab) is refused with mzLib's reason.</summary>

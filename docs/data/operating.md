@@ -347,8 +347,11 @@ and any dataset the census does not include, in `catalog_checks` (kind `census`)
     that serves no GO.
     - `kegg.reactome_release --input pathways=<ReactomePathways.txt> --input relation=<ReactomePathwaysRelation.txt>`:
       takes no accession. One Reactome release's pathways, hierarchy and ancestor closure. Only a release this datarepo
-      lists by its two files' sha256s is read (today release 96, the one UniProt 2026_03 cites,
-      `https://download.reactome.org/96/`): pass the two files unchanged. A catalog serves one release; two are refused.
+      lists by its two files' sha256s is read: release 96, the one UniProt 2026_03 cites
+      (`https://download.reactome.org/96/`), and release 97, the one UniProt 2026_04 cites
+      (`https://download.reactome.org/97/`). Pass the two files unchanged. A catalog serves one release; two are refused.
+      A catalog that serves searches on 2026_03 and 2026_04 databases together uses 97: it lacks two of the pathway ids
+      2026_03 cites (`R-MMU-163316`, `R-RNO-163316`), which read `not_in_release`, where 96 lacks 24 that 2026_04 cites.
     - `kegg.reactome_membership <PXD...>`: no `--input`. Each TARGET database file the datasets searched (never a
       contaminant panel), its entries' Reactome pathways and KEGG gene ids: one artefact per file, shared by every
       dataset that searched it, as `go.annotate_databases`. The build applies the definition's species code and isoform

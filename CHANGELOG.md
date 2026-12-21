@@ -189,7 +189,8 @@ place of the old at its publishes.
     `engine-coverage` notes and served no Reactome.
   - **kegg's two engines, new:** `kegg.reactome_release --input pathways=<ReactomePathways.txt> --input
     relation=<ReactomePathwaysRelation.txt>` (no accession; once per release, and only a release this datarepo lists by
-    its two files' sha256s: release 96, the one UniProt 2026_03 cites) and `kegg.reactome_membership <PXD...>` (no
+    its two files' sha256s: release 96, the one UniProt 2026_03 cites, and release 97, the one UniProt 2026_04 cites
+    (kegg 017); a catalog that serves searches on both uses 97) and `kegg.reactome_membership <PXD...>` (no
     `--input`; one artefact per searched target database file, as `go.annotate_databases`). Both run under
     `kegg:DEF-REACTOME-MEMBERSHIP v2`, write mzLib's own files, read them back with mzLib's readers as acceptance, record
     each file's sha256 and row count in `run.json`, and keep only the Parquet. The membership artefact's `engine_summary`
