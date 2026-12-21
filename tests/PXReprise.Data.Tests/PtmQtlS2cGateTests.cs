@@ -31,6 +31,25 @@ public class PtmQtlS2cGateTests
         });
     }
 
+    /// <summary>ptmQtl D97 (their 098): trimethyl-lysine lifts only from MetaMorpheus 1.1.17, the first release on an mzLib that
+    /// lists it as blocking (#1647); every other modification on mzLib's list keeps its lift from 1.1.13.</summary>
+    [Test]
+    public void TrimethylLysineLiftsOnlyFromTheReleaseWhoseMzLibListsIt()
+    {
+        Assert.Multiple(() =>
+        {
+            var g1113 = PtmQtlRules.Gate([Task(respects: true)], "1.1.13");
+            Assert.That((g1113.Lifted, g1113.TrimethylLysineLifted), Is.EqualTo((true, false)));
+            var g1116 = PtmQtlRules.Gate([Task(respects: true), Task(respects: true)], "1.1.16");
+            Assert.That((g1116.Lifted, g1116.TrimethylLysineLifted), Is.EqualTo((true, false)), "respected, but 1.1.16's mzLib did not list it");
+            var g1117 = PtmQtlRules.Gate([Task(respects: true), Task(respects: true)], "1.1.17");
+            Assert.That((g1117.Lifted, g1117.TrimethylLysineLifted), Is.EqualTo((true, true)));
+            var partly = PtmQtlRules.Gate([Task(), Task(respects: true)], "1.1.17");
+            Assert.That((partly.Lifted, partly.TrimethylLysineLifted), Is.EqualTo((false, false)), "no lift without every task");
+            Assert.That(PtmQtlRules.Gate([Task(respects: true)], null).TrimethylLysineLifted, Is.False, "an unknown release never lifts");
+        });
+    }
+
     [Test]
     public void AProteaseNotCuttingAfterKOrRAndANonSpecificSearchAreRefused()
     {

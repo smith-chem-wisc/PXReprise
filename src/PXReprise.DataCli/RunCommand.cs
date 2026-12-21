@@ -48,13 +48,39 @@ internal static class RunCommand
             output.WriteLine($"done     {reference.Engine} artefact {reference.ArtefactId} already exists; nothing re-run");
     }
 
+    /// <summary>What <c>kegg.reactome_release</c> prints: each artefact written, its rows, the release and its roots; then
+    /// each that was already done.</summary>
+    internal static void ReportReactomeRelease(RunResult released, TextWriter output)
+    {
+        foreach (var reference in released.Written)
+        {
+            var summary = reference.Record.GetValueOrDefault("engine_summary") as IReadOnlyDictionary<string, object?>;
+            output.WriteLine($"written  {reference.Engine} artefact {reference.ArtefactId}  {reference.Path}");
+            output.WriteLine($"  rows     {PyFormat.Repr(reference.RowCounts.ToDictionary(kv => kv.Key, kv => (object?)kv.Value))}");
+            output.WriteLine($"  release  Reactome {summary?.GetValueOrDefault("reactome_release")}  roots {summary?.GetValueOrDefault("roots")}");
+        }
+        foreach (var reference in released.AlreadyDone)
+            output.WriteLine($"done     {reference.Engine} artefact {reference.ArtefactId} already exists; nothing re-run");
+    }
+
+    /// <summary>What <c>kegg.reactome_membership</c> prints of one artefact written, after its rows: its database's entries
+    /// by status, and what the file's species check read and dropped (mzLib #1667: per organism, and the entries left with
+    /// none of their own).</summary>
+    internal static void ReportReactomeMembership(IReadOnlyDictionary<string, object?>? summary, TextWriter output)
+    {
+        output.WriteLine($"  database {summary?.GetValueOrDefault("database")}  entries {PyFormat.Repr(summary?.GetValueOrDefault("entries_by_status"))}");
+        output.WriteLine($"  species  {PyFormat.Repr(summary?.GetValueOrDefault("species_codes"))}; unvalidated {PyFormat.Repr(summary?.GetValueOrDefault("unvalidated_organisms"))}; "
+            + $"foreign references dropped {PyFormat.Repr(summary?.GetValueOrDefault("dropped_foreign_references_by_organism"))}; "
+            + $"entries left with none {PyFormat.Repr(summary?.GetValueOrDefault("accessions_with_all_references_dropped"))}");
+    }
+
     private const string Usage = "usage: datarepo run [-h] --store STORE [--input ROLE=PATH] [--bundle PXD=ID] [--latest] [--replace] engine [accession ...]";
 
     public static int Run(string[] argv)
     {
         var a = new Args.Spec("datarepo run", Cli.Summaries["run"])
             .Positional("engine", $"the engine to run: {string.Join(", ", EngineRunner.Engines)}")
-            .Positional("accession", "datasets to run on (logs, go.annotate_databases: their searched databases; go.resolve_members, ptmqtl: their searches; differential.register: the one deposit whose stage it is; none for logs.register_orthology or go.categorize_terms)", "*")
+            .Positional("accession", "datasets to run on (logs, go.annotate_databases, kegg.reactome_membership: their searched databases; go.resolve_members, ptmqtl: their searches; differential.register: the one deposit whose stage it is; none for logs.register_orthology, go.categorize_terms or kegg.reactome_release)", "*")
             .Option("--store", Args.Kind.Value, "the instance's bundle store", required: true)
             .Option("--input", Args.Kind.Append, "an input file by role; repeatable", metavar: "ROLE=PATH")
             .Option("--bundle", Args.Kind.Append, "pin a dataset to one bundle id", metavar: "PXD=ID")
@@ -129,6 +155,14 @@ internal static class RunCommand
                 Console.WriteLine($"done     {reference.Engine} artefact {reference.ArtefactId} already exists; nothing re-run");
             return 0;
         }
+        if (engine == ReactomeEngines.ReleaseEngine)
+        {
+            // A release belongs to no dataset: one artefact per release serves every catalog built here.
+            if (accessions.Count > 0)
+                throw new RunnerException($"{engine} reads one Reactome release for the whole store and takes no accession (given {string.Join(", ", accessions)}).");
+            ReportReactomeRelease(ReactomeEngines.ReleaseRun(store, inputs, ReactomeEngines.DefinitionId), Console.Out);
+            return 0;
+        }
         if (accessions.Count == 0)
             throw new Args.UsageException(Usage, $"{engine} needs at least one accession");
         var bundles = PickBundles(store, accessions, pins, a.Flag("--latest"));
@@ -157,12 +191,13 @@ internal static class RunCommand
                 Console.WriteLine($"done     {reference.Engine} artefact {reference.ArtefactId} already exists; nothing re-run");
             return 0;
         }
-        var go = engine is GoReferenceEngines.AnnotateDatabases or GoReferenceEngines.ResolveMembers;
-        // go's published definition ids; each run refuses a call without one.
+        var go = engine is GoReferenceEngines.AnnotateDatabases or GoReferenceEngines.ResolveMembers or ReactomeEngines.Membership;
+        // go's and kegg's published definition ids; each run refuses a call without one.
         var result = engine switch
         {
             GoReferenceEngines.AnnotateDatabases => GoReferenceEngines.AnnotateDatabasesRun(store, bundles, inputs, GoReferenceEngines.AccessionDefinitionId),
             GoReferenceEngines.ResolveMembers => GoReferenceEngines.ResolveMembersRun(store, bundles, inputs, GoReferenceEngines.MemberDefinitionId),
+            ReactomeEngines.Membership => ReactomeEngines.MembershipRun(store, bundles, inputs, ReactomeEngines.DefinitionId),
             _ => LogsEngine.Run(store, bundles, inputs),
         };
         foreach (var reference in result.Written)
@@ -180,6 +215,11 @@ internal static class RunCommand
             if (engine == GoReferenceEngines.ResolveMembers)
             {
                 Console.WriteLine($"  members  {PyFormat.Repr(summary?.GetValueOrDefault("resolution_counts"))}");
+                continue;
+            }
+            if (engine == ReactomeEngines.Membership)
+            {
+                ReportReactomeMembership(summary, Console.Out);
                 continue;
             }
             Console.WriteLine($"  outcomes {PyFormat.Repr(summary?.GetValueOrDefault("outcome_counts"))}");

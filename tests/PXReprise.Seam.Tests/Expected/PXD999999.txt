@@ -67,12 +67,12 @@ annotation_sources: 0
 assay_runs: 0
 assays: 2
 catalog_bundles: 1
-catalog_checks: 71
+catalog_checks: 74
 catalog_engine_artefacts: 0
 catalog_meta: 1
 catalog_reconciliation: 5
 catalog_study_bundles: 0
-catalog_tables: 86
+catalog_tables: 95
 clock_features: 0
 clock_models: 0
 curated_design_factors: 0
@@ -109,6 +109,7 @@ go_group_status: 0
 go_term_categories: 0
 go_terms: 0
 isobaric_channels: 0
+kegg_gene_links: 0
 metrics: 25
 modification_categories: 5
 organelle_age_summaries: 0
@@ -129,6 +130,7 @@ protein_groups_1pct: 3
 protein_index: 62
 protein_localizations: 0
 protein_orthologs: 0
+protein_reactome: 0
 proteins: 62
 proteoform_inferences: 0
 provenance_records: 3
@@ -138,6 +140,13 @@ ptm_sites_by_chemistry: 36
 ptm_stoichiometry: 4
 quant_values: 37
 quantification_methods: 0
+reactome_ancestors: 0
+reactome_group_pathways: 0
+reactome_group_status: 0
+reactome_hierarchy: 0
+reactome_membership: 0
+reactome_pathways: 0
+reactome_species: 0
 release_changes: 0
 releases: 0
 run_exclusions: 0

@@ -714,6 +714,7 @@ public class CatalogTests
             .Concat(CatalogBuilder.StudyViewNames)
             .Concat(CatalogBuilder.OrthologyTables)
             .Concat(CatalogBuilder.GoReferenceTables)
+            .Concat(CatalogBuilder.ReactomeTables)
             .Concat(CatalogBuilder.DifferentialTables)
             .Order(StringComparer.Ordinal);
         Assert.That(documented, Is.EqualTo(derived));

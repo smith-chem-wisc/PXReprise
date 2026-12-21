@@ -43,7 +43,9 @@ bundles as written. The first publish derives every deposit's catalog rows once,
 deposit ingested or re-ingested on this release gets a new bundle id (schema 0.0.19, `cs-1.7.0`). An instance that
 runs ptmQtl's engines runs `ptmqtl.site_pairs` and `ptmqtl.pool_pairs` again (`DEF-PTM-PAIR v4`, below). An instance
 that runs go's three engines runs them again over every dataset, since go's rows are now labelled v2 (below); on aging's
-store that is 85 database files and about 330 searches, and aging's publish already runs them before each build.
+store that is 85 database files and about 330 searches, and aging's publish already runs them before each build. An
+instance that wants Reactome served runs `kegg.reactome_release` once and `kegg.reactome_membership` and
+`go.resolve_members` over its datasets (below); without them the build serves the Reactome tables empty and says why.
 **Differential statistics already stored are worth running again, once** (`pxreprise differential` over each delivered
 search; no search is repeated): their p-values are too small (mzLib 1.0.602, below). The batch registers the new ones in
 place of the old at its publishes.
@@ -79,7 +81,10 @@ place of the old at its publishes.
     occupancy cells, and their sites were lost under the finding `occupancy_cells_unparsed`.
   - **Trimethyl-lysine counts as blocking trypsin** (mzLib #1647). ptmQtl's rule S2c takes mzLib's list, so `ptmqtl.site_pairs`
     now leaves out a trimethyl-lysine site read from a peptide that ends on it, unless the search itself respected
-    cleavage-blocking modifications. The searches themselves follow MetaMorpheus's own mzLib.
+    cleavage-blocking modifications **on MetaMorpheus 1.1.17 or later** (ptmQtl D97; part of `DEF-PTM-PAIR v4`). A search that
+    respected them on 1.1.13 to 1.1.16 ran on an mzLib that did not list trimethyl-lysine, so it could still end a peptide on
+    one. Every other modification on mzLib's list keeps its lift from 1.1.13. The run record's `s2c_gate` says
+    `trimethyl_lysine_lifted`. The searches themselves follow MetaMorpheus's own mzLib.
   - **An AI reader is warned about every TMT row made before `diff-1.2`,** not only those of the peptide model
     (`p_values_too_small`).
 - **Three profile versions on MetaMorpheus 1.1.17: `label-free-dda@19`, `label-free-dda-lowres@13` and `tmt-dda@9`.** Each
@@ -150,6 +155,43 @@ place of the old at its publishes.
   other schema`), as it does at any schema change, so nothing has to be moved out of the store by hand. The tests read
   go's fixture v2 (`go-view-v2-aad4426b`), whole and with its database split into two files, an isoform file apart from
   its entries as in aging's searches.
+- **Reactome pathways and KEGG gene links, once per database file and per release, joined by the catalog** (catalog
+  format 19; kegg's `kegg:DEF-REACTOME-MEMBERSHIP v2`, mzLib #1536, #1537 and #1576, and #1667 and #1670 in 1.0.602;
+  GO's shape, kegg 010 to 014). No store holds Reactome yet: an instance that wants it runs the two engines below.
+  - **New tables**, copied from kegg's two engines in both layouts, in every catalog and empty when nothing is served:
+    `reactome_pathways`, `reactome_hierarchy` and `reactome_ancestors` (one Reactome release; `in_disease` marks Disease
+    and everything under it), `reactome_membership` (each searched target database file's entries and the lowest-level
+    pathways UniProt lists on them, isoform-scoped where UniProt says so, once per file), `reactome_species` (each file's
+    species codes) and `kegg_gene_links` (KEGG GENES ids for link-outs only; no KEGG content).
+  - **Derived at build, over every file a search read:** `protein_reactome` (each member of each search's non-decoy groups
+    and each pathway it takes, or one row with its status: `no_reference`, `species_not_covered`, `no_entry`),
+    `reactome_group_status` (every group once, on kegg's ladder `annotated > contaminant > no_entry >
+    species_not_covered > no_reference`) and `reactome_group_pathways` (each group's pathways with `members_in_pathway`
+    of `members`); a search's `annotation_sources` row is owned by `kegg`.
+  - **The definition's two set-wide rules run at build** across a search's files: an organism's Reactome code, and an
+    isoform's inheritance of its entry's pathways. Each membership artefact records what its file's species check
+    dropped, per organism and per entry (mzLib #1667), so an isoform its file stripped of every reference inherits
+    nothing, wherever its entry is, as mzLib over the whole set says. An entrapment entry other than a foreign-proteome
+    one reads `shuffled_entrapment` in its file (mzLib #1670): it carries no pathway and no KEGG id and never inherits,
+    and as a member it reads what an entry with no reference reads (`no_reference`, or `species_not_covered` where its
+    organism has no reference; kegg D28). The build reproduces mzLib's hand-written expectation (mzLib #1675) row for
+    row with the set as one file or split over three.
+  - **The build fails** if a member of a served search has no status, a member's entry is not in its search's files, an
+    organism has two Reactome codes (dataRepo KEGG-D6), or an organism's code one file read could be outvoted over the
+    search's files (the one corner case per-file artefacts cannot see into; no UniProt proteome has it). A pathway id the
+    release lacks reads `not_in_release` and is counted per file. A search without its artefacts is named in three
+    `engine-coverage` notes and served no Reactome.
+  - **kegg's two engines, new:** `kegg.reactome_release --input pathways=<ReactomePathways.txt> --input
+    relation=<ReactomePathwaysRelation.txt>` (no accession; once per release, and only a release this datarepo lists by
+    its two files' sha256s: release 96, the one UniProt 2026_03 cites) and `kegg.reactome_membership <PXD...>` (no
+    `--input`; one artefact per searched target database file, as `go.annotate_databases`). Both run under
+    `kegg:DEF-REACTOME-MEMBERSHIP v2`, write mzLib's own files, read them back with mzLib's readers as acceptance, record
+    each file's sha256 and row count in `run.json`, and keep only the Parquet. The membership artefact's `engine_summary`
+    also counts its entries under all four statuses and records the file's species codes, its dropped references per
+    organism (`dropped_foreign_references_by_organism`), the entries the check left with none of their own
+    (`accessions_with_all_references_dropped`) and UniProt's CC BY 4.0 attribution; the release artefact, Reactome's
+    citation (CC0). Which entry each member takes is `go.resolve_members`', so Reactome needs that engine run too, even
+    where no GO is served.
 - **A corrected TMT SDRF may leave some channels' factor unknown** (`differential --sdrf`; PXR-T41, QuantProject 221).
   mzLib refused the whole design when any study channel's condition factor read `not available`, so PXD005953,
   PXD017786 and PXD032900-tmt could not be analysed. The stage now reads the SDRF with mzLib's

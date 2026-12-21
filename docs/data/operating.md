@@ -340,6 +340,27 @@ and any dataset the census does not include, in `catalog_checks` (kind `census`)
     datarepo run go.annotate_databases PXD011740 PXD034564 --store store --input ontology=go.obo
     datarepo run go.resolve_members PXD011740 PXD034564 --store store
     ```
+  - **Reactome, in two engines** (from catalog format 19; kegg's `kegg:DEF-REACTOME-MEMBERSHIP v2`). Reactome is stored once per
+    database file and per release, never per bundle, and `build` joins the two with `go.resolve_members`' member
+    resolution into `protein_reactome`, `reactome_group_status` and `reactome_group_pathways`
+    ([build.md](build.md#cross-dataset-tables)). So run `go.resolve_members` over the same datasets, even for a catalog
+    that serves no GO.
+    - `kegg.reactome_release --input pathways=<ReactomePathways.txt> --input relation=<ReactomePathwaysRelation.txt>`:
+      takes no accession. One Reactome release's pathways, hierarchy and ancestor closure. Only a release this datarepo
+      lists by its two files' sha256s is read (today release 96, the one UniProt 2026_03 cites,
+      `https://download.reactome.org/96/`): pass the two files unchanged. A catalog serves one release; two are refused.
+    - `kegg.reactome_membership <PXD...>`: no `--input`. Each TARGET database file the datasets searched (never a
+      contaminant panel), its entries' Reactome pathways and KEGG gene ids: one artefact per file, shared by every
+      dataset that searched it, as `go.annotate_databases`. The build applies the definition's species code and isoform
+      inheritance across each search's files. Its run record (`engine_summary`) counts each file's entries by status
+      (`annotated`, `no_reference`, `species_not_covered`, `shuffled_entrapment`) and records what the file's species
+      check dropped, per organism and per entry, which the build needs for those two rules.
+
+    ```bash
+    datarepo run kegg.reactome_release --store store --input pathways=ReactomePathways.txt --input relation=ReactomePathwaysRelation.txt
+    datarepo run kegg.reactome_membership PXD011740 PXD034564 --store store
+    datarepo run go.resolve_members PXD011740 PXD034564 --store store
+    ```
   - `logs.register_orthology --input snapshot_tar=<compara-N.tar> --input snapshot_manifest=<compara-N.manifest.json>`:
     takes no accession. It checks one of logs' released orthology snapshots against logs' file contract and
     registers it. The artefact copies no rows: the snapshot is kept whole in
