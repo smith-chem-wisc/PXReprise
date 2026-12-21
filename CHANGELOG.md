@@ -13,14 +13,21 @@ One release holds the engine (`pxreprise`) and `datarepo`, under one version, fo
 A new version of the engine never changes a finished result. Methods live in versioned profiles
 (`label-free-dda@2`), and every result's `provenance.json` records the PXReprise version that made it.
 
-## Unreleased
+## 1.2.0 (2026-12-21)
 
-A question can split a deposit by cohort: separate experiments on different animals or donors that one deposit holds. The
-differential stage takes a corrected SDRF that regroups a TMT search's files into the deposit's plexes, so a fractionated
-deposit searched with one plex per file gets its statistics from the stored search. The catalog serves a DIA dataset's
-peptides and precursors (format 19), with or without its protein groups, gives each PTM site its modification's category and sequence window, and reads a
-site that was covered and never seen modified as a bound, not a measured zero (schema 0.0.19). aging's study layer moves
-to 0.8.0.
+Three new profile versions run MetaMorpheus 1.1.17 with cleavage-blocking modifications respected in calibration, GPTMD
+and search, trimethyl-lysine among them: `label-free-dda@19` and `tmt-dda@9`, on the agingPTM-v11 PTM databases (UniProt
+2026_04), and `label-free-dda-lowres@13`. mzLib 1.0.602 corrects the differential statistics, whose p-values were too
+small, and its mixed model no longer stalls on a protein as large as titin, so a batch can run statistics again.
+ptmQtl's site pairs are `DEF-PTM-PAIR v4`, and its per-site trait fit, `DEF-SITE-TRAIT v3`, runs by default. The catalog
+serves Reactome pathways and KEGG gene links (kegg's `DEF-REACTOME-MEMBERSHIP v2`, from Reactome release 96 or 97), a DIA
+dataset's peptides and precursors (format 19), with or without its protein groups, each PTM site's modification category
+and sequence window, and a site that was covered and never seen modified as a bound, not a measured zero (schema
+0.0.19). A search worker can take whole searches from the batch. A question can split a deposit by cohort, give one
+deposit its own protein databases, keep the differential stage off one deposit, and have its curated SDRF decide what a
+deposit was enriched for; the differential stage takes a corrected SDRF that regroups a TMT search's plexes. Two fixes
+matter to a running batch: a split set searched again no longer breaks the whole manifest (G211), and two searches at
+once no longer share Chronologer's weights file (G214). aging's study layer moves to 0.8.0.
 
 **MetaMorpheus:** 1.1.17 for the three new profile versions (below); 1.1.16 for the ones PXReprise 1.1.0 runs.
 
@@ -41,11 +48,13 @@ pin cannot read stops the driver.
 study bundle of another layer. No stored bundle id moves and nothing is re-ingested: the build serves 0.0.17 and 0.0.18
 bundles as written. The first publish derives every deposit's catalog rows once, since the catalog format moves to 19; a
 deposit ingested or re-ingested on this release gets a new bundle id (schema 0.0.19, `cs-1.7.0`). An instance that
-runs ptmQtl's engines runs `ptmqtl.site_pairs` and `ptmqtl.pool_pairs` again (`DEF-PTM-PAIR v4`, below). An instance
+runs ptmQtl's engines runs `ptmqtl.site_pairs` and `ptmqtl.pool_pairs` again (`DEF-PTM-PAIR v4`, below), and
+`ptmqtl.site_traits` (`DEF-SITE-TRAIT v3`) then runs at its publishes wherever `[ptmqtl]` names a catalog. An instance
 that runs go's three engines runs them again over every dataset, since go's rows are now labelled v2 (below); on aging's
 store that is 85 database files and about 330 searches, and aging's publish already runs them before each build. An
-instance that wants Reactome served runs `kegg.reactome_release` once and `kegg.reactome_membership` and
-`go.resolve_members` over its datasets (below); without them the build serves the Reactome tables empty and says why.
+instance that wants Reactome served runs `kegg.reactome_release` once, on release 97's two files where any search used
+UniProt 2026_04 databases (96 serves 2026_03 alone), and `kegg.reactome_membership` and `go.resolve_members` over its
+datasets (below); without them the build serves the Reactome tables empty and says why.
 **Differential statistics already stored are worth running again, once** (`pxreprise differential` over each delivered
 search; no search is repeated): their p-values are too small (mzLib 1.0.602, below). The batch registers the new ones in
 place of the old at its publishes.
