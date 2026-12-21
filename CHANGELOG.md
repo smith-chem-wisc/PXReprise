@@ -424,6 +424,12 @@ place of the old at its publishes.
   MetaMorpheus, datarepo, FlashLFQ's PEP models, Chronologer. Before, they landed wherever the starting shell's `TEMP`
   pointed, usually the system drive, unless a start script set it. The default is a `temp` folder under `work_root`,
   created if missing. A machine file that does not load changes nothing, and the command reports it as before.
+- **Two searches at once no longer share Chronologer's file** (G214; pep 005, 007). MetaMorpheus's PEP step writes
+  Chronologer's weights to one fixed file name in the temporary folder. Two searches reaching PEP together overwrote each
+  other's file, and one went on with SSRCalc3 instead, without an error: five of pep's 44 runs lost about 2% of their PSMs.
+  Each MetaMorpheus run, probe or full search, now gets a folder of its own under the machine's `temp_dir`
+  (`pxreprise-mm-<id>`), removed when the run ends. A folder still held by a file stays where `temp_dir` keeps it. It is
+  needed until a MetaMorpheus release loads the weights from the assembly (mzLib #1685, open).
 - **Fixed: a TMT dataset was flagged for its empty channels** (`isobaric_channels_not_in_sdrf`, a warning). It said that nothing is
   known about the sample in each one, when no sample was put in them. An ingest on `cs-1.7.0` counts only the channels that hold a sample,
   and the build leaves out a stored warning that counts only empty ones: 18 of the 21 on aging's catalog.

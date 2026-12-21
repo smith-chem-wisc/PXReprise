@@ -15,6 +15,8 @@
 // FAKE_MM_REPLAY=<dir> copies every file of <dir>, a real MetaMorpheus search task's folder as it wrote it, over the
 // search task's tables, so a test downstream of the search (datarepo's ingest, tests/PXReprise.Seam.Tests) reads
 // MetaMorpheus's own grammar. The release the banner names should be the one that wrote <dir>.
+// FAKE_MM_TEMP=1 writes Chronologer's weights file in the temporary folder it sees and names that folder in the output's
+// temp_folder.txt (G214).
 using System.Text;
 
 string Release = Environment.GetEnvironmentVariable("FAKE_MM_RELEASE") ?? "1.1.11";
@@ -59,6 +61,14 @@ if (double.TryParse(Environment.GetEnvironmentVariable("FAKE_MM_BUSY_SECONDS"), 
 var spectra = Values("-s").Select(Path.GetFileNameWithoutExtension).ToList();
 // FAKE_MM_ARGS_LOG=<file> appends each run's arguments, one line a run (a search split by calibrated stand-ins runs twice).
 if (Environment.GetEnvironmentVariable("FAKE_MM_ARGS_LOG") is { Length: > 0 } argsLog) File.AppendAllText(argsLog, string.Join(" ", args) + "\n");
+// FAKE_MM_TEMP=1 writes a file of Chronologer's name in the temporary folder this run sees, as MetaMorpheus's PEP step does,
+// and names that folder in temp_folder.txt in the output folder (G214).
+if (Environment.GetEnvironmentVariable("FAKE_MM_TEMP") == "1")
+{
+    string temp = Path.GetTempPath();
+    File.WriteAllText(Path.Combine(temp, "Chronologer_20220601193755_TorchSharp.dat"), outDir);
+    File.WriteAllText(Path.Combine(outDir, "temp_folder.txt"), temp);
+}
 // The tasks -t names, in order, numbered from 1 in this run as MetaMorpheus's CMD numbers them; the three defaults when no
 // task file is recognised.
 string[] kinds = { "CalibrationTask", "GptmdTask", "DiaLibrarySearchTask", "SearchTask" };   // DIA's before Search's, whose name ends it
