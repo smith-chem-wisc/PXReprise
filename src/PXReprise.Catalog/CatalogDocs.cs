@@ -103,6 +103,13 @@ public static partial class CatalogBuilder
             {
                 ["protein_accession"] = "The accession, as `proteins` has it.",
                 ["database"] = "The searched database it was resolved in, as `dataset_databases` has it.",
+                ["ensembl_xref_agreement"] = "Whether Ensembl's xref agrees with the link (`gene_resolutions.ensembl_xref_agreement`, "
+                    + "logs' v2): `agrees`, `silent` (the xref has no row for the accession or its entry) or `disagrees` (it links the accession "
+                    + "to other genes). logs' v2 default view is `ensembl_xref_agreement IN ('agrees', 'silent')`. NULL on a v1 row "
+                    + "and where the outcome has no gene.",
+                ["ensembl_xref_agrees"] = "The same as a boolean (`gene_resolutions.ensembl_xref_agrees`), on v1 and v2 rows: v1's "
+                    + "only agreement column. False covers both `silent` and `disagrees`, so a filter on it also drops proteins that "
+                    + "v2's default view keeps. NULL where the outcome has no gene.",
             },
             ["ptm_sites_by_chemistry"] = new Dictionary<string, string>(StringComparer.Ordinal) { ["modification_names"] = "The search engine's names that the row joins." },
             ["search_modifications_placed"] = new Dictionary<string, string>(StringComparer.Ordinal)

@@ -4,6 +4,7 @@ using System.Text.RegularExpressions;
 using PXReprise.Bundle;
 using PXReprise.Catalog;
 using PXReprise.Ingest;
+using PXReprise.Mcp;
 using PXReprise.Runner;
 using DuckDB.NET.Data;
 
@@ -363,6 +364,36 @@ public class OrthologyCatalogTests
         {
             Assert.That(CatalogBuilder.RunQuery(file.Path, sql).Rows, Has.Count.EqualTo(2), sql);
             Assert.That(CatalogBuilder.RunQuery(folder.Path, sql).Rows, Has.Count.EqualTo(2), sql);
+        }
+    }
+
+    /// <summary>LOGS-X1: <c>protein_genes</c> carries logs' v2 agreement beside v1's boolean, whose false is two answers: Ensembl
+    /// links the accession to another gene, or its xref has never seen it. Only the first is outside v2's default view.</summary>
+    [Test]
+    public void ProteinGenesTellsALinkEnsemblContradictsFromOneItHasNeverSeen()
+    {
+        ResolveGenes();
+        foreach (var output in new[] { Path.Combine(_root, "catalog.duckdb"), Path.Combine(_root, "catalogs") })
+        {
+            var at = Build(output).Path;
+            using var server = new CatalogServer(at);
+            var columns = ((IEnumerable<object?>)server.Describe("protein_genes", "detailed")["columns"]!)
+                .Cast<IReadOnlyDictionary<string, object?>>().ToDictionary(c => (string)c["column"]!, c => c.GetValueOrDefault("means") as string);
+            Assert.Multiple(() =>
+            {
+                Assert.That(Rows(at, "SELECT protein_accession, gene_id, ensembl_xref_agreement FROM protein_genes WHERE NOT ensembl_xref_agrees ORDER BY ALL"),
+                    Is.EqualTo(new[] { "P07437|A3|disagrees", "P08238|B1|silent", "P60709|A2|silent" }), $"{at}: one false, two answers");
+                Assert.That(Rows(at, "SELECT protein_accession, gene_id FROM protein_genes WHERE ensembl_xref_agreement IN ('agrees', 'silent') "
+                        + "AND NOT ensembl_xref_agrees ORDER BY ALL"),
+                    Is.EqualTo(new[] { "P08238|B1", "P60709|A2" }), "what a filter on the boolean would lose from v2's default view");
+                Assert.That(Rows(at, "SELECT protein_accession, gene_id, ensembl_xref_agrees FROM protein_genes WHERE ensembl_xref_agreement IS NULL ORDER BY ALL"),
+                    Is.EquivalentTo(new[] { "P05141|-|-", "P08123|B3|true", "P13010|-|-" }), "no gene, or a v1 row");
+                Assert.That(Scalar(at, "SELECT count(*) FROM protein_genes p JOIN gene_resolutions g ON g.artefact_id = p.artefact_id "
+                        + "AND g.accession = p.protein_accession AND g.gene_id IS NOT DISTINCT FROM p.gene_id AND g.source = p.source "
+                        + "WHERE g.ensembl_xref_agreement IS DISTINCT FROM p.ensembl_xref_agreement"), Is.EqualTo(0), "gene_resolutions' own value");
+                Assert.That(columns["ensembl_xref_agreement"], Does.Contain("`agrees`, `silent`").And.Contain("`disagrees`"));
+                Assert.That(columns["ensembl_xref_agrees"], Does.Contain("False covers both `silent` and `disagrees`"));
+            });
         }
     }
 

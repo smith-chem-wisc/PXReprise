@@ -132,6 +132,14 @@ place of the old at its publishes.
   stage is replaced, 1.1.0 and earlier refuse to build that store.**
 - **The catalog's descriptions fit statistics split by tissue and mzLib's `diff-1.2`.** `differential_results` says
   that each `stratum` has its own rows, and that rows of two `method_version`s are never ranked or pooled together.
+- **`protein_genes` says why Ensembl does not back a gene link** (logs LOGS-X1). It carried only logs' first agreement column,
+  `ensembl_xref_agrees`, where false has two meanings: Ensembl links the accession to another gene, or its xref has never seen
+  the accession. The new column `ensembl_xref_agreement` (`agrees`, `silent` or `disagrees`, as `gene_resolutions` has it) tells
+  them apart.
+  - **Why:** logs' default view keeps `silent`, and a filter on the boolean drops it. On aging's catalog of 2026-12-10 that filter
+    lost 2,727 accessions identified at 1%, in 238 datasets.
+  - Filter on `ensembl_xref_agreement IN ('agrees', 'silent')`. The boolean is unchanged, and `describe()` now says what its
+    false covers.
 - **go's rows are labelled v2** (go 021, PXR-G16). Every release since PXReprise 1.0.0 builds on an mzLib from 1.0.598,
   which computes `go:DEF-ACCESSION-GO-ANNOTATION v2` and `go:DEF-GROUP-GO-ANNOTATION v2` (go D39: an entrapment entry
   carries no GO unless it comes from a foreign proteome), but go's three engines stamped their artefacts v1. They now
