@@ -62,15 +62,27 @@ public static class ReactomeEngines
     public static readonly IReadOnlyList<string> ReleaseRoles = ["pathways", "relation"];
 
     /// <summary>The Reactome releases this runner reads, copied from Reactome's download server. A new release is a new
-    /// line, never an edit to one listed here, so adding one is one line and a datarepo release. Release 96 is the one
-    /// UniProt 2026_03's Reactome cross-references carry (kegg KEGG-P2), downloaded 2026-10-25 from
-    /// <c>https://download.reactome.org/96/</c>.</summary>
+    /// line, never an edit to one listed here, so adding one is one line and a datarepo release. A catalog serves one.
+    /// <list type="bullet">
+    /// <item>Release 96: the one UniProt 2026_03's Reactome cross-references carry (kegg KEGG-P2), downloaded 2026-10-25 from
+    /// <c>https://download.reactome.org/96/</c>.</item>
+    /// <item>Release 97: the one UniProt 2026_04's carry (kegg 017, PXR-K6, measured over every Reactome id the 2026_04 human,
+    /// mouse and rat databases cite: 97 lacks none, 96 lacks 24 cited by 875 references, 98 lacks 7). A catalog that serves
+    /// 2026_03 and 2026_04 searches together uses 97: it leaves two references of 2026_03 as <c>not_in_release</c>
+    /// (R-MMU-163316, R-RNO-163316). Downloaded 2026-10-25 from <c>https://download.reactome.org/97/</c>.</item>
+    /// </list></summary>
     public static readonly IReadOnlyList<ReactomeReleaseFiles> Releases =
     [
         new("96",
             "eac3ac074b3849a6d928260f4f71920f346584b0114afa7b60fcc8e40eefd9ec",
             "72e2da17ef5806d287a0d932cd6d161fea62ef7a567b6e95601b67463c07170e",
             "\"ReactomePathways.txt\" and \"ReactomePathwaysRelation.txt\", Reactome, release 96, https://reactome.org/download-data/ "
+            + "(downloaded 2026-10-25). Reactome's data are CC0 (https://reactome.org/license); Ragueneau E, et al. The Reactome "
+            + "Knowledgebase 2026. Nucleic Acids Res. 2026;54(D1):D673-D681. doi:10.1093/nar/gkaf1223."),
+        new("97",
+            "f6d7a2bf89b5bcfe0250a0bc7f51bff94641447911712b8ff129f5b55e52df3a",
+            "fd49a624d80c14eb37ae57a02e141d574d5ede3f60022bb99edbd909448a3f1e",
+            "\"ReactomePathways.txt\" and \"ReactomePathwaysRelation.txt\", Reactome, release 97, https://reactome.org/download-data/ "
             + "(downloaded 2026-10-25). Reactome's data are CC0 (https://reactome.org/license); Ragueneau E, et al. The Reactome "
             + "Knowledgebase 2026. Nucleic Acids Res. 2026;54(D1):D673-D681. doi:10.1093/nar/gkaf1223."),
     ];
