@@ -28,7 +28,8 @@ namespace PXReprise.Runner;
 /// <item>each analysis's folder holds the results, decisions and metadata files; the metadata's <c>analysis_id</c> and
 /// <c>row_count</c> and the stage's counts agree with the files, every row names its analysis, and every results row its
 /// definition;</item>
-/// <item>both tables have exactly mzLib's <c>diff-1.0</c> header, and every cell reads as its column's type
+/// <item>both tables have exactly mzLib's header, the results with or without the covariate's three columns
+/// (<see cref="CatalogBuilder.DifferentialCovariateColumns"/>), and every cell reads as its column's type
 /// (<see cref="CatalogBuilder.DifferentialResultColumns"/>): a blank cell is NULL, anything else unreadable is refused.</item>
 /// </list>
 /// <para><b>The artefact id</b> hashes the bundle id and every file of the stage by its path and sha256, so registering the
@@ -36,6 +37,9 @@ namespace PXReprise.Runner;
 /// serves one per bundle. So it is refused here, naming the artefact already registered, while one of this schema
 /// version is (our 177, for smith #85). An operator's mistake then stops one registration, not the publish's build, which
 /// still refuses two it finds (an artefact copied in by hand, or written by an earlier datarepo).</para>
+/// <para><b>With <c>replace</c></b> the re-run is registered, and its <c>run.json</c> names every other artefact of the bundle
+/// under <c>replaces</c>. A build serves none of those (<see cref="PXReprise.Catalog.Runner.NotReplaced"/>). Nothing is moved or
+/// deleted, so moving the new artefact out of the store undoes it.</para>
 /// </remarks>
 public static class DifferentialEngine
 {
@@ -71,10 +75,11 @@ public static class DifferentialEngine
     public sealed record StageFile(string Path, string Source, string Sha256, long Size);
 
     /// <summary>Register one stage folder for one bundle.</summary>
-    /// <exception cref="RunnerException">A missing or bad input, a stage that is not bound to the bundle, or a development
-    /// datarepo.</exception>
+    /// <param name="replace">Register it in place of any stage the bundle already has, which then no build serves.</param>
+    /// <exception cref="RunnerException">A missing or bad input, a stage that is not bound to the bundle, a second stage without
+    /// <paramref name="replace"/>, or a development datarepo.</exception>
     public static RunResult Run(string store, IReadOnlyList<BundleRef> bundles, IReadOnlyDictionary<string, string> inputs,
-        IReadOnlyDictionary<string, object?>? install = null)
+        IReadOnlyDictionary<string, object?>? install = null, bool replace = false)
     {
         var unknown = inputs.Keys.Where(k => k != StageRole).Order(StringComparer.Ordinal).ToList();
         if (!inputs.TryGetValue(StageRole, out var stage) || unknown.Count > 0)
@@ -105,8 +110,13 @@ public static class DifferentialEngine
         var aid = EngineRunner.ArtefactId(Engine, release, hashed, definition);
         var result = new RunResult();
         var existing = EngineRunner.ArtefactDir(store, Engine, aid);
+        var others = RegisteredFor(store, bundle).Where(a => a.ArtefactId != aid).ToList();
         if (File.Exists(Path.Combine(existing, PXReprise.Catalog.Runner.RunRecord)))
         {
+            // "Already done" would say it is served.
+            if (others.Where(a => a.Replaces.Contains(aid)).Select(Named).ToList() is { Count: > 0 } by)
+                throw new RunnerException($"{bundle.DatasetId}: this stage is registered as {aid}, and was replaced by {string.Join(", ", by)}. "
+                    + $"To serve it again, the operator first moves {(by.Count == 1 ? "that artefact" : "those artefacts")} out of {EngineFolder(store)}.");
             result.AlreadyDone.Add(ArtefactRef.Load(existing));
             return result;
         }
@@ -151,7 +161,11 @@ public static class DifferentialEngine
             ["acceptance"] = "passed",
         };
         // Last of the refusals, so a stage that is not this bundle's, or that does not read, is refused for that first.
-        RefuseASecondStage(store, bundle, aid, record["inputs"]);
+        if (!replace) RefuseASecondStage(store, bundle, others, aid, record["inputs"]);
+        // Every other artefact, not only the one served: a build would otherwise serve an older registration of the same stage. Without
+        // `replace`, the ones already replaced, so that they stay so if the artefact that replaced them goes.
+        var replaces = replace ? others : others.Except(PXReprise.Catalog.Runner.NotReplaced(others)).ToList();
+        if (replaces.Count > 0) record[PXReprise.Catalog.Runner.ReplacesKey] = replaces.Select(a => (object?)a.ArtefactId).ToList();
         result.Written.Add(EngineRunner.WriteArtefact(store, Engine, aid, record, tables,
             files.ToDictionary(f => $"{FilesDir}/{f.Path}", f => f.Source),
             CatalogBuilder.DifferentialColumns.ToDictionary(kv => kv.Key, kv => kv.Value)));
@@ -163,7 +177,7 @@ public static class DifferentialEngine
     /// <remarks>A registered artefact counts when the build would serve it beside this one
     /// (<see cref="PXReprise.Catalog.Runner.ServedArtefacts"/>). One of a schema the build does not serve is skipped there,
     /// and so is one of an older served schema registered from the same inputs, which this registration replaces.</remarks>
-    private static void RefuseASecondStage(string store, BundleRef bundle, string artefactId, object? inputs)
+    private static void RefuseASecondStage(string store, BundleRef bundle, IReadOnlyList<ArtefactRef> others, string artefactId, object? inputs)
     {
         var candidate = new ArtefactRef("", new Dictionary<string, object?>
         {
@@ -172,19 +186,25 @@ public static class DifferentialEngine
             ["schema_version"] = SchemaContract.Version,
             ["inputs"] = inputs,
         });
-        var mine = PXReprise.Catalog.Runner.DiscoverArtefacts(store, Engine)
-            .Where(a => a.Inputs.GetValueOrDefault("bundle") == bundle.BundleId).Append(candidate);
-        var registered = PXReprise.Catalog.Runner.ServedArtefacts(mine).Served
+        var registered = PXReprise.Catalog.Runner.ServedArtefacts(PXReprise.Catalog.Runner.NotReplaced(others).Append(candidate)).Served
             .Where(a => !ReferenceEquals(a, candidate))
             .OrderBy(a => a.ArtefactId, StringComparer.Ordinal).ToList();
         if (registered.Count == 0) return;
-        var from = registered.Select(a => Map(a.Record.GetValueOrDefault("input_files")).GetValueOrDefault(StageRole) is string path
-            ? $"{a.ArtefactId} (from {path})" : a.ArtefactId);
         throw new RunnerException(
-            $"{bundle.DatasetId}'s bundle {bundle.BundleId} already has a registered stage: {string.Join(", ", from)}. A catalog serves "
-            + "one stage per bundle, so this one is not registered. To serve it instead, the operator first moves the registered "
-            + $"artefact out of {BundleWriter.PathText(Path.Combine(store, PXReprise.Catalog.Runner.EngineDir, Engine))}.");
+            $"{bundle.DatasetId}'s bundle {bundle.BundleId} already has a registered stage: {string.Join(", ", registered.Select(Named))}. A catalog serves "
+            + $"one stage per bundle, so this one is not registered. To serve it instead, run this again with --replace. The other stays in {EngineFolder(store)}, "
+            + "and no build serves it.");
     }
+
+    /// <summary>The artefacts the store holds for one bundle, replaced ones among them.</summary>
+    private static IEnumerable<ArtefactRef> RegisteredFor(string store, BundleRef bundle) =>
+        PXReprise.Catalog.Runner.DiscoverArtefacts(store, Engine).Where(a => a.Inputs.GetValueOrDefault("bundle") == bundle.BundleId);
+
+    /// <summary>An artefact by its id, and the stage folder it was registered from where its record has that.</summary>
+    private static string Named(ArtefactRef artefact) => Map(artefact.Record.GetValueOrDefault("input_files")).GetValueOrDefault(StageRole) is string path
+        ? $"{artefact.ArtefactId} (from {path})" : artefact.ArtefactId;
+
+    private static string EngineFolder(string store) => BundleWriter.PathText(Path.Combine(store, PXReprise.Catalog.Runner.EngineDir, Engine));
 
     /// <summary>The stage's record is one this reads.</summary>
     private static void CheckStage(IReadOnlyDictionary<string, object?> provenance, string stage)
@@ -324,7 +344,8 @@ public static class DifferentialEngine
                 bound.Add(role);
             }
 
-            var rows = ReadTsv(Path.Combine(dir, ResultsFile), CatalogBuilder.DifferentialResultColumns, $"{name}/{ResultsFile}");
+            var rows = ReadTsv(Path.Combine(dir, ResultsFile), CatalogBuilder.DifferentialResultColumns, $"{name}/{ResultsFile}",
+                CatalogBuilder.DifferentialCovariateColumns);
             var expectedRows = Long(a, "rows");
             // diff-1.0 writes row_count as {"total": n, "by_status": {status: n}}.
             var count = m.TryGetProperty("row_count", out var rc) && rc.ValueKind == JsonValueKind.Object ? rc : default;
@@ -377,18 +398,21 @@ public static class DifferentialEngine
     }
 
     /// <summary>One tab-separated table, its header exactly <paramref name="columns"/>, each cell read as its column's type.</summary>
+    /// <param name="added">Columns an earlier writer did not have. A file with none of them is read, NULL in each; one with only some is refused.</param>
     /// <exception cref="RunnerException">Another header, a row of another width, or a cell that does not read.</exception>
-    public static List<IReadOnlyDictionary<string, object?>> ReadTsv(string path, IReadOnlyList<ColumnSpec> columns, string label)
+    public static List<IReadOnlyDictionary<string, object?>> ReadTsv(string path, IReadOnlyList<ColumnSpec> columns, string label, IReadOnlySet<string>? added = null)
     {
         var rows = new List<IReadOnlyDictionary<string, object?>>();
         using var reader = new StreamReader(path, new UTF8Encoding(false));
         var header = reader.ReadLine()?.TrimEnd('\r').Split('\t') ?? [];
+        var absent = columns.Where(c => added?.Contains(c.Name) == true && !header.Contains(c.Name, StringComparer.Ordinal)).Select(c => c.Name).ToList();
+        if (absent.Count == added?.Count) columns = columns.Where(c => !added.Contains(c.Name)).ToList();
         var names = columns.Select(c => c.Name).ToList();
         if (!header.SequenceEqual(names, StringComparer.Ordinal))
         {
             var missing = names.Except(header, StringComparer.Ordinal).ToList();
             var extra = header.Except(names, StringComparer.Ordinal).ToList();
-            throw new RunnerException($"{label}: the header is not mzLib's diff-1.0 header"
+            throw new RunnerException($"{label}: the header is not mzLib's"
                 + (missing.Count > 0 ? $"; missing {string.Join(", ", missing)}" : "")
                 + (extra.Count > 0 ? $"; not known: {string.Join(", ", extra)}" : "")
                 + (missing.Count == 0 && extra.Count == 0 ? "; the same columns in another order" : "")
@@ -407,6 +431,7 @@ public static class DifferentialEngine
             var row = new Dictionary<string, object?>(columns.Count, StringComparer.Ordinal);
             for (var c = 0; c < columns.Count; c++)
                 row[columns[c].Name] = Cell(cells[c], columns[c], label, number);
+            foreach (var name in absent) row[name] = null;
             rows.Add(row);
         }
         return rows;

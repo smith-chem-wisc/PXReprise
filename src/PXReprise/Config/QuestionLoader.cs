@@ -144,8 +144,9 @@ public static class QuestionLoader
                 var e = ParseException(file, dir, t, $"exceptions.{acc}", acc, t.RequiredString("reason"), null);
                 t.RefuseUnknownKeys();
                 if (!e.SelectsFiles && e.MaxFiles is null && e.MaxFileMb is null && e.MaxEstimatedMs2 is null && e.DeferIfMedianFileMb is null
-                    && e.Alkylation is null && e.Species is null && e.ReplaceFiles is null && e.MinIdentificationRate is null && e.MinMs2 is null)
-                    throw new ConfigException(file, $"exceptions.{acc} changes nothing: give a cap, include_files / exclude_files, alkylation, species, replace_files, min_identification_rate or min_ms2");
+                    && e.Alkylation is null && e.Species is null && e.ReplaceFiles is null && e.MinIdentificationRate is null && e.MinMs2 is null
+                    && e.Differential is null && e.Strata is null && e.ExtraXml is null)
+                    throw new ConfigException(file, $"exceptions.{acc} changes nothing: give a cap, include_files / exclude_files, alkylation, species, replace_files, min_identification_rate, min_ms2, differential = false, strata or extra_xml");
                 exceptions[acc] = e;
             }
             ex.RefuseUnknownKeys();
@@ -308,9 +309,37 @@ public static class QuestionLoader
         int? minMs2 = Int("min_ms2");
         if (minMs2 is < 1)
             throw new ConfigException(file, $"{where}.min_ms2 is a number of MS2 spectra, at least 1 (got {minMs2})");
+        // 2026-12-08 (G176; QuantProject 221 item 5, aging REQ-QP-19): keeps the batch's differential stage off this deposit or
+        // split group, whatever the machine's `differential` says. Only false means anything: the stage otherwise follows the machine.
+        bool? differential = t.OptionalBool("differential");
+        if (differential is true)
+            throw new ConfigException(file, $"{where}.differential = true changes nothing (the stage follows the machine's `differential`): give false to keep the stage off");
+        // 2026-12-08 (G176; QuantProject 221 and 227, PXR-T40 and PXR-T43): the deposit's own strata, in place of GR-5's default
+        // list. SDRF columns or "plex"; [] analyses every sample together.
+        IReadOnlyList<string>? strata = null;
+        if (t.Has("strata"))
+        {
+            strata = t.StringList("strata");
+            foreach (string s in strata)
+                if (s != Differential.DifferentialStage.PlexStratum && !Regex.IsMatch(s, @"^(characteristics|factor value)\[[^\[\]]+\]$"))
+                    throw new ConfigException(file, $"{where}.strata names SDRF columns, such as \"characteristics[organism part]\", or \"{Differential.DifferentialStage.PlexStratum}\" (got '{s}')");
+            if (strata.Distinct(StringComparer.OrdinalIgnoreCase).Count() < strata.Count)
+                throw new ConfigException(file, $"{where}.strata names a column twice");
+        }
+        // 2026-12-15 (aging PXR-A237): protein databases for this deposit alone, beside the profile's and the organism's overlays
+        // (the human genes a mouse line carries). Whether a file is there is the batch's to check: this file knows no database_dir.
+        IReadOnlyList<string>? extraXml = null;
+        if (t.Has("extra_xml"))
+        {
+            extraXml = t.StringList("extra_xml");
+            if (extraXml.Count == 0 || extraXml.Any(string.IsNullOrWhiteSpace))
+                throw new ConfigException(file, $"{where}.extra_xml names no file");
+            if (extraXml.Distinct(StringComparer.OrdinalIgnoreCase).Count() < extraXml.Count)
+                throw new ConfigException(file, $"{where}.extra_xml names a file twice");
+        }
         return new DepositException(key, reason, Rx("include_files"), Rx("exclude_files"),
             Int("max_files"), Int("max_file_mb"), t.OptionalInteger("max_est_ms2"), Int("defer_if_median_file_mb"), alkylation, species, replace, split,
-            minIdRate, minMs2);
+            minIdRate, minMs2, differential, strata, extraXml);
     }
 
     /// <summary>

@@ -795,6 +795,46 @@ public class BatchRunnerTests
         Assert.That(ex.Apply(Profiles["label-free-dda@4"].Deposit).MaxEstimatedMs2, Is.Zero);
     }
 
+    // 2026-12-15 (aging PXR-A237): mice that carry a human gene are searched with that gene beside the mouse proteome. The file is
+    // one deposit's, never every mouse search's, and a deposit whose file is missing downloads nothing.
+    [Test]
+    public async Task AnExceptionsExtraDatabasesAreSearchedWithThatDepositOnly()
+    {
+        var (runner, search, files, dir) = Runner("[overlays.human]\nextra_xml = [\"iso.xml\"]\n[exceptions.PXD014274]\nreason = \"human APP in mice\"\n"
+            + "extra_xml = [\"APP.xml\", \"ISO.xml\"]\n");
+        var deposit = new QueueEntry("PXD014274", "t", "human");
+        Assert.That(runner.ExtraDatabases(deposit), Is.EqualTo(new[] { "iso.xml", "APP.xml" }), "the organism's, then its own, a file once");
+        Assert.That(runner.ExtraDatabases(new QueueEntry("PXD000001", "t", "human")), Is.EqualTo(new[] { "iso.xml" }));
+        Assert.That(runner.ExtraDatabases(new QueueEntry("PXD000002", "t", "mouse")), Is.Empty);
+
+        files.Listing = new() { new() { FileName = "a.raw", FileSizeBytes = 500_000_000 } };
+        search.Results["PXD014274"] = new() { TestSupport.Record("PXD014274", "Human APP") };
+        search.Projects["PXD014274"] = FakeSearch.Project("PXD014274", "Homo sapiens (human)");
+        Assert.That(await runner.ProbeAsync(deposit, CancellationToken.None), Is.Null);
+        Assert.That(files.Downloads, Is.Zero);
+        Assert.That(runner.Settled("PXD014274"), Is.Empty, "the next pass looks again");
+        string log = File.ReadAllText(Path.Combine(dir, "state", "batch.log"));
+        Assert.That(log, Does.Contain("PXD014274 EXCEPTION (question): extra_xml APP.xml, ISO.xml (human APP in mice)").And.Contain("PXD014274 WAITS for its extra_xml:"));
+
+        string db = Machine.Load(Path.Combine(dir, "machine.toml")).DatabaseDir;
+        Directory.CreateDirectory(db);
+        foreach (string f in new[] { "APP.xml", "ISO.xml" }) TestSupport.WriteFile(db, f, "<mzLibProteinDb />");
+        await runner.ProbeAsync(deposit, CancellationToken.None);
+        Assert.That(files.Downloads, Is.Positive, "with its files there it goes on");
+    }
+
+    [TestCase("[]", "names no file")]
+    [TestCase("[\" \"]", "names no file")]
+    [TestCase("[\"a.xml\", \"A.xml\"]", "names a file twice")]
+    public void AnExtraXmlThatNamesNothingOrAFileTwiceIsRefused(string value, string says)
+    {
+        string Block(string v) => TestSupport.MinimalQuestion + $"\n[exceptions.PXD014274]\nreason = \"x\"\nextra_xml = {v}\n";
+        string dir = TestSupport.TempDir();
+        Assert.That(Assert.Throws<ConfigException>(() => QuestionLoader.Load(TestSupport.WriteFile(dir, "q.toml", Block(value))))!.Message, Does.Contain(says));
+        Assert.That(QuestionLoader.Load(TestSupport.WriteFile(dir, "ok.toml", Block("[\"a.xml\"]"))).ExceptionFor("PXD014274")!.ExtraXml, Is.EqualTo(new[] { "a.xml" }),
+            "it is a change on its own");
+    }
+
     // 2026-11-20 (aging 316, PXR-A217): a deposit's own MS2 floor. PXD016039's 19 high-pH fractions hold 2,790 to 4,978 MS2:
     // real fractions under the profiles' floor of 5,000. The question lowers it for that deposit, or for one group of a split,
     // and the probe's QC and the full QC both judge by it.
@@ -2361,6 +2401,44 @@ public class BatchRunnerTests
             Does.Contain("PXD000422 screen: the record reads non-specific cleavage, but the curated SDRF names trypsin for every file"));
     }
 
+    // G179 (2026-12-16): the record describes the whole deposit, so PXD054205's total proteome, searched apart from its
+    // phospho arm, was screened, searched and delivered as phospho-enriched. The curated SDRF says what each group's samples are, and it
+    // outranks the words, also over a state an earlier release left.
+    [TestCase("no enrichment", "none", null)]
+    [TestCase("NT=enrichment of biotinylated protein", "affinity_purification", null)]
+    [TestCase("enrichment of phosphorylated protein", "phospho", "phospho")]
+    [TestCase("not available", "phospho", "phospho")]
+    public async Task ACuratedSdrfNamingTheEnrichmentOutranksTheRecordsText(string cell, string kind, string? held)
+    {
+        const string text = "digested with trypsin; phosphopeptide enrichment with TiO2 for the phosphoproteome, flow-through for the total proteome";
+        const string acc = "PXD000423";
+        var (runner, search, _, dir) = DepositChemistryRunner("\"label-free-dda@3\"", designs: true);
+        // An instrument no profile takes: the deposit parks at its route, after the screen, with its experiment record written.
+        search.Results[acc] = new() { TestSupport.Record(acc, "Leptin", text, instruments: new[] { "timsTOF Pro" }, files: new[] { "run1.raw" }) };
+        search.Projects[acc] = new PrideProject { Accession = acc, Title = "Leptin", SampleProcessingProtocol = text };
+        TestSupport.WriteFile(Path.Combine(dir, "designs"), $"{acc}.sdrf.tsv", "source name\tcharacteristics[enrichment process]\tcomment[data file]\n"
+            + string.Concat(Enumerable.Range(1, 6).Select(i => $"s{i}\t{cell}\trun{i}.raw\n")));
+        runner.Record(acc, ("enrichment", "phospho"), ("enrichment_evidence", "phosphopeptide enrichment"));
+        bool decides = cell != "not available";
+        Assert.That(runner.IsobaricEnrichedHold(acc, Profiles["tmt-dda@2"]), held is null ? Is.Null : Does.Contain($"enriched for {held}"),
+            "the classes a search takes as variable read the sheet before the state");
+
+        await runner.ProbeAsync(new QueueEntry(acc, "t", "human"), CancellationToken.None);
+        var st = runner.State()["datasets"]![acc]!;
+        var fact = JsonNode.Parse(File.ReadAllText(Path.Combine(dir, "runs", acc, ExperimentRecord.Folder, ExperimentRecord.JsonFile)))!["facts"]!["enrichment"]!;
+        string log = File.ReadAllText(Path.Combine(dir, "state", "batch.log"));
+        Assert.Multiple(() =>
+        {
+            Assert.That(st["enrichment"]!.GetValue<string>(), Is.EqualTo(kind));
+            Assert.That(st["enrichment_source"]!.GetValue<string>(), Is.EqualTo(decides ? ChemistrySource.CuratedSdrf : "pride_record_text"));
+            Assert.That((fact["value"]!.GetValue<string>(), fact["source"]!.GetValue<string>()),
+                Is.EqualTo((kind, decides ? ChemistrySource.CuratedSdrf : "pride_record_text")));
+            Assert.That(log, kind == "phospho" ? Does.Not.Contain("the record reads enrichment")
+                : Does.Contain($"{acc} screen: the record reads enrichment phospho, but the curated SDRF says '{cell.Replace("NT=", "")}' for every file; screened as {kind}"));
+            Assert.That(log, decides ? Does.Not.Contain("screened as enriched") : Does.Contain($"{acc} screened as enriched (phospho)"));
+        });
+    }
+
     // G18: a reboot mid-search left the deposit at "searching" with a half-written 04_search/mm, which MetaMorpheus refuses
     // to reuse; the restart would have settled it as search_failed.
     [Test]
@@ -2620,6 +2698,8 @@ public class BatchRunnerTests
             Does.Contain("the deposit's own text says '...IP'd with anti-FLAG M2 resin...'"));
         Assert.That(Note(new JsonObject { ["enrichment"] = "immunoprecipitation", ["screen_evidence"] = null }),
             Does.Contain("the deposit's own text names an enrichment.").And.Not.Contain("'......'"), "a state from before 0.4.17");
+        Assert.That(Note(new JsonObject { ["enrichment"] = "phospho", ["enrichment_evidence"] = "enrichment of phosphorylated protein", ["enrichment_source"] = ChemistrySource.CuratedSdrf }),
+            Does.Contain("ENRICHED (phospho): the question's curated SDRF says 'enrichment of phosphorylated protein' for every file."), "G179");
     }
 
     // PXR-A88 (aging 082): a probe-measured enrichment the text did not state used to stop at state.json; the entry now
@@ -2789,6 +2869,26 @@ public class BatchRunnerTests
             .And.Contain("PXD000211 MANIFEST entry kept: it already describes this search"));
         Assert.That(log, Does.Not.Contain("PXD000211 MANIFEST entry appended"));
         Assert.That(File.ReadAllText(Path.Combine(dir, "q", "manifest.yaml")).ReplaceLineEndings("\n"), Does.Contain("run: runs/PXD000211\n"));
+    }
+
+    // G179: a deposit screened by an earlier release (its state says phospho, from the record's text) is delivered with what its
+    // curated SDRF says.
+    [Test]
+    public async Task ADeliveryTakesTheEnrichmentFromTheCuratedSdrf()
+    {
+        var (runner, _, _, dir) = Runner("[designs]\ndir = \"designs\"\n[publish]\nmanifest = \"q/manifest.yaml\"\n");
+        string run = Path.Combine(dir, "runs", "PXD000212");
+        Directory.CreateDirectory(Path.Combine(run, "02b_qc"));
+        Directory.CreateDirectory(Path.Combine(run, "04_search"));
+        File.WriteAllText(Path.Combine(run, "02b_qc", "qc_report.json"), Report(("a.raw", true, Array.Empty<string>())).ToJsonString());
+        File.WriteAllText(Path.Combine(run, "04_search", "provenance.json"), "{\"success\": true, \"tools\": {\"MetaMorpheus\": {\"release\": \"1.1.16\"}}}");
+        TestSupport.WriteFile(Directory.CreateDirectory(Path.Combine(dir, "designs")).FullName, "PXD000212.sdrf.tsv",
+            "source name\tcharacteristics[enrichment process]\tcomment[data file]\ns1\tno enrichment\ta.raw\n");
+        runner.Record("PXD000212", ("enrichment", "phospho"), ("enrichment_evidence", "phosphopeptide enrichment"));
+
+        await runner.DeliverAsync(new QueueEntry("PXD000212", "t", "human"), Profiles["label-free-dda@1"], CancellationToken.None);
+
+        Assert.That(File.ReadAllText(Path.Combine(dir, "q", "manifest.yaml")), Does.Contain("enrichment: [none]").And.Not.Contain("ENRICHED ("));
     }
 
     /// <summary>
@@ -3058,7 +3158,7 @@ public class BatchRunnerTests
         var calls = File.ReadAllLines(args).Select(l => l.Trim()).ToList();
         Assert.That(calls, Has.Count.EqualTo(2), "the ingest, then the registration");
         Assert.That(calls[1], Does.StartWith($"run differential.register {acc} --store ").And.Contain(Path.Combine(dir, "q", "store"))
-            .And.EndWith($"--input stage={stage}"), "the store the question's manifest names, and the deposit's own stage");
+            .And.EndWith($"--input stage={stage} --replace"), "the store the question's manifest names, and the deposit's own stage");
         Assert.That(calls[1], json ? Does.Contain($"--bundle {acc}=24e3acd215f6ceb5").And.Not.Contain("--latest")
                                    : Does.Contain("--latest").And.Not.Contain("--bundle"),
             "pinned to the bundle the ingest wrote when its reply names it; the newest otherwise");
@@ -3110,13 +3210,88 @@ public class BatchRunnerTests
         var calls = File.ReadAllLines(args).Select(l => l.Trim()).ToList();
         Assert.That(calls, Has.Count.EqualTo(2));
         Assert.That(calls[0], Does.StartWith("run differential.register PXD000001 --store " + Path.Combine(dir, "store"))
-            .And.Contain("--latest").And.Not.Contain("--bundle").And.EndWith($"--input stage={stage}"),
+            .And.Contain("--latest").And.Not.Contain("--bundle").And.EndWith($"--input stage={stage} --replace"),
             "an isobaric stage too, against the newest bundle: the one the catalog serves");
         Assert.That(calls[1], Is.EqualTo("hook"), "the catalog is built after the registration");
         var st = runner.State();
         Assert.That(st["datasets"]!["PXD000001"]!["differential_register_rc"]!.GetValue<int>(), Is.Zero);
         Assert.That(st["datasets"]!["PXD000003"]!["differential_register_rc"]!.GetValue<int>(), Is.EqualTo(1), "left as it was");
         Assert.That(st["datasets"]!["PXD000005"]!["differential_register_rc"], Is.Null);
+    }
+
+    // G183 (DATAREPO-109): statistics run again must replace the registered ones, whoever ran them, or no re-run reaches the
+    // catalog: the batch never registered a deposit twice.
+    [Test]
+    public async Task AStageRunAgainSinceItsRegistrationIsRegisteredAtTheNextPublish()
+    {
+        var (machine, args, _) = DifferentialDatarepo();
+        var (runner, _, _, dir) = Runner($"[publish]\nmanifest = \"manifest.yaml\"\ncommand = {ShellToml("echo hook")}\nevery_h = 6\ntimeout_h = 1\n", machine);
+        File.WriteAllText(Path.Combine(dir, "manifest.yaml"), "manifest_version: 1\nstore: store\n");
+        var registered = DateTime.UtcNow.AddDays(-2);
+        // The stage's age against its registration's; PXD000003 was refused then, and PXD000004's kept output is gone.
+        foreach (var (acc, stageDays, rc, log) in new[] { ("PXD000001", 1, 0, true), ("PXD000002", 3, 0, true), ("PXD000003", 1, 1, true), ("PXD000004", 1, 0, false) })
+        {
+            File.SetLastWriteTimeUtc(Path.Combine(StageOnDisk(dir, acc), "provenance.json"), DateTime.UtcNow.AddDays(-stageDays));
+            string kept = Path.Combine(dir, $"{acc}.log");
+            if (log) File.WriteAllText(kept, "registered");
+            if (log) File.SetLastWriteTimeUtc(kept, registered);
+            runner.Record(acc, ("ingest_rc", 0), ("profile", "label-free-dda@1"), ("differential_register_rc", rc), ("differential_register_log", kept));
+        }
+
+        Assert.That(await runner.PublishIfDueAsync(true, CancellationToken.None), Is.Zero);
+        var calls = File.ReadAllLines(args).Select(l => l.Split(' ')[2]).ToList();
+        Assert.That(calls, Is.EqualTo(new[] { "PXD000001", "PXD000003" }), "run again since, one of them refused before; never an unchanged one");
+
+        runner.Record("PXD000001", ("publish_rc", null));   // something waits again
+        Assert.That(await runner.PublishIfDueAsync(true, CancellationToken.None), Is.Zero);
+        Assert.That(File.ReadAllLines(args), Has.Length.EqualTo(2), "once each");
+    }
+
+    // G176 (QuantProject 221 item 5, aging REQ-QP-19): a deposit the question keeps the stage off is never registered, at its
+    // delivery or by the catch-up, even with a stage on disk from before (PXD005184 and PXD027232 have one).
+    [Test]
+    public async Task AStageTheQuestionKeepsOffIsNotRegisteredAtItsDelivery()
+    {
+        const string acc = "PXD034059";
+        var (machine, args, _) = DifferentialDatarepo();
+        var (runner, _, _, dir) = Runner("[publish]\nmanifest = \"q/manifest.yaml\"\n"
+            + $"[exceptions.{acc}]\nreason = \"no statistics (REQ-QP-19)\"\ndifferential = false\n", machine);
+        runner.IngestJsonForTest = true;
+        SearchedRun(dir, acc);
+        StageOnDisk(dir, acc);
+
+        await runner.DeliverAsync(new QueueEntry(acc, "t", "human"), Profiles["label-free-dda@1"], CancellationToken.None);
+
+        var calls = File.ReadAllLines(args).Select(l => l.Trim()).ToList();
+        Assert.That(calls, Has.Count.EqualTo(1), "the ingest only");
+        Assert.That(calls[0], Does.Not.Contain("differential.register"));
+        var entry = runner.State()["datasets"]![acc]!;
+        Assert.That(entry["ingest_rc"]!.GetValue<int>(), Is.Zero, "delivered as any deposit");
+        Assert.That(entry["differential_register_rc"], Is.Null);
+    }
+
+    [Test]
+    public async Task TheCatchUpSkipsAStageTheQuestionKeepsOff()
+    {
+        var (machine, args, _) = DifferentialDatarepo();
+        string hook = OperatingSystem.IsWindows() ? $"echo hook>> {args}" : $"echo hook >> \"{args}\"";
+        var (runner, _, _, dir) = Runner($"[publish]\nmanifest = \"manifest.yaml\"\ncommand = {ShellToml(hook)}\nevery_h = 6\ntimeout_h = 1\n"
+            + "[exceptions.PXD000002]\nreason = \"no statistics (REQ-QP-19)\"\ndifferential = false\n", machine);
+        File.WriteAllText(Path.Combine(dir, "manifest.yaml"), "manifest_version: 1\nstore: store\n");
+        foreach (var acc in new[] { "PXD000001", "PXD000002" })
+        {
+            StageOnDisk(dir, acc);
+            runner.Record(acc, ("ingest_rc", 0), ("profile", "label-free-dda@1"));
+        }
+
+        Assert.That(await runner.PublishIfDueAsync(true, CancellationToken.None), Is.Zero);
+
+        var calls = File.ReadAllLines(args).Select(l => l.Trim()).ToList();
+        Assert.That(calls, Has.Count.EqualTo(2));
+        Assert.That(calls[0], Does.StartWith("run differential.register PXD000001 "), "only the deposit the question leaves alone");
+        Assert.That(calls[1], Is.EqualTo("hook"));
+        Assert.That(runner.State()["datasets"]!["PXD000002"]!["differential_register_rc"], Is.Null);
+        Assert.That(File.ReadAllText(Path.Combine(dir, "state", "batch.log")), Does.Contain("registering 1 of 1 delivered deposit(s)"), "and it is not counted as behind");
     }
 
     [Test]
@@ -3631,8 +3806,8 @@ public class BatchRunnerTests
         Directory.CreateDirectory(Path.Combine(run, "04_search"));
         File.WriteAllText(Path.Combine(run, "02b_qc", "qc_report.json"), Report(("a.raw", true, Array.Empty<string>())).ToJsonString());
         File.WriteAllText(Path.Combine(run, "04_search", "provenance.json"), """{"tools":{"MetaMorpheus":{"release":"1.1.12"}}}""");
-        string manifest = TestSupport.WriteFile(dir, "manifest.yaml",
-            "datasets:\n\n  - accession: PXD057407\n    status: include\n    enrichment: [none]\n    flags: [no_design_file]\n    notes: global arm only (PXR-A97)\n");
+        const string entry = "datasets:\n\n  - accession: PXD057407\n    status: include\n    enrichment: [none]\n    flags: [no_design_file]\n    notes: global arm only (PXR-A97)\n";
+        string manifest = TestSupport.WriteFile(dir, "manifest.yaml", entry);
         var state = new JsonObject
         {
             ["enrichment"] = "phospho", ["enrichment_evidence"] = "used for phospho enrichment",
@@ -3644,6 +3819,12 @@ public class BatchRunnerTests
         Assert.That(System.Text.RegularExpressions.Regex.Match(text, @"(?m)^    flags: \[(.*)\]$").Groups[1].Value, Does.Not.Contain("enriched"));
         Assert.That(text, Does.Not.Contain("ENRICHED (phospho)"));
         Assert.That(text, Does.Contain("ENRICHMENT KEPT: this entry said [none] before the re-search and keeps it; the screen of the deposit's text reads [phospho]."));
+
+        // G179: the note names the curated SDRF when that is what differs.
+        state["enrichment_source"] = ChemistrySource.CuratedSdrf;
+        TestSupport.WriteFile(dir, "manifest.yaml", entry);
+        ManifestEntry.Append(manifest, new QueueEntry("PXD057407", "Liver", "mouse"), Profiles["label-free-dda@3"], run, state, dir);
+        Assert.That(File.ReadAllText(manifest), Does.Contain("and keeps it; the question's curated SDRF says [phospho]."));
     }
 
     // aging 042 (PXR-A36): keys the batch does not write are the owner's, and survive a re-search verbatim. The two

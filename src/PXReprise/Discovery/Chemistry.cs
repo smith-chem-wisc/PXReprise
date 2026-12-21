@@ -141,6 +141,10 @@ public static class ChemistryDetector
         ("non-specific", new(@"\bpepsin\b|\bproteinase K\b", Opt)),
         ("elastase|P", new(@"\belastase\b", Opt)),
     };
+
+    /// <summary>The canonical protease names the chemistry step writes (D110: a profile's <c>[protease_mods]</c> is keyed by them).</summary>
+    public static IReadOnlyList<string> ProteaseNames { get; } = Proteases.Select(p => p.Name).ToList();
+
     private const string Trypsin = "trypsin";
     private const string LysC = "Lys-C|P";
     private const string Chymotrypsin = "chymotrypsin|P";

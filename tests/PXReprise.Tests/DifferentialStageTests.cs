@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Omics.Modifications;
 using PXReprise.Batch;
 using PXReprise.Config;
 using PXReprise.Differential;
@@ -23,14 +24,17 @@ public class DifferentialStageTests
     // ------------------------------------------------------------------ fixtures
 
     /// <summary>A finished search's provenance, as the batch writes it.</summary>
-    private static void SearchProvenance(string search, string? isobaricKit = null)
+    private static void SearchProvenance(string search, string? isobaricKit = null, string[]? conditionColumns = null)
     {
         var p = new JsonObject
         {
             ["pipeline"] = new JsonObject { ["version"] = "0.4.50+test" },
             ["tools"] = new JsonObject { ["MetaMorpheus"] = new JsonObject { ["release"] = "1.1.15" } },
             ["identification_filter"] = new JsonObject { ["counts"] = new JsonArray(new JsonObject { ["of"] = "PSMs", ["filter"] = "pep q-value", ["threshold"] = 0.01 }) },
-            ["experimental_design"] = new JsonObject { ["condition_columns"] = new JsonArray("factor value[condition]"), ["kit"] = isobaricKit },
+            ["experimental_design"] = new JsonObject
+            {
+                ["condition_columns"] = new JsonArray((conditionColumns ?? ["factor value[condition]"]).Select(c => (JsonNode?)c).ToArray()), ["kit"] = isobaricKit,
+            },
         };
         if (isobaricKit is not null) p["isobaric"] = new JsonObject { ["kit"] = isobaricKit, ["sps_ms3"] = true };
         Directory.CreateDirectory(search);
@@ -40,15 +44,18 @@ public class DifferentialStageTests
     /// <summary>
     /// A label-free search: one file per sample, <paramref name="conditions"/> one per file; 8 protein groups of 3 peptides,
     /// P1 four times as abundant in B as in A. With <paramref name="mbr"/>, each file but <paramref name="lostFile"/> holds a
-    /// transferred value; the peaks table gives the lost file two MBR peaks that failed.
+    /// transferred value; the peaks table gives the lost file two MBR peaks that failed. The SDRF the search wrote holds
+    /// <paramref name="individual"/> and <paramref name="sdrfColumns"/>, one value per file; <paramref name="conditionColumns"/>
+    /// are the columns the search's provenance says the condition was built from.
     /// </summary>
-    private static string LabelFree(string[] conditions, bool mbr = true, int? lostFile = null, Func<int, string>? individual = null)
+    private static string LabelFree(string[] conditions, bool mbr = true, int? lostFile = null, Func<int, string>? individual = null,
+        (string Column, Func<int, string> Value)[]? sdrfColumns = null, string[]? conditionColumns = null)
     {
         string search = Path.Combine(TestSupport.TempDir(), "04_search"), task = Path.Combine(search, "mm", "Task3SearchTask");
         Directory.CreateDirectory(task);
         Directory.CreateDirectory(Path.Combine(search, "mm", "Task Settings"));
         File.WriteAllText(Path.Combine(search, "mm", "Task Settings", "Task3SearchTaskconfig.toml"), $"[SearchParameters]\nMatchBetweenRuns = {(mbr ? "true" : "false")}\n");
-        SearchProvenance(search);
+        SearchProvenance(search, conditionColumns: conditionColumns);
         int n = conditions.Length;
         var files = Enumerable.Range(1, n).Select(i => $"f{i}-calib").ToArray();
         var bioreps = new Dictionary<string, int>();
@@ -91,10 +98,13 @@ public class DifferentialStageTests
             else if (mbr) peaks.Add($"{files[i]}\tPEPTIDECAK\tMBR\t0.001\tFalse\tFalse");
         }
         File.WriteAllLines(Path.Combine(task, "AllQuantifiedPeaks.tsv"), peaks);
-        if (individual is not null)
+        if (individual is not null || sdrfColumns is not null)
         {
-            var sdrf = new List<string> { "source name\tcharacteristics[individual]\tcomment[label]\tcomment[data file]\tcomment[searched data file]" };
-            for (int i = 0; i < n; i++) sdrf.Add($"s{i + 1}\t{individual(i)}\tlabel free sample\tf{i + 1}.raw\t{files[i]}.mzML");
+            var extra = sdrfColumns ?? [];
+            if (individual is not null) extra = [("characteristics[individual]", individual), .. extra];
+            var sdrf = new List<string> { string.Join('\t', ["source name", .. extra.Select(c => c.Column), "comment[label]", "comment[data file]", "comment[searched data file]"]) };
+            for (int i = 0; i < n; i++)
+                sdrf.Add(string.Join('\t', [$"s{i + 1}", .. extra.Select(c => c.Value(i)), "label free sample", $"f{i + 1}.raw", $"{files[i]}.mzML"]));
             File.WriteAllLines(Path.Combine(task, "experiment.sdrf.tsv"), sdrf);
         }
         return search;
@@ -266,6 +276,11 @@ public class DifferentialStageTests
         var partial = DifferentialStage.Run(LabelFree(new[] { "A", "A", "A", "B", "B", "B" }, mbr: false, individual: i => i == 0 ? "not available" : $"mouse{i}"), Out(), maxThreads: 2);
         Assert.That(partial["analysed"]!.GetValue<bool>(), Is.False);
         Assert.That(partial["findings"]![0]!["kind"]!.GetValue<string>(), Is.EqualTo("individual_partial"));
+
+        // G184 (QuantProject 231, PXR-T44): only the samples analysed count, so a sample left out for its unknown condition may
+        // lack an individual too.
+        var leftOut = DifferentialStage.Run(LabelFree(new[] { "not available", "A", "A", "B", "B" }, mbr: false, individual: i => i == 0 ? "not available" : $"mouse{i}"), Out(), maxThreads: 2);
+        Assert.That((leftOut["analysed"]!.GetValue<bool>(), leftOut["samples_left_out"]!.AsArray().Count, (int)leftOut["individuals"]!["individuals"]!), Is.EqualTo((true, 1, 4)));
 
         var none = DifferentialStage.Run(LabelFree(new[] { "A", "A", "B", "B" }, mbr: false, individual: _ => "not available"), Out(), maxThreads: 2);
         Assert.That((none["analysed"]!.GetValue<bool>(), none["individuals"]!["source"]), Is.EqualTo((true, (JsonNode?)null)));
@@ -540,6 +555,60 @@ public class DifferentialStageTests
         Assert.That(r["design"]!["conditions"]!.AsArray().Count, Is.EqualTo(3), "young 6M, aged 22M, aged 24M: " + r["design"]!.ToJsonString());
     }
 
+    // PXR-T41 (QuantProject 221: "an unknown channel stays a sample and is never compared"; PXD005953, PXD017786, PXD032900-tmt):
+    // a corrected SDRF giving some channels an unknown factor was refused whole by mzLib. It is read with
+    // UnknownFactorIsOwnCondition now, and those channels are left out of every comparison, named in the provenance with the
+    // columns that are unknown; the pool's `not applicable` is a reference's and is not counted.
+    [Test]
+    public async Task ACorrectedSdrfWithAnUnknownFactorLeavesThoseChannelsOutOfEveryComparison()
+    {
+        string search = Isobaric(c => c == "131N" ? "internal pooled standard" : c.StartsWith("12", StringComparison.Ordinal) ? "A" : "B", twoPlexes: true);
+        string sdrf = CorrectedSdrf(TestSupport.TempDir(), "unknown-treatment.sdrf.tsv", c => c == "131N" ? "pooled" : "single animal",
+            factors: new (string, Func<string, string>)[]
+            {
+                ("factor value[age]", c => c == "131N" ? "not applicable" : c.StartsWith("12", StringComparison.Ordinal) ? "3M" : "21M"),
+                ("factor value[treatment]", c => c == "131N" ? "not applicable" : c == "127C" ? "not available" : c == "126" || c.EndsWith('N') ? "bleomycin" : "NaCl"),
+            });
+        string outDir = Out();
+        var (exit, data) = await Verb("differential", "--search", search, "--out", outDir, "--sdrf", sdrf);
+        Assert.That(exit, Is.EqualTo(0), data.ToString());
+        var r = JsonNode.Parse(File.ReadAllText(Path.Combine(outDir, "provenance.json")))!;
+        Assert.That(r["analysed"]!.GetValue<bool>(), Is.True, r.ToJsonString());
+        Assert.That(r["corrected_sdrf"]!["unknown_factor_channels"]!.GetValue<int>(), Is.EqualTo(2), "127C in both fractions; not the pool");
+        var left = r["samples_left_out"]!.AsArray().Single()!;
+        Assert.That(left["channels"]!.AsArray().Select(c => c!.GetValue<string>()), Is.EqualTo(new[] { "f1 127C", "f2 127C" }));
+        Assert.That(left["unknown_factors"]!.AsArray().Select(c => c!.GetValue<string>()), Is.EqualTo(new[] { "factor value[treatment]" }));
+        var conditions = r["design"]!["conditions"]!.AsArray().Select(c => c!.GetValue<string>()).ToList();
+        Assert.That(conditions, Has.Count.EqualTo(4).And.None.Contains("not available"), "the other 3M NaCl channels still make their group");
+
+        // One condition column: the channel's condition is `not available` itself, left out as before, and now named too.
+        string single = CorrectedSdrf(TestSupport.TempDir(), "unknown-group.sdrf.tsv", c => c == "131N" ? "pooled" : "single animal",
+            c => c == "131N" ? "not applicable" : c == "129C" ? "not available" : c.StartsWith("12", StringComparison.Ordinal) ? "A" : "B");
+        string singleOut = Out();
+        var (singleExit, singleData) = await Verb("differential", "--search", search, "--out", singleOut, "--sdrf", single);
+        Assert.That(singleExit, Is.EqualTo(0), singleData.ToString());
+        var s = JsonNode.Parse(File.ReadAllText(Path.Combine(singleOut, "provenance.json")))!;
+        var singleLeft = s["samples_left_out"]!.AsArray().Single()!;
+        Assert.That(singleLeft["condition"]!.GetValue<string>(), Is.EqualTo("not available"));
+        Assert.That(singleLeft["unknown_factors"]!.AsArray().Select(c => c!.GetValue<string>()), Is.EqualTo(new[] { "factor value[condition]" }));
+    }
+
+    [Test]
+    public void UnknownFactorsReadsTheSdrfsOwnCells()
+    {
+        string dir = TestSupport.TempDir();
+        string sdrf = TestSupport.WriteFile(dir, "u.sdrf.tsv",
+            "source name\tcomment[label]\tcomment[data file]\tfactor value[age]\tfactor value[sex]\n"
+            + "a\tTMT126\tf1.raw\t3M\tmale\nb\tTMT127C\tf1.raw\tnot available\t\nc\tTMTzzz\tf1.raw\tnot applicable\tfemale\nd\tTMT128N\tf1.raw\t3M\n");
+        var found = DifferentialStage.UnknownFactors(sdrf, new[] { "factor value[age]", "factor value[sex]", "factor value[absent]" }, "TMT10");
+        Assert.That(found.Keys, Is.EqualTo(new[] { "f1\t127C", "f1\t128N", "f1\tTMTzzz" }), "a label the kit does not know keeps its own text");
+        Assert.That(found["f1\t128N"], Is.EqualTo(new[] { "factor value[sex]" }), "a row cut short has no value there");
+        Assert.That(found["f1\t127C"], Is.EqualTo(new[] { "factor value[age]", "factor value[sex]" }), "an empty cell is unknown too");
+        Assert.That(DifferentialStage.UnknownFactors(sdrf, new[] { "factor value[age]" }, "TMT99"), Is.Empty, "a kit mzLib does not define");
+        string noLabel = TestSupport.WriteFile(dir, "n.sdrf.tsv", "source name\tcomment[data file]\tfactor value[age]\na\tf1.raw\tnot available\n");
+        Assert.That(DifferentialStage.UnknownFactors(noLabel, new[] { "factor value[age]" }, "TMT10"), Is.Empty, "no label to key a channel by");
+    }
+
     // A search whose provenance names no condition column (or an empty list): the corrected SDRF's own factors decide.
     [Test]
     public void ACorrectedDesignForASearchNamingNoConditionColumnUsesTheSdrfsOwn()
@@ -551,7 +620,7 @@ public class DifferentialStageTests
         var rows = DifferentialStage.ReadTmtRows(written);
         foreach (var columns in new string[]?[] { null, Array.Empty<string>() })
         {
-            var (_, _, used, from) = DifferentialStage.CorrectedDesign(sdrf, rows, "TMT10", columns, Path.Combine(TestSupport.TempDir(), "TmtDesign.corrected.txt"));
+            var (_, _, used, from, _) = DifferentialStage.CorrectedDesign(sdrf, rows, "TMT10", columns, Path.Combine(TestSupport.TempDir(), "TmtDesign.corrected.txt"));
             Assert.That(used, Is.EqualTo(new[] { "factor value[condition]" }));
             Assert.That(from, Is.EqualTo("corrected_sdrf"));
         }
@@ -674,6 +743,162 @@ public class DifferentialStageTests
         Assert.That(Assert.Throws<Cli.UsageException>(() => DifferentialStage.Run(search, Out(), bad))!.Message, Does.Contain("gives no channel design"));
     }
 
+    // ------------------------------------------------------------------ strata (GR-5; PXR-T40, PXR-T43)
+
+    // Two tissues, old and young in each, and a ninth sample whose tissue is not known. The condition was built from age and
+    // tissue; the tissue is a stratum, so it leaves the condition.
+    private static readonly string[] Tissues = { "old_liver", "old_liver", "young_liver", "young_liver", "old_kidney", "old_kidney", "young_kidney", "young_kidney", "old_kidney" };
+
+    private static string TwoTissues() => LabelFree(Tissues, mbr: false, sdrfColumns:
+    [
+        ("characteristics[organism part]", i => i == 8 ? "not available" : Tissues[i].Split('_')[1]),
+        ("characteristics[cell type]", _ => "not applicable"),
+        ("factor value[age]", i => Tissues[i].Split('_')[0]),
+        ("factor value[organism part]", i => i == 8 ? "not available" : Tissues[i].Split('_')[1]),
+    ], conditionColumns: ["factor value[age]", "factor value[organism part]"]);
+
+    private static List<string[]> Rows(JsonNode record) =>
+        File.ReadAllLines(Path.Combine(record["analyses"]![0]!["dir"]!.GetValue<string>(), "DifferentialResults.tsv")).Select(l => l.Split('\t')).ToList();
+
+    // QuantProject 221 and 227: each organism part is analysed on its own, old against young, and never compared with another;
+    // the sample whose organism part is not known is left out, not made a stratum of its own.
+    [Test]
+    public void ADepositOfTwoTissuesIsAnalysedOneTissueAtATime()
+    {
+        var r = DifferentialStage.Run(TwoTissues(), Out(), maxThreads: 2);
+        Assert.That(r["analysed"]!.GetValue<bool>(), Is.True, r.ToJsonString());
+        var strata = r["strata"]!;
+        Assert.That(strata["source"]!.GetValue<string>(), Is.EqualTo("default_list"));
+        Assert.That(strata["strata"]!.AsArray().Select(s => (s!["name"]!.GetValue<string>(), s["column"]!.GetValue<string>(), s["levels"]!.GetValue<int>())),
+            Is.EqualTo(new[] { ("organism part", "characteristics[organism part]", 2) }));
+        Assert.That(strata["constant"]!.AsArray().Select(x => x!.GetValue<string>()), Is.EqualTo(new[] { "cell type" }), "every cell type unknown: no stratum");
+        Assert.That(strata["condition_columns_removed"]!.AsArray().Select(x => x!.GetValue<string>()), Is.EqualTo(new[] { "factor value[organism part]" }));
+        Assert.That(strata["conditions"]!.AsArray().Select(x => x!.GetValue<string>()), Is.EqualTo(new[] { "old", "young" }));
+        Assert.That(strata["samples"]!.ToJsonString(), Is.EqualTo("{\"organism part=kidney\":4,\"organism part=liver\":4}"));
+        Assert.That(strata["sdrf"]!.GetValue<string>(), Does.EndWith("experiment.sdrf.tsv"));
+
+        var left = r["samples_left_out"]!.AsArray().Single()!;
+        Assert.That((left["sample"]!.GetValue<string>(), left["unknown_strata"]![0]!.GetValue<string>()), Is.EqualTo(("old_kidney_3", "organism part")));
+        Assert.That(r["analyses"]![0]!["samples"]!.GetValue<int>(), Is.EqualTo(8));
+
+        var rows = Rows(r);
+        var h = rows[0].ToList();
+        Assert.That(rows.Skip(1).Select(x => x[h.IndexOf("stratum")]).Distinct().Order(), Is.EqualTo(new[] { "organism part=kidney", "organism part=liver" }));
+        Assert.That(rows.Skip(1).Select(x => x[h.IndexOf("numerator")] + " " + x[h.IndexOf("denominator")]), Has.None.Contain("liver").And.None.Contain("kidney"),
+            "old against young within each organism part, never one organism part against another");
+    }
+
+    // The question's list replaces the default one: `[]` analyses every sample together, a column must be the SDRF's, and
+    // `plex` is for an isobaric search.
+    [Test]
+    public async Task TheQuestionNamesTheStrataOrNone()
+    {
+        var none = DifferentialStage.Run(TwoTissues(), Out(), maxThreads: 2, strata: []);
+        Assert.That(none["analysed"]!.GetValue<bool>(), Is.True, none.ToJsonString());
+        Assert.That((none["strata"]!["source"]!.GetValue<string>(), none["strata"]!["marked"]!.AsArray().Count, none["strata"]!["strata"]!.AsArray().Count),
+            Is.EqualTo(("curated_marking", 0, 0)));
+        Assert.That(none["samples_left_out"]!.AsArray(), Is.Empty, "no stratum, so no sample's stratum is unknown");
+        Assert.That(Rows(none).Skip(1).Select(x => x[Rows(none)[0].ToList().IndexOf("stratum")]).Distinct(), Is.EqualTo(new[] { "all" }));
+
+        var named = DifferentialStage.Run(TwoTissues(), Out(), maxThreads: 2, strata: ["characteristics[organism part]"]);
+        Assert.That((named["strata"]!["source"]!.GetValue<string>(), named["strata"]!["strata"]!.AsArray().Count, named["samples_left_out"]!.AsArray().Count),
+            Is.EqualTo(("curated_marking", 1, 1)));
+
+        // By hand: --strata none, and a column the SDRF lacks or a plex on a label-free search, each a recorded refusal.
+        var (exit, data) = await Verb("differential", "--search", TwoTissues(), "--out", Out(), "--strata", "none", "--threads", "2");
+        Assert.That((exit, data.GetProperty("analysed").GetBoolean()), Is.EqualTo((0, true)), data.ToString());
+        foreach (var (strata, says) in new[] { ("characteristics[tissue]", "has no such column"), ("plex", "label-free") })
+        {
+            (exit, data) = await Verb("differential", "--search", TwoTissues(), "--out", Out(), "--strata", strata);
+            Assert.That(exit, Is.EqualTo(0), data.ToString());
+            var finding = data.GetProperty("findings")[0];
+            Assert.That(finding.GetProperty("kind").GetString(), Is.EqualTo("strata_refused"));
+            Assert.That(finding.GetProperty("detail").GetString(), Does.Contain(says));
+        }
+    }
+
+    // PlanStrata's refusals and edges, on an SDRF written here.
+    [Test]
+    public void PlanStrataRefusesWhatItCannotRebuild()
+    {
+        string sdrf = TestSupport.WriteFile(TestSupport.TempDir(), "x.sdrf.tsv", string.Join('\n',
+            "﻿comment[data file]\tcharacteristics[organism part]\tfactor value[cell type]\tfactor value[age]\tfactor value[organism part]",
+            "f1.raw\tliver\tneuron\told\tliver",
+            "f1.raw\tliver\tneuron\told\tliver",     // a second row of one file
+            "f2.raw\tkidney\tneuron\told\tkidney",
+            "f3.raw\tliver\tglia\tyoung\tliver",
+            "f4.raw\tkidney\tglia\t\tkidney",         // no age
+            "f5.raw\tliver") + "\n");                // a short row
+        string[] both = ["factor value[age]", "factor value[organism part]"];
+        static DifferentialStage.SampleKey K(string id, string file) => new(id, file);
+        var conditions = new Dictionary<string, string> { ["a"] = "old_liver", ["b"] = "old_kidney", ["c"] = "young_liver", ["d"] = "young_kidney" };
+
+        // The default list finds a factor value column where there is no characteristics one (cell type), and the plan keys
+        // each sample by its own file.
+        var plan = DifferentialStage.PlanStrata(sdrf, [K("a", "f1-calib.mzML"), K("b", "f2.mzML"), K("c", "f3.mzML")], null, null, both, conditions);
+        Assert.That(plan.Strata.Select(s => s.Column), Is.EqualTo(new[] { "characteristics[organism part]", "factor value[cell type]" }));
+        Assert.That(plan.Conditions, Is.EqualTo(new Dictionary<string, string> { ["a"] = "old", ["b"] = "old", ["c"] = "young" }));
+
+        DifferentialStage.StageRefusal Refused(Func<DifferentialStage.StrataPlan> f) => Assert.Throws<DifferentialStage.StageRefusal>(() => f())!;
+        Assert.That(Refused(() => DifferentialStage.PlanStrata(sdrf, [K("a", "f1.raw"), K("a", "f2.raw")], null, null, [], conditions)).Kind, Is.EqualTo("stratum_conflict"));
+        var lung = new Dictionary<string, string> { ["a"] = "old_lung", ["b"] = "old_kidney" };
+        Assert.That(Refused(() => DifferentialStage.PlanStrata(sdrf, [K("a", "f1.raw"), K("b", "f2.raw")], null, ["characteristics[organism part]"], both, lung)).Message,
+            Does.Contain("but its SDRF rows give old_liver"));
+        Assert.That(Refused(() => DifferentialStage.PlanStrata(sdrf, [K("c", "f3.raw"), K("d", "f4.raw")], null, ["characteristics[organism part]"], both, conditions)).Message,
+            Does.Contain("0 known values of factor value[age]"));
+        Assert.That(Refused(() => DifferentialStage.PlanStrata(sdrf, [K("a", "f1.raw"), K("b", "f2.raw")], null, ["characteristics[organism part]"], ["factor value[organism part]"], conditions)).Kind,
+            Is.EqualTo("one_condition"));
+        Assert.That(Refused(() => DifferentialStage.PlanStrata(null, [K("a", "f1.raw")], null, ["characteristics[organism part]"], [], conditions)).Message,
+            Does.Contain("wrote no SDRF"));
+
+        // A file the SDRF does not name, a short row, and a condition column the SDRF lacks give no value; with nothing to
+        // read, the SDRF's rows are not read at all.
+        var unread = DifferentialStage.PlanStrata(sdrf, [K("a", "f1.raw"), K("e", "f5.raw"), K("x", "f9.raw")], null, ["factor value[cell type]"], ["factor value[batch]"], conditions);
+        Assert.That((unread.Strata.Count, unread.Constant.Single()), Is.EqualTo((0, "cell type")));
+        string bare = TestSupport.WriteFile(TestSupport.TempDir(), "bare.sdrf.tsv", "comment[data file]\tcharacteristics[age]\nf1.raw\told\n");
+        Assert.That(DifferentialStage.PlanStrata(bare, [K("a", "f1.raw")], null, null, [], conditions).Strata, Is.Empty);
+
+        // An SDRF it cannot join by.
+        string noFile = TestSupport.WriteFile(TestSupport.TempDir(), "nofile.sdrf.tsv", "source name\tcharacteristics[organism part]\ns1\tliver\n");
+        Assert.Throws<InvalidDataException>(() => DifferentialStage.PlanStrata(noFile, [K("a", "f1.raw")], null, null, [], conditions));
+        IsobaricMassTag.TryGetIsobaricMassTag("TMT10", out var tmt10);
+        Assert.Throws<InvalidDataException>(() => DifferentialStage.PlanStrata(sdrf, [K("a", "f1.raw")], tmt10, null, [], conditions), "isobaric, and no label");
+
+        Assert.That((DifferentialStage.BareName("factor value[organism part]"), DifferentialStage.BareName("plex"), DifferentialStage.BareName("broken[")),
+            Is.EqualTo(("organism part", "plex", "broken[")));
+    }
+
+    // GR-5 on an isobaric search: a channel whose organism part is unknown holds no sample; with the question's `plex`, each
+    // plex is analysed on its own (PXD059562: the same rats in several plexes).
+    [Test]
+    public void AnIsobaricSearchIsStratifiedByItsSdrfOrByPlex()
+    {
+        string[] liver = { "126", "127N", "129N", "129C" };
+        string search = Isobaric(c => Array.IndexOf(Tmt10, c) < 5 ? "A" : "B", sampleOf: (f, c) => $"p{f}s{c}", twoPlexes: true);
+        string task = Path.Combine(search, "mm", "Task2SearchTask");
+        var sdrf = new List<string> { "source name\tcharacteristics[organism part]\tcomment[label]\tcomment[data file]" };
+        foreach (string f in new[] { "f1", "f2" })
+            foreach (string c in Tmt10)
+                sdrf.Add($"{f}{c}\t{(c == "128C" ? "not available" : liver.Contains(c) ? "liver" : "kidney")}\tTMT{c}\t{f}.raw");
+        File.WriteAllLines(Path.Combine(task, "experiment.sdrf.tsv"), sdrf);
+
+        var r = DifferentialStage.Run(search, Out(), maxThreads: 2);
+        Assert.That(r["analysed"]!.GetValue<bool>(), Is.True, r.ToJsonString());
+        Assert.That(r["strata"]!["samples"]!.ToJsonString(), Is.EqualTo("{\"organism part=kidney\":10,\"organism part=liver\":8}"));
+        var left = r["samples_left_out"]!.AsArray();
+        Assert.That(left.Select(x => x!["sample"]!.GetValue<string>()), Is.EqualTo(new[] { "p0s128C", "p1s128C" }));
+        Assert.That(left[0]!["channels"]![0]!.GetValue<string>(), Is.EqualTo("f1 128C"));
+        Assert.That(left[0]!["unknown_strata"]![0]!.GetValue<string>(), Is.EqualTo("organism part"));
+
+        var byPlex = DifferentialStage.Run(search, Out(), maxThreads: 2, strata: [DifferentialStage.PlexStratum]);
+        Assert.That(byPlex["analysed"]!.GetValue<bool>(), Is.True, byPlex.ToJsonString());
+        Assert.That(byPlex["strata"]!["strata"]![0]!["column"]!.GetValue<string>(), Is.EqualTo("plex"));
+        Assert.That(byPlex["strata"]!["samples"]!.ToJsonString(), Is.EqualTo("{\"plex=1\":10,\"plex=2\":10}"), "mzLib's plex ids");
+        Assert.That(byPlex["samples_left_out"]!.AsArray(), Is.Empty);
+        var rows = Rows(byPlex);
+        Assert.That(rows.Skip(1).Select(x => x[rows[0].ToList().IndexOf("stratum")]).Distinct().Order(), Is.EqualTo(new[] { "plex=1", "plex=2" }));
+    }
+
     // ------------------------------------------------------------------ the batch stage
 
     // A refusal never fails the deposit; a lost-transfer file is a notice; a machine may turn the stage off.
@@ -708,10 +933,77 @@ public class DifferentialStageTests
         Assert.That(Directory.Exists(Path.Combine(offDir, "runs", acc, "06_differential")), Is.False, "turned off");
     }
 
-    private static (BatchRunner Runner, string Dir) Runner(string extraMachine)
+    // G176 (QuantProject 221 item 5, aging REQ-QP-19: "please keep the stage off PXD005184 and PXD027232"): the question keeps the
+    // stage off one deposit, or one group of a split, whatever the machine says. The deposit is recorded as such and goes on.
+    [Test]
+    public void TheQuestionKeepsTheStageOffOneDeposit()
+    {
+        var (runner, dir) = Runner("", "[exceptions.PXD000001]\nreason = \"no statistics (REQ-QP-19)\"\ndifferential = false\n");
+        foreach (var acc in new[] { "PXD000001", "PXD000002" })
+            CopyDirectory(LabelFree(new[] { "A", "A", "A", "B", "B", "B" }), Path.Combine(dir, "runs", acc, "04_search"));
+
+        runner.Differential("PXD000001");
+        runner.Differential("PXD000002");
+
+        Assert.That(Directory.Exists(Path.Combine(dir, "runs", "PXD000001", "06_differential")), Is.False, "kept off");
+        Assert.That(Directory.Exists(Path.Combine(dir, "runs", "PXD000002", "06_differential")), Is.True, "every other deposit follows the machine");
+        var ds = runner.State()["datasets"]!;
+        Assert.That(ds["PXD000001"]!["differential_off"]!.GetValue<string>(), Is.EqualTo("no statistics (REQ-QP-19)"));
+        Assert.That(ds["PXD000002"]!["differential_off"], Is.Null);
+        Assert.That(File.ReadAllText(Path.Combine(dir, "state", "batch.log")),
+            Does.Contain("PXD000001 DIFFERENTIAL not run: the question keeps the stage off this deposit (no statistics (REQ-QP-19))"));
+    }
+
+    [Test]
+    public void TheQuestionKeyIsFalseOnlyAndCountsAsAChange()
     {
         string dir = TestSupport.TempDir();
-        string q = TestSupport.MinimalQuestion + "\n[batch]\nrun_root = \"runs\"\nstate_dir = \"state\"\nqueue = \"queue.json\"\n";
+        Question Load(string block) => QuestionLoader.Load(TestSupport.WriteFile(dir, "q.toml", TestSupport.MinimalQuestion + "\n" + block));
+        var alone = Load("[exceptions.PXD005184]\nreason = \"x\"\ndifferential = false\n").ExceptionFor("PXD005184")!;
+        Assert.That(alone.Differential, Is.False);
+        Assert.That(alone.Describe(), Is.EqualTo("differential off (x)"), "a change on its own, and the manifest note quotes it");
+        Assert.That(Assert.Throws<ConfigException>(() => Load("[exceptions.PXD005184]\nreason = \"x\"\ndifferential = true\n"))!.Message,
+            Does.Contain("differential = true changes nothing"));
+        Assert.Throws<ConfigException>(() => Load("[exceptions.PXD005184]\nreason = \"x\"\ndifferential = \"no\"\n"));
+        Assert.That(Assert.Throws<ConfigException>(() => Load("[exceptions.PXD005184]\nreason = \"x\"\n"))!.Message, Does.Contain("differential = false"),
+            "the empty entry's message names the new key");
+
+        // A split group takes it like every other exception key (PXD011967's twelve sets: no statistics per set, QuantProject 164).
+        var split = Load("[splits.PXD011967]\nreason = \"x\"\nby = \"plex\"\n"
+            + "[splits.PXD011967.set01]\ninclude_files = \"_set01_\"\ndifferential = false\n[splits.PXD011967.set02]\ninclude_files = \"_set02_\"\n");
+        Assert.That((split.ExceptionFor("PXD011967-set01")!.Differential, split.ExceptionFor("PXD011967-set02")!.Differential),
+            Is.EqualTo(((bool?)false, (bool?)null)));
+    }
+
+    // PXR-T40: the question's strata are SDRF columns or `plex`, each once; `[]` is a change of its own (no strata).
+    [Test]
+    public void TheQuestionNamesStrataAsColumnsOrPlex()
+    {
+        string dir = TestSupport.TempDir();
+        Question Load(string strata) => QuestionLoader.Load(TestSupport.WriteFile(dir, "q.toml", TestSupport.MinimalQuestion + "\n[exceptions.PXD059562]\nreason = \"x\"\nstrata = " + strata + "\n"));
+        var e = Load("[\"characteristics[organism part]\", \"plex\"]").ExceptionFor("PXD059562")!;
+        Assert.That(e.Strata, Is.EqualTo(new[] { "characteristics[organism part]", "plex" }));
+        Assert.That(e.Describe(), Is.EqualTo("strata characteristics[organism part], plex (x)"));
+        Assert.That(Load("[]").ExceptionFor("PXD059562")!.Describe(), Is.EqualTo("strata none (x)"), "a change on its own");
+        Assert.That(Assert.Throws<ConfigException>(() => Load("[\"organism part\"]"))!.Message, Does.Contain("names SDRF columns"));
+        Assert.That(Assert.Throws<ConfigException>(() => Load("[\"plex\", \"plex\"]"))!.Message, Does.Contain("twice"));
+    }
+
+    // The batch passes the question's strata to the stage.
+    [Test]
+    public void TheBatchStageTakesTheQuestionsStrata()
+    {
+        var (runner, dir) = Runner("", "[exceptions.PXD000001]\nreason = \"one model\"\nstrata = []\n");
+        CopyDirectory(TwoTissues(), Path.Combine(dir, "runs", "PXD000001", "04_search"));
+        runner.Differential("PXD000001");
+        var prov = JsonNode.Parse(File.ReadAllText(Path.Combine(dir, "runs", "PXD000001", "06_differential", "provenance.json")))!;
+        Assert.That((prov["analysed"]!.GetValue<bool>(), prov["strata"]!["source"]!.GetValue<string>()), Is.EqualTo((true, "curated_marking")), prov.ToJsonString());
+    }
+
+    private static (BatchRunner Runner, string Dir) Runner(string extraMachine, string extraQuestion = "")
+    {
+        string dir = TestSupport.TempDir();
+        string q = TestSupport.MinimalQuestion + "\n[batch]\nrun_root = \"runs\"\nstate_dir = \"state\"\nqueue = \"queue.json\"\n" + extraQuestion;
         var question = QuestionLoader.Load(TestSupport.WriteFile(dir, "question.toml", q));
         var machine = Machine.Load(TestSupport.WriteFile(dir, "machine.toml",
             $"work_root = '{dir}'\nmin_free_gb = 0\nmax_threads = 2\n{extraMachine}[metamorpheus]\n\"1.1.11\" = 'C:/nowhere/CMD.exe'\n"));

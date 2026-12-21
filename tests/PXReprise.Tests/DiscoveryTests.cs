@@ -267,5 +267,36 @@ public class DiscoveryTests
         var counts = AcquisitionClassifier.CountMsFiles(new[] { "a.raw", "B.RAW", "c.d.zip", "d.mzML", "e.txt", "f.d" });
         Assert.That(counts, Is.EquivalentTo(new Dictionary<string, int> { [".raw"] = 2, [".d.zip"] = 1, [".mzml"] = 1, [".d"] = 1 }));
     }
-}
 
+    // G179: an SDRF's enrichment column in the screen's vocabulary. The cells are those of aging's curated sheets.
+    [TestCase("no enrichment", "none")]
+    [TestCase("None", "none")]
+    [TestCase("enrichment of phosphorylated protein", "phospho")]
+    [TestCase("K-epsilon-GG remnant peptide immunoaffinity enrichment (PTMScan HS Ubiquitin/SUMO Remnant Motif kit)", "ubiquitin_GG")]
+    [TestCase("enrichment of acetylated protein", "acetyl")]
+    [TestCase("acetyl-lysine enrichment", "acetyl")]
+    [TestCase("enrichment of succinylated protein", "succinyl")]
+    [TestCase("enrichment of glycosylated protein", "glyco")]
+    [TestCase("streptavidin affinity purification of ER-BioID-HA biotinylated proteins", "proximity_labelling")]
+    [TestCase("NT=enrichment of biotinylated protein;AC=EFO:0000000", "affinity_purification")]
+    [TestCase("enrichment of lipofuscin granules", "other")]
+    public void AnSdrfsEnrichmentIsReadInTheScreensVocabulary(string cell, string kind)
+    {
+        var said = AcquisitionClassifier.EnrichmentStated(EnrichmentSheet(cell, cell));
+        Assert.That(said!.Value.Kind, Is.EqualTo(kind));
+        Assert.That(cell, Does.Contain(said.Value.Evidence));
+    }
+
+    [Test]
+    public void AnSdrfThatDoesNotSayOneEnrichmentForEveryRowDecidesNothing()
+    {
+        Assert.That(AcquisitionClassifier.EnrichmentStated(EnrichmentSheet("no enrichment", "enrichment of phosphorylated protein")), Is.Null, "two kinds");
+        Assert.That(AcquisitionClassifier.EnrichmentStated(EnrichmentSheet("no enrichment", "not available")), Is.Null, "one row not known");
+        Assert.That(AcquisitionClassifier.EnrichmentStated(EnrichmentSheet("no enrichment", "")), Is.Null, "one row empty");
+        Assert.That(AcquisitionClassifier.EnrichmentStated(new Readers.SdrfDocument(TestSupport.WriteFile(TestSupport.TempDir(), "none.sdrf.tsv",
+            "source name\tcomment[data file]\ns1\ta.raw\n"))), Is.Null, "no such column");
+    }
+
+    private static Readers.SdrfDocument EnrichmentSheet(params string[] cells) => new(TestSupport.WriteFile(TestSupport.TempDir(), "e.sdrf.tsv",
+        $"source name\t{AcquisitionClassifier.SdrfEnrichmentColumn}\tcomment[data file]\n" + string.Concat(cells.Select((c, i) => $"s{i}\t{c}\trun{i}.raw\n"))));
+}

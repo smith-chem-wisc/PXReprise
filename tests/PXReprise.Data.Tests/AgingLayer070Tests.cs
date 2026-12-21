@@ -54,7 +54,7 @@ public class AgingLayer070Tests
 
     private const string MetaHeader =
         "organism\tfeature_type\tfeature_id\tresponse\testimator\tquant_basis\tstratum\ttissue\tacquisition\tmethod_scope\tbeta_meta\tse_meta\t"
-        + "n_datasets\tdataset_ids\tn_datasets_label_free\tn_datasets_isobaric\tmethod_term_ids\tdefinition_id\teffect_kind";
+        + "n_datasets\tdataset_ids\tn_datasets_label_free\tn_datasets_isobaric\tmethod_term_ids\tdefinition_id\teffect_kind\tn_studies\tstudy_ids\tn_studies_shared";
 
     private const string TermsHeader =
         "method_term_id\tdataset_id\tresponse\tmethod\tvalue\tci90_low\tci90_high\testimator\tlabel_free_dataset_ids\tn_shared_features\tstatus\tdefinition_id";
@@ -73,7 +73,7 @@ public class AgingLayer070Tests
 
     private const string AllRow =
         "NCBITaxon:10090\tprotein_group\tP12345\tabundance\tintensity\tmsms_only\tall\tUBERON:0002107\tDDA\tall\t-0.1\t0.02\t"
-        + "4\tPXD000001;PXD000002;PXD000003;PXD000004\t3\t1\tPXD000004:abundance\taging:DEF-AGE-EFFECT-META v1.4\tslope";
+        + "4\tPXD000001;PXD000002;PXD000003;PXD000004\t3\t1\tPXD000004:abundance\taging:DEF-AGE-EFFECT-META v1.4\tslope\t4\tPXD000001;PXD000002;PXD000003;PXD000004\t0";
 
     private const string TermRow =
         "PXD000004:abundance\tPXD000004\tabundance\tisobaric_ms3\t0.9\t0.84\t0.95\tMR-RAPS\tPXD000001;PXD000002;PXD000003\t812\tentered\tQuantProject:DEF-METHOD-TERM v1";

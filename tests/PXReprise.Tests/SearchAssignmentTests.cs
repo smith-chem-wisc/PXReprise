@@ -1,0 +1,293 @@
+using System.Text.Json.Nodes;
+using PXReprise.Batch;
+using PXReprise.Config;
+using PXReprise.Fetch;
+using UsefulProteomicsDatabases;
+
+namespace PXReprise.Tests;
+
+/// <summary>
+/// Decision 0115: the controller leaves deposits that passed their probe to a search worker, up to <c>search_window</c> at
+/// once, and takes one back when the worker goes quiet or its time runs out. No walk here touches a deposit the worker has.
+/// </summary>
+public class SearchAssignmentTests
+{
+    private static readonly IReadOnlyDictionary<string, Profile> Profiles = ProfileLoader.LoadDirectory(TestSupport.ProfilesDir);
+    private static readonly Profile Dda = Profiles["label-free-dda@1"];
+    private static string Self => PXReprise.Provenance.RunRecord.Versions()["pxreprise"];
+    private const string Question = TestSupport.MinimalQuestion + "\n[batch]\nrun_root = \"runs\"\nstate_dir = \"state\"\nqueue = \"queue.json\"\n";
+
+    private sealed class Files : IPrideFiles
+    {
+        public Task<List<PrideArchiveFile>> ListFilesAsync(string a, CancellationToken ct) => Task.FromResult(new List<PrideArchiveFile>
+        {
+            new() { FileName = "r1.raw", FileSizeBytes = 9 }, new() { FileName = "r2.raw", FileSizeBytes = 11 }, new() { FileName = "sdrf.tsv", FileSizeBytes = 1 },
+        });
+        public Task<List<string>> ListFtpNamesAsync(string a, CancellationToken ct) => Task.FromResult(new List<string> { "r1.raw", "r2.raw" });
+        public Task<string> DownloadAsync(PrideArchiveFile f, string dir, CancellationToken ct) => throw new InvalidOperationException("no downloads in this test");
+    }
+
+    /// <summary>A controller whose batch runs in <c>Dir</c>, the search worker's side of its share, and what it did.</summary>
+    private sealed record Batch(BatchRunner Runner, string Dir, WorkerShare Share, List<string> Did)
+    {
+        public string Log => File.ReadAllText(Path.Combine(Dir, "state", "batch.log"));
+        public JsonNode Entry(string acc) => Runner.State()["datasets"]![acc]!;
+        public void Stop() => File.WriteAllText(Path.Combine(Dir, "state", "STOP"), "test");
+        public void Note(string what) { lock (Did) Did.Add(what); }
+        public bool Has(string what) { lock (Did) return Did.Contains(what); }
+        public Task Run(CancellationToken ct, params string[] accessions) => Runner.RunAsync(accessions.Select(a => new QueueEntry(a, "t", "human")).ToArray(), ct);
+    }
+
+    /// <summary>The gap keeps every probe here, so only whole searches can leave. <paramref name="workers"/> replaces the
+    /// <c>[workers]</c> table; the release on the share is this build's unless told otherwise.</summary>
+    private static Batch Controller(int window = 1, bool alive = true, string? release = null, string? workers = null, string question = "")
+    {
+        string dir = TestSupport.TempDir(), root = Path.Combine(dir, "share");
+        var share = new WorkerShare(root, WorkerConfig.SearchRole);
+        Directory.CreateDirectory(share.Control);
+        File.WriteAllText(share.CurrentFile, $"generation = 1\npxreprise = \"{release ?? Self}\"\n");
+        if (alive) share.WriteHeartbeat(new JsonObject { ["state"] = "waiting for assignments" });
+        var machine = Machine.Load(TestSupport.WriteFile(dir, "machine.toml", $"work_root = '{dir}'\nmin_free_gb = 0\n[metamorpheus]\n\"1.1.11\" = 'C:/nowhere/CMD.exe'\n"
+            + (workers ?? $"[workers]\nshare = '{root}'\ngap = 99\nsearch_window = {window}\n")));
+        var runner = new BatchRunner(QuestionLoader.Load(TestSupport.WriteFile(dir, "question.toml", Question + question)), Profiles, machine, new Files(), new FakeSearch(), "2026-12-15")
+        {
+            WorkerPoll = TimeSpan.FromMilliseconds(50),
+        };
+        var b = new Batch(runner, dir, share, new List<string>());
+        runner.ProbeForTest = (e, ct) => { b.Note($"probe {e.Accession}"); return Task.FromResult<Profile?>(Dda); };
+        runner.FetchWholeForTest = (e, p, ct) => { b.Note($"fetch {e.Accession}"); runner.Record(e.Accession, ("status", "fetched")); return Task.FromResult(true); };
+        runner.SearchForTest = (e, p, ct) => { b.Note($"search {e.Accession}"); runner.Record(e.Accession, ("status", "skipped_test")); return Task.CompletedTask; };
+        return b;
+    }
+
+    /// <summary>A deposit left to the search worker by an earlier driver.</summary>
+    private static void Assigned(Batch b, string acc, DateTime? utc = null) => b.Runner.Record(acc, ("status", BatchRunner.SearchAssignedStatus), ("title", "t"),
+        ("organism", "human"), ("profile", Dda.Key), ("worker_attempt", 1), ("assigned_utc", (utc ?? DateTime.UtcNow).ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'")),
+        ("search_worker_raws", new JsonObject { [$"{acc}.raw"] = 9 }));
+
+    private static async Task Until(Func<bool> condition, CancellationToken ct)
+    {
+        // A file read while the other side replaces it is refused on Windows: not yet.
+        bool Met() { try { return condition(); } catch (IOException) { return false; } }
+        while (!Met())
+        {
+            ct.ThrowIfCancellationRequested();
+            await Task.Delay(20, ct);
+        }
+    }
+
+    private static CancellationTokenSource Limit() => new(TimeSpan.FromSeconds(30));
+
+    [Test]
+    public async Task APassIsLeftToTheSearchWorkerWithItsFactsAndNoWalkHereTakesIt()
+    {
+        var b = Controller(window: 2);
+        // The second deposit stays here (its time ran out there once), so a search runs here while the first is away.
+        b.Runner.Record("PXD000902", (BatchRunner.SearchHereKey, "its assignment is older than 72 h"));
+        b.Runner.ProbeForTest = (e, ct) =>
+        {
+            b.Note($"probe {e.Accession}");
+            b.Runner.Record(e.Accession, ("probe_precursor_offsets_ppm", new JsonObject { ["r1"] = 4.2 }), ("enrichment_measured", "phospho"));
+            if (e.Accession == "PXD000903") b.Stop();   // STOP while the third is probed, with room left in the window
+            return Task.FromResult<Profile?>(Dda);
+        };
+        b.Runner.SearchForTest = async (e, p, ct) => { b.Note($"search {e.Accession}"); await Until(() => b.Has("fetch PXD000903"), ct); };
+        using var cts = Limit();
+
+        await b.Run(cts.Token, "PXD000901", "PXD000902", "PXD000903");
+
+        var facts = b.Share.ReadAssignmentFacts("PXD000901")!;
+        var row = b.Share.ReadAssignments().Single();
+        Assert.Multiple(() =>
+        {
+            Assert.That(b.Did, Is.EqualTo(new[] { "probe PXD000901", "probe PXD000902", "fetch PXD000902", "probe PXD000903", "fetch PXD000903", "search PXD000902" })
+                .Or.EqualTo(new[] { "probe PXD000901", "probe PXD000902", "fetch PXD000902", "search PXD000902", "probe PXD000903", "fetch PXD000903" })
+                .Or.EqualTo(new[] { "probe PXD000901", "probe PXD000902", "fetch PXD000902", "probe PXD000903", "search PXD000902", "fetch PXD000903" }),
+                "the first is probed once and never fetched, searched or downloaded ahead here; under STOP the third is not left to the worker");
+            Assert.That((row.Accession, row.Organism, row.Attempt, row.AssignedUtc), Is.EqualTo(("PXD000901", "human", 1,
+                b.Entry("PXD000901")["assigned_utc"]!.GetValue<string>())));
+            Assert.That(facts.Select(f => f.Key), Is.EquivalentTo(BatchRunner.SearchFactKeys.Append("profile")), "every fact the worker's search reads, a missing one said to be null");
+            Assert.That(facts["profile"]!.GetValue<string>(), Is.EqualTo("label-free-dda@1"));
+            Assert.That(facts["probe_precursor_offsets_ppm"]!["r1"]!.GetValue<double>(), Is.EqualTo(4.2));
+            Assert.That(facts["label_from_spectra"], Is.Null);
+            Assert.That(facts[BatchRunner.RouteClassesKey]!.AsArray().Select(c => c!.GetValue<string>()), Is.Not.Empty, "the enriched classes are worked out here");
+            Assert.That(b.Entry("PXD000901")["search_worker_raws"]!.ToJsonString(), Is.EqualTo("{\"r1.raw\":9,\"r2.raw\":11}"));
+            Assert.That(b.Log, Does.Contain("up to 2 whole search(es) at a time are left to the search worker").And.Contain("the search worker is alive")
+                .And.Contain("PXD000901 ASSIGNED to the search worker (attempt 1, label-free-dda@1)").And.Not.Contain("PXD000903 ASSIGNED"));
+        });
+    }
+
+    // A pass of the probe worker's goes on to the search worker as one probed here does; the attempt goes on from the probe's.
+    [Test]
+    public async Task TheProbeWorkersPassGoesToTheSearchWorkerAsTheQuestionSelectsIt()
+    {
+        const string acc = "PXD000905";
+        var b = Controller(question: $"[exceptions.{acc}]\nreason = \"rat, and the first run only\"\nspecies = \"rat\"\ninclude_files = \"^r1\"\n");
+        b.Share.WriteHeartbeat(new JsonObject());   // a heartbeat with no state is a heartbeat
+        b.Runner.Record(acc, ("status", BatchRunner.ProbedByWorkerStatus), ("probed_by", "WORKER"), ("worker_attempt", 1), ("profile", Dda.Key), ("title", "t"), ("organism", "human"));
+        // Something holds assigned.tsv at the assignment: the row is written at the next look.
+        Directory.CreateDirectory(b.Share.AssignmentsFile);
+        using var cts = Limit();
+        var run = b.Run(cts.Token, acc);
+        await Until(() => b.Log.Contains("whole-search assignments not written"), cts.Token);
+        Directory.Delete(b.Share.AssignmentsFile);
+        await Until(() => b.Share.ReadAssignments().Count == 1, cts.Token);
+        b.Stop();
+        await run;
+        var row = b.Share.ReadAssignments().Single();
+        Assert.Multiple(() =>
+        {
+            Assert.That(b.Did, Is.Empty, "nothing is probed, fetched or searched here");
+            Assert.That((row.Organism, row.Attempt), Is.EqualTo(("human", 2)), "the worker applies the question's species itself");
+            Assert.That(b.Entry(acc)["organism"]!.GetValue<string>(), Is.EqualTo("rat"));
+            Assert.That(b.Entry(acc)["probed_by"]!.GetValue<string>(), Is.EqualTo("WORKER"));
+            Assert.That(b.Entry(acc)["search_worker_raws"]!.ToJsonString(), Is.EqualTo("{\"r1.raw\":9}"), "only the files the question selects");
+        });
+    }
+
+    // Settled does not settle an assigned deposit, so each way the driver takes a deposit up is asked on its own.
+    [Test]
+    public void NoPickHereTakesADepositTheSearchWorkerHas()
+    {
+        var b = Controller();
+        const string acc = "PXD000911";
+        Assigned(b, acc);
+        b.Runner.Record(acc, ("n_listed", 1));
+        string spectra = Path.Combine(b.Dir, "runs", acc, "02_fetch", "spectra");
+        Directory.CreateDirectory(spectra);
+        TestSupport.WriteFile(spectra, "r1.raw", "every listed raw file is here");
+        var queue = new[] { new QueueEntry(acc, "t", "human") };
+        var none = new HashSet<string>();
+        b.Runner.RecoverInterruptedSearches(queue);
+        Assert.Multiple(() =>
+        {
+            Assert.That(b.Runner.DownloadedFirst(queue, none, none), Is.Null);
+            Assert.That(b.Runner.RequestedFirst(queue, none, none), Is.Null);
+            Assert.That(b.Runner.WorkerPassFirst(queue, none, none), Is.Null);
+            Assert.That(b.Runner.CatchUpCandidate(queue, none, none), Is.Null);
+            Assert.That(b.Runner.UpcomingProbes(queue, none), Is.Empty, "nor is the probe worker asked to probe it");
+            Assert.That(b.Runner.Retriable(acc), Is.False);
+            Assert.That(b.Entry(acc)["status"]!.GetValue<string>(), Is.EqualTo(BatchRunner.SearchAssignedStatus), "nor is it recovered as a search cut off here");
+        });
+    }
+
+    [Test]
+    public async Task ADepositIsTakenBackWhenTheWorkerGoesQuietAndSearchedHereWithNoSecondProbe()
+    {
+        var b = Controller();
+        using var cts = Limit();
+        var run = b.Run(cts.Token, "PXD000921");
+        await Until(() => b.Share.ReadAssignments().Count == 1 && b.Log.Contains("waiting on the search worker for 1 deposit(s) (PXD000921)"), cts.Token);
+        b.Share.WriteHeartbeat(new JsonObject { ["state"] = "stopped: STOP" });
+        await run;
+        Assert.Multiple(() =>
+        {
+            Assert.That(b.Did, Is.EqualTo(new[] { "probe PXD000921", "fetch PXD000921", "search PXD000921" }));
+            Assert.That(b.Share.ReadAssignments(), Is.Empty, "the worker must not take it up again");
+            Assert.That(b.Entry("PXD000921")[BatchRunner.SearchHereKey], Is.Null, "a quiet worker may be given it again");
+            Assert.That(b.Log, Does.Contain("PXD000921 taken back from the search worker (the search worker is quiet)")
+                .And.Contain("PXD000921 taken next: it passed its probe here").And.Contain("every full search runs here until it is back"));
+        });
+    }
+
+    [Test]
+    public async Task AnAssignmentOlderThanItsLimitIsTakenBackAndNotGivenAgain()
+    {
+        var b = Controller(window: 2);
+        Assigned(b, "PXD000931", DateTime.UtcNow.AddHours(-73));
+        Assigned(b, "PXD000932", DateTime.UtcNow.AddHours(-71));
+        using var cts = Limit();
+        var run = b.Run(cts.Token, "PXD000931", "PXD000932");
+        await Until(() => b.Has("search PXD000931"), cts.Token);
+        b.Stop();
+        await run;
+        Assert.Multiple(() =>
+        {
+            Assert.That(b.Did, Is.EqualTo(new[] { "fetch PXD000931", "search PXD000931" }), "the worker keeps the one still in time");
+            Assert.That(b.Share.ReadAssignments().Select(a => a.Accession), Is.EqualTo(new[] { "PXD000932" }));
+            Assert.That(b.Entry("PXD000931")[BatchRunner.SearchHereKey]!.GetValue<string>(), Does.Contain("older than 72 h"));
+        });
+    }
+
+    // search_window = 0, or no [workers] at all, after a driver that did assign: nothing may stay stranded.
+    [TestCase("[workers]\nshare = '{0}'\ngap = 99\n")]
+    [TestCase("")]
+    public async Task TurnedOffWhatWasAssignedComesBackAndNothingMoreIsAssigned(string workers)
+    {
+        string elsewhere = Path.Combine(TestSupport.TempDir(), "share");
+        var b = Controller(workers: string.Format(workers, elsewhere));
+        Assigned(b, "PXD000941");
+        using var cts = Limit();
+        await b.Run(cts.Token, "PXD000941", "PXD000942");
+        Assert.Multiple(() =>
+        {
+            Assert.That(b.Did, Does.Contain("search PXD000941").And.Contain("search PXD000942").And.Not.Contain("probe PXD000941"));
+            Assert.That(b.Log, Does.Contain("PXD000941 taken back from the search worker (this machine's file assigns no whole searches)").And.Not.Contain("ASSIGNED"));
+        });
+    }
+
+    [Test]
+    public async Task WithNoSearchWindowTheDriverWritesNothingForASearchWorker()
+    {
+        var b = Controller(window: 0);
+        using var cts = Limit();
+        await b.Run(cts.Token, "PXD000951");
+        Assert.That(b.Did, Is.EqualTo(new[] { "probe PXD000951", "fetch PXD000951", "search PXD000951" }));
+        Assert.That(Directory.Exists(b.Share.SearchDir), Is.False);
+        Assert.That(b.Log, Does.Contain("every full search runs here").And.Not.Contain("search worker"));
+    }
+
+    [TestCase("dia", "")]
+    [TestCase("downloaded", "")]
+    [TestCase("quiet", "")]
+    [TestCase("release", "the share's release or question is not this driver's")]
+    [TestCase("no release", "the share's release or question is not this driver's")]
+    [TestCase("question", "the share's release or question is not this driver's")]
+    [TestCase("unreadable", "PXD000961 not left to the search worker (ConfigException")]
+    public async Task APassTheSearchWorkerCannotTakeIsSearchedHere(string why, string logged)
+    {
+        var b = Controller(alive: why != "quiet", release: why == "release" ? "0.0.1+another" : null);
+        if (why == "no release") File.Delete(b.Share.CurrentFile);
+        // Published by this driver at its start, then by another before the probe ended.
+        if (why == "question") b.Runner.ProbeForTest = (e, ct) =>
+        {
+            File.AppendAllText(Path.Combine(b.Share.QuestionDir, Sha256Sums.FileName), $"{new string('0', 64)}  designs/new.tsv\n");
+            return Task.FromResult<Profile?>(Dda);
+        };
+        if (why == "unreadable") File.WriteAllText(b.Share.CurrentFile, "generation = 1\n");
+        if (why == "dia") b.Runner.ProbeForTest = (e, ct) => Task.FromResult<Profile?>(Profiles["dia@1"]);
+        if (why == "downloaded")
+        {
+            // The probe read r1; r2 came with an earlier whole fetch.
+            string run = Path.Combine(b.Dir, "runs", "PXD000961"), spectra = Path.Combine(run, "02_fetch", "spectra");
+            Directory.CreateDirectory(spectra);
+            Directory.CreateDirectory(Path.Combine(run, "02b_qc_probe"));
+            TestSupport.WriteFile(spectra, "r1.raw", "raw");
+            TestSupport.WriteFile(spectra, "r2.raw", "raw");
+            TestSupport.WriteFile(Path.Combine(run, "02b_qc_probe"), "qc_report.json", "{\"r1.raw\": {}}");
+        }
+        using var cts = Limit();
+        await b.Run(cts.Token, "PXD000961");
+        Assert.That(b.Did, Does.Contain("fetch PXD000961").And.Contain("search PXD000961"));
+        Assert.That(b.Share.ReadAssignments(), Is.Empty);
+        Assert.That(b.Log, Does.Not.Contain("ASSIGNED").And.Contain(logged));
+    }
+
+    // PXD042302 (PXD042301 deposited again) was screened seconds after PXD042301's search started. One that is searched on the
+    // other machine has only its probe's files here, so it is compared by the listing it was assigned with.
+    [Test]
+    public async Task ACopyOfADepositTheSearchWorkerHasIsScreenedOut()
+    {
+        var b = Controller();
+        b.Runner.Record("PXD000972", ("status", BatchRunner.ProbedByWorkerStatus), ("probed_by", "WORKER"), ("profile", Dda.Key), ("title", "t"), ("organism", "human"));
+        Assigned(b, "PXD000971");
+        b.Runner.Record("PXD000971", ("search_worker_raws", new JsonObject { ["r1.raw"] = 9, ["r2.raw"] = 11 }));
+        using var cts = Limit();
+        var run = b.Run(cts.Token, "PXD000971", "PXD000972");
+        await Until(() => b.Runner.Settled("PXD000972").Length > 0, cts.Token);
+        b.Stop();
+        await run;
+        Assert.That(b.Entry("PXD000972")["duplicate_of"]!.GetValue<string>(), Is.EqualTo("PXD000971"));
+        Assert.That(b.Log, Does.Contain("PXD000972 SCREENED OUT (excluded_duplicate): all 2 raw files (name and size) are in PXD000971, being searched now"));
+    }
+}

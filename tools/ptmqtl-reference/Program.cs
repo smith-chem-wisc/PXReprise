@@ -1,5 +1,5 @@
-// G37, G62, G64: the ptmqtl.* reference case, v4. Builds a small synthetic catalog slice (inputs/), then applies
-// design/DEFINITIONS.md (DEF-PTM-PAIR v3, DEF-SITE-TRAIT v3) using mzLib calls only, and writes the rows the engine must
+// G37, G62, G64: the ptmqtl.* reference case, v6. Builds a small synthetic catalog slice (inputs/), then applies
+// design/DEFINITIONS.md (DEF-PTM-PAIR v4, DEF-SITE-TRAIT v3) using mzLib calls only, and writes the rows the engine must
 // reproduce (expected/). Every rule the definitions state is exercised once:
 //   S2 categories in (Common Biological, UniProt, Trypsin Digested) and out (Common Variable, the exclusion list,
 //      AspN Digested on D); S3 an enriched deposit gives P rows only; S4 two fractions combined, two injections kept;
@@ -13,12 +13,18 @@
 //     with its runs' depth.
 //   - D78's depth null (D83) runs on each deposit's type A and labels it; a labelled deposit's type A rows, and a pooled
 //     row with one behind it, carry the depth_like flag. expected/depth_null.tsv holds the null's counts.
-// v4 adds DEF-SITE-TRAIT v3 (D37, D90): the site-trait fit reads the cells as type A does, as counts (Sampling) with
-// each sample's depth, and a sample with no depth is left out; sex is a categorical covariate. D1 and D4 are fitted.
+// v5 adds the fewest spectra a modification must be seen in (D96):
+//   - P5 S23 is seen modified in 2 spectra of D1, so it is in none of D1's type A pairs, and in 3 of D2, so it is in D2's.
+//   - P6 S33 is seen modified in 3 spectra of D1, so it is in D1's. Every other cell seen modified holds 2 spectra.
+// v6 is v5 with v4's DEF-SITE-TRAIT v3 (D37, D90; v4 was never merged): the site-trait fit reads the cells as type A does,
+// D96 included, as counts (Sampling) with each sample's depth, and a sample with no depth is left out; sex is a categorical
+// covariate. D1 and D4 are fitted.
 //   - D4 is a 1.1.13 whole proteome of 12 animals built for the fit. A1-A4 were injected twice, A5-A12 once, and age
-//     and sex are crossed. Ten phospho sites give the detection link its 100 cells; three rise with age, and one-form
-//     runs of every kind occur. Site 8 is never seen in a second injection, so no animal holds two of its runs (D88);
-//     site 9 is seen only modified there, so no animal is measured twice (D87).
+//     and sex are crossed. Thirteen phospho sites give the detection link its 100 cells; three rise with age, and one-form
+//     runs of every kind occur. Site 9 is seen only modified in a second injection, so no animal is measured twice (D87).
+//   - Sites 8 and 10-12 are never seen in a second injection, so no animal holds two of their runs: they are fitted without
+//     the replicate term (D88), each site's run-to-run variance moderated by the prior their spreads give (D94, which needs
+//     three such sites). Site 12 is measured in three runs, which leave no spread of its own, so it borrows the prior's.
 // Reference cases v1 and v2 were built by this program in ptmQtl, at 1ff86a2; v3 by this program at 8fc5ae8.
 // usage: dotnet run -c Release --project tools/ptmqtl-reference -- <out_dir>
 // (moved here from ptmQtl's tools/ReferenceCase, 2026-11-23)
@@ -30,7 +36,7 @@ string outDir = args[0];
 Directory.CreateDirectory(Path.Combine(outDir, "inputs"));
 Directory.CreateDirectory(Path.Combine(outDir, "expected"));
 string F(double v) => double.IsNaN(v) ? "" : v.ToString("R", inv);
-const string PairDefinition = "ptmQtl:DEF-PTM-PAIR v3", TraitDefinition = "ptmQtl:DEF-SITE-TRAIT v3";
+const string PairDefinition = "ptmQtl:DEF-PTM-PAIR v4", TraitDefinition = "ptmQtl:DEF-SITE-TRAIT v3";
 
 const string Ph = "Common Biological:Phosphorylation on S", GG = "Trypsin Digested:GG (Ubiquitination Site) on K",
     PhU = "UniProt:Phosphoserine on S", Ac = "UniProt:N-acetylalanine on A", Formyl = "Common Biological:Formylation on K",
@@ -115,27 +121,41 @@ foreach (var (ds, run, _, _, _) in runs.Where(r => r.ds != "D4"))
     if (!p3Ceiling) Add("AGVKR", "P3", 2, .5 * T * (1 - d), 'M');
     Add($"AD[{Sumo}]K", "P4", 7, .05 * T);                              // S2: AspN Digested on D, refused (mzLib #1431)
     Add("ADK", "P4", 7, .95 * T);
+    bool p5 = run is "S2" or "S9" or "R2" or "R6" or "R10", p6 = run is "S2" or "S6" or "S10";   // D96: one spectrum each
+    if (ds is "D1" or "D2")
+    {
+        if (p5) Add($"GGS[{Ph}]AAK", "P5", 21, .10 * T);
+        Add("GGSAAK", "P5", 21, (p5 ? .90 : 1) * T);
+    }
+    if (ds == "D1")
+    {
+        if (p6) Add($"TTS[{Ph}]VVK", "P6", 31, .10 * T);
+        Add("TTSVVK", "P6", 31, (p6 ? .90 : 1) * T);
+    }
 }
-// D4's ten sites, one peptide each (LGS<x>R, the S at position start + 2), two per protein R1-R5. Log odds per animal and
-// run: the site's level, an age slope (sites 0-2), a sex shift, the animal's own offset and run noise. One-form runs: a
+// D4's thirteen sites, one peptide each (LGS<x>R, the S at position start + 2), two per protein R1-R7. Log odds per animal
+// and run: the site's level, an age slope (sites 0-2), a sex shift, the animal's own offset and run noise. One-form runs: a
 // ceiling (unmodified form absent), a covered zero (modified absent), a floor (modified identified without intensity), a
-// count-only cell (neither quantified).
+// count-only cell (neither quantified). Sites 0-9 are v4's, drawn as there; v6 adds 10-12 from draws of their own.
 var d4Rng = new Random(20261125);
 var d4Animal = Enumerable.Range(0, 13).Select(_ => Enumerable.Range(0, 10).Select(_ => d4Rng.NextDouble() - .5).ToArray()).ToArray();
-string[] d4Tails = ["A", "D", "E", "F", "G", "H", "I", "L", "N", "Q"];
+var d4Rng6 = new Random(20261221);
+var d4Animal6 = Enumerable.Range(0, 13).Select(_ => Enumerable.Range(0, 3).Select(_ => d4Rng6.NextDouble() - .5).ToArray()).ToArray();
+string[] d4Tails = ["A", "D", "E", "F", "G", "H", "I", "L", "N", "Q", "T", "V", "W"];
 for (int r = 0; r < d4Runs.Count; r++)
 {
     var (run, k, second) = d4Runs[r];
-    for (int i = 0; i < 10; i++)
+    for (int i = 0; i < d4Tails.Length; i++)
     {
-        double logit = -1.2 + .25 * i + (i < 3 ? .9 : .05) * (ages[k % 3] - 12) / 12 + (sexOf[run] == "M" ? .3 : 0) + .6 * d4Animal[k][i]
-            + .3 * (d4Rng.NextDouble() - .5);
+        double logit = -1.2 + .25 * (i % 10) + (i < 3 ? .9 : .05) * (ages[k % 3] - 12) / 12 + (sexOf[run] == "M" ? .3 : 0)
+            + .6 * (i < 10 ? d4Animal[k][i] : d4Animal6[k][i - 10]) + .3 * ((i < 10 ? d4Rng : d4Rng6).NextDouble() - .5);
         double f = 1 / (1 + Math.Exp(-logit));
-        if (i == 8 && second) continue;                                                 // D88: never in a second injection
-        bool ceiling = (i == 9 && second) || ((r + i) % 7 == 3 && f > .5);             // D87: site 9 only modified there
-        bool coveredZero = !ceiling && (r + 2 * i) % 9 == 4 && f < .5;
-        bool floor = !ceiling && !coveredZero && (3 * r + i) % 11 == 5;
-        bool countOnly = !ceiling && !coveredZero && !floor && (r + 5 * i) % 13 == 6;
+        if (i is 8 or > 9 && second) continue;                                          // D88: never in a second injection
+        bool few = i == 12;                                                             // D94: measured in A5, A6 and A7 only
+        bool ceiling = (i == 9 && second) || (!few && (r + i) % 7 == 3 && f > .5);     // D87: site 9 only modified there
+        bool coveredZero = !few && !ceiling && (r + 2 * i) % 9 == 4 && f < .5;
+        bool floor = few ? k is not (5 or 6 or 7) : !ceiling && !coveredZero && (3 * r + i) % 11 == 5;
+        bool countOnly = !few && !ceiling && !coveredZero && !floor && (r + 5 * i) % 13 == 6;
         string prot = $"R{i / 2 + 1}", tail = d4Tails[i];
         int start = 10 + 20 * (i % 2);
         void Add4(string full, double intensity) =>
@@ -152,6 +172,7 @@ static double Sig4(double v) => v == 0 ? 0 : Math.Round(v, 3 - (int)Math.Floor(M
 string Idm(string mod) => mod[(mod.IndexOf(':') + 1)..];
 bool WritesCoveredZero(string ds) => Version.Parse(release[ds]) >= new Version(1, 1, 13);
 string State(OccupancyState s) => s switch { OccupancyState.CountOnly => "count_only", OccupancyState.NotDetected => "covered_zero", _ => s.ToString().ToLowerInvariant() };
+long ModifiedPsms(SiteRunOccupancy c) => c.State == OccupancyState.NotDetected ? 0 : c.Site.ProteinAccession is "P5" or "P6" ? 1 : 2;
 var stored = new List<(string ds, SiteRunOccupancy cell)>();
 foreach (var g in obs.GroupBy(x => x.ds))
     foreach (var c in SiteOccupancyCalculator.Calculate(g.Select(x => x.o)))
@@ -159,9 +180,9 @@ foreach (var g in obs.GroupBy(x => x.ds))
             stored.Add((g.Key, c));
 using (var w = new StreamWriter(Path.Combine(outDir, "inputs", "occupancy.tsv")))
 {
-    w.WriteLine("dataset\trun\tprotein\tposition\tresidue\tsite_type\tmodification\tstate\tfraction\tintensity_modified\tintensity_total\tunmodified_quantified");
+    w.WriteLine("dataset\trun\tprotein\tposition\tresidue\tsite_type\tmodification\tstate\tfraction\tintensity_modified\tintensity_total\tunmodified_quantified\tn_modified_psms");
     foreach (var (ds, c) in stored)
-        w.WriteLine($"{ds}\t{c.Run}\t{c.Site.ProteinAccession}\t{c.Site.Position}\t{c.Site.Residue}\t{(c.Site.ProteinAccession == "P3" && c.Site.Position == 2 ? "protein_n_term" : "residue")}\t{Idm(c.Site.Modification)}\t{State(c.State)}\t{F(Math.Round(c.Fraction, 4))}\t{F(Sig4(c.ModifiedIntensity))}\t{F(Sig4(c.CoveringIntensity))}\t{c.UnmodifiedQuantified}");
+        w.WriteLine($"{ds}\t{c.Run}\t{c.Site.ProteinAccession}\t{c.Site.Position}\t{c.Site.Residue}\t{(c.Site.ProteinAccession == "P3" && c.Site.Position == 2 ? "protein_n_term" : "residue")}\t{Idm(c.Site.Modification)}\t{State(c.State)}\t{F(Math.Round(c.Fraction, 4))}\t{F(Sig4(c.ModifiedIntensity))}\t{F(Sig4(c.CoveringIntensity))}\t{c.UnmodifiedQuantified}\t{ModifiedPsms(c)}");
 }
 using (var w = new StreamWriter(Path.Combine(outDir, "inputs", "observations.tsv")))
 {
@@ -225,16 +246,17 @@ var readBack = File.ReadLines(Path.Combine(outDir, "inputs", "occupancy.tsv")).S
         "covered_zero" => OccupancyState.NotDetected, var other => throw new InvalidDataException(other) };
     var site = new ModificationSite(f[2], int.Parse(f[3], inv), f[4][0], $"{categoryOf[f[6]]}:{f[6]}");
     double D(string v) => v.Length == 0 ? double.NaN : double.Parse(v, inv);
-    return (ds: f[0], covered: f[7] == "covered_zero", cell: new SiteRunOccupancy(site, f[1], state, D(f[9]), D(f[10]), bool.Parse(f[11]))
+    return (ds: f[0], covered: f[7] == "covered_zero", psms: long.Parse(f[12], inv), cell: new SiteRunOccupancy(site, f[1], state, D(f[9]), D(f[10]), bool.Parse(f[11]))
         { ReportedFraction = state == OccupancyState.Quantified ? D(f[8]) : null });
 }).Where(x => Biological(x.cell.Site.Modification)).ToList();
 
-// Type A's cells (v3, S1), which the site-trait fit reads too (v4): the stored ones, a stored covered-zero a bound; up to 1.1.12 the engine's covered-zeros where
-// nothing is stored; every count-only cell with the engine's peptidoform counts. Matched on accession, position and
-// IdWithMotif. Per run, before S4 combines fractions.
+// Type A's cells, which the site-trait fit reads too. D96: a site seen modified in fewer than 3 of the deposit's spectra is
+// left out. Then (v3, S1): the stored ones, a stored covered-zero a bound; up to 1.1.12 the engine's covered-zeros where
+// nothing is stored; every cell with the engine's peptidoform counts (type A reads them on count-only cells only). Matched
+// on accession, position and IdWithMotif. Per run, before S4 combines fractions.
 List<SiteRunOccupancy> TypeACells(string ds)
 {
-    var cells = readBack.Where(x => x.ds == ds).Select(x => x.cell).ToList();
+    var cells = readBack.Where(x => x.ds == ds).GroupBy(x => x.cell.Site).Where(g => g.Sum(x => x.psms) >= 3).SelectMany(g => g).Select(x => x.cell).ToList();
     var siteOf = cells.Select(c => c.Site).Distinct().ToDictionary(s => (s.ProteinAccession, s.Position, Idm(s.Modification)));
     var storedAt = cells.Select(c => (c.Site, c.Run)).ToHashSet();
     var every = new Dictionary<(ModificationSite, string), (int Covering, int Modified)>();       // v4: every cell's counts, for the site-trait fit
@@ -343,7 +365,7 @@ foreach (var ds in runs.Select(r => r.ds).Distinct())
                     "log2_odds_occupancy", ds, "", "", "", F(e.Effect), F(e.StandardError), F(e.PValue), F(e.PValue), F(e.Q),
                     "site_trait.intensity", e.Runs, false, fitted, "biological", "1", TraitDefinition,
                     e.Status, F(e.DegreesOfFreedom), e.Replicates, F(e.MedianFraction), F(e.ReplicateVariance), F(e.ResidualVariance),
-                    string.Join(";", terms), string.Join(";", e.CovariateEffects.Select(F)), e.ResidualVarianceBorrowed, e.CountedRuns));
+                    string.Join(";", terms), string.Join(";", e.CovariateEffects.Select(F)), e.ResidualVarianceBorrowed, e.CountedRuns, e.ReplicateTerm));
             }
         }
     }
@@ -370,7 +392,7 @@ File.WriteAllLines(Path.Combine(outDir, "expected", "ptm_pairs.tsv"),
     new[] { "result_type\tscope\tfeature_key_a\tfeature_key_b\tprotein_accessions_a\tprotein_accessions_b\tsame_protein\tflags\tclass_pair\ttrait_id\tstratum\tsign\tstatistic\tvalue\tn\tp\tq\tfdr_family\tfeature_type\tdatasets\tn_datasets\tn_datasets_agreeing\tdefinition_id" }
     .Concat(pairRows));
 File.WriteAllLines(Path.Combine(outDir, "expected", "trait_effects.tsv"),
-    new[] { "feature_type\tfeature_key\tfeature_key_unimod\tprotein_accessions\ttrait_id\tresponse\tscope\tbeta_detect\tse_detect\tp_detect\tbeta_int\tse_int\tp_int\tp_combined\tq\tfdr_family\tn_detected\testimable_detect\testimable_int\tmod_class\tambiguity_level\tdefinition_id\tstatus\tdf\treplicates\tmedian_fraction\treplicate_variance\tresidual_variance\tcovariates\tcovariate_effects\tresidual_variance_borrowed\tcounted_runs" }
+    new[] { "feature_type\tfeature_key\tfeature_key_unimod\tprotein_accessions\ttrait_id\tresponse\tscope\tbeta_detect\tse_detect\tp_detect\tbeta_int\tse_int\tp_int\tp_combined\tq\tfdr_family\tn_detected\testimable_detect\testimable_int\tmod_class\tambiguity_level\tdefinition_id\tstatus\tdf\treplicates\tmedian_fraction\treplicate_variance\tresidual_variance\tcovariates\tcovariate_effects\tresidual_variance_borrowed\tcounted_runs\treplicate_term" }
     .Concat(traitRows));
 File.WriteAllLines(Path.Combine(outDir, "expected", "depth_null.tsv"),
     new[] { "dataset\treal_calls\tnull_calls\tshare\tdepth_like" }.Concat(nullRows));

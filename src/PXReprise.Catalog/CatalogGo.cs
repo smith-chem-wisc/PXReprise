@@ -41,12 +41,14 @@ public sealed record GoSearchInputs(string? ProteinGroupsPath, string? ProteinGr
 /// (dataRepo 028), every entry a member takes is in the search's databases, every term of the database tables is in the
 /// release's term table, one go.obo for every artefact (GO-D9), and each artefact's rows are all there.</item>
 /// </list>
-/// <para><b>The group rows are a join, so <c>go:DEF-GROUP-GO-ANNOTATION v1</c> keeps its id</b> (go's DEFINITIONS.md,
-/// "Computing v1 rows from the stored tables"; mzLib's <c>TestGoPerDatabaseTables.JoinView</c>, ported to SQL): each
+/// <para><b>The group rows are a join, so <c>go:DEF-GROUP-GO-ANNOTATION</c> keeps its id</b> (v2 from mzLib 1.0.598, go
+/// 021; go's DEFINITIONS.md, "Computing rows from the stored tables"; mzLib's <c>TestGoPerDatabaseTables.JoinView</c>,
+/// ported to SQL): each
 /// member to its resolution, the entry it takes to its direct terms, each direct term through the closure. The three core
 /// tables go's per-bundle artefacts used to fill, <c>protein_localizations</c>, <c>organelle_term_categories</c> and
 /// <c>annotation_sources</c>, keep their columns and their rows and are derived here (kind <c>derived</c>). go's fixture
-/// <c>go-view-v1-a83d1c63</c> is reproduced row for row (<c>GoCatalogTests</c>).</para>
+/// <c>go-view-v2-aad4426b</c> is reproduced row for row, its database whole and split into two files
+/// (<c>GoCatalogTests</c>).</para>
 /// <para><b>Per file, not per search's set of files, and still exact.</b> <c>GoAccessionAnnotation</c> gives a UniProt
 /// isoform with no GO of its own its entry's terms (D37) only from the proteins it is given, so a file holding isoforms
 /// alone gives them term-less rows when the entry is in another file. <c>MemberResolver</c> does not carry that case: a

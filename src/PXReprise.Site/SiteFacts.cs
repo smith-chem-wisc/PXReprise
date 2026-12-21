@@ -222,7 +222,9 @@ public static partial class SiteGenerator
                 "GROUP BY dataset_id, modification_name " +
                 "ORDER BY dataset_id, n_sites DESC, modification_name");
             metrics = Rows(con,
-                "SELECT dataset_id, name, value, definition_id FROM metrics WHERE scope = 'dataset' " +
+                "SELECT dataset_id, name, value, definition_id" +
+                (Columns(con, "metrics").Contains("definition_version") ? ", definition_version" : "") +
+                " FROM metrics WHERE scope = 'dataset' " +
                 "AND name IN ('id_rate', 'contamination_psm_share')");
             merit = FiguresOfMerit(con, PyText.Str(meta["schema_version"]));
             proteins = ProteinEvidence(con);
@@ -275,7 +277,12 @@ public static partial class SiteGenerator
                 .ToList();
             var dsMetrics = new Dict();
             foreach (var m in metrics.Where(m => Equals(m["dataset_id"], ds)))
-                dsMetrics[PyText.Str(m["name"])] = new Dict { ["value"] = m["value"], ["definition_id"] = m["definition_id"] };
+            {
+                var metric = new Dict { ["value"] = m["value"], ["definition_id"] = m["definition_id"] };
+                // v1 goes unsaid, so a page that shows only v1 numbers is the page it was.
+                if (Get(m, "definition_version") is string version and not "v1") metric["definition_version"] = version;
+                dsMetrics[PyText.Str(m["name"])] = metric;
+            }
             d["metrics"] = dsMetrics;
             datasets.Add(d);
         }

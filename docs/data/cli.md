@@ -22,6 +22,7 @@ New here? Start with [getting-started.md](getting-started.md), which runs the ma
 | [`catalog`](#datarepo-catalog) | summarise a built catalog |
 | [`push`](#datarepo-push) | copy bundles from this machine's store to a shared one (a folder or S3), each written once |
 | [`pull`](#datarepo-pull) | copy bundles from a shared store (a folder or S3) to this machine's store |
+| [`prune`](#datarepo-prune) | list what a store holds that no catalog needs, and with --delete, delete it |
 | [`query`](#datarepo-query) | run one read-only SQL query against a catalog |
 | [`mcp`](#datarepo-mcp) | serve one catalog to an agent over stdio (MCP) |
 
@@ -150,7 +151,7 @@ options:
 Run a released engine on stored data (the instance operator's step).
 
 ```text
-usage: datarepo run [-h] --store STORE [--input ROLE=PATH] [--bundle PXD=ID] [--latest] engine [accession ...]
+usage: datarepo run [-h] --store STORE [--input ROLE=PATH] [--bundle PXD=ID] [--latest] [--replace] engine [accession ...]
 
 run a released engine on stored data (the instance operator's step)
 
@@ -164,6 +165,7 @@ options:
   --input ROLE=PATH      an input file by role; repeatable
   --bundle PXD=ID        pin a dataset to one bundle id (repeatable)
   --latest               take each dataset's newest bundle
+  --replace              differential.register: serve this stage in place of any the bundle already has, which stays in the store
 ```
 
 A development build (version `0.0.0-dev`, or no recorded commit) is refused: see [operating.md](operating.md#1-install-one-released-version).
@@ -210,7 +212,7 @@ options:
   --store STORE          where bundles live; default is the manifest's store
   --out OUT              catalog to write: a <name>.duckdb file, or a catalog folder (see build); default is <store>/../catalog.duckdb
   --keep N               with a folder --out, keep the newest N catalog files
-  --study-latest LAYER   load a study layer's newest delivery; repeatable. None is loaded unless named
+  --study-latest LAYER   load a study layer's newest delivery of the version this build carries; repeatable. None is loaded unless named
   --title TITLE          the site's name; default from the catalog's instance
   --base-url BASE_URL    where the site will be served, for absolute links and the sitemap
   --data-url DATA_URL    where the bundle store is served; enables downloads and croissant.json
@@ -241,7 +243,7 @@ options:
   --bundle PXD=ID        pin a dataset to one bundle id; repeatable
   --latest               when a dataset has several bundles, take the newest instead of refusing
   --study LAYER=ID       load a study layer's delivery, pinned to one bundle id; repeatable
-  --study-latest LAYER   load a study layer's newest delivery; repeatable, refused with --release
+  --study-latest LAYER   load a study layer's newest delivery of the version this build carries; repeatable, refused with --release
   --release RELEASE      release version this catalog is for; requires every dataset pinned with --bundle
   --overwrite            rebuild a catalog that is current
   -v, --verbose          list every check that ran
@@ -332,6 +334,26 @@ options:
   --store STORE          this machine's store, where the bundles are written (required)
   --dry-run              list what would be copied, and check each bundle has its tables, without writing
   --verbose              name every file written
+```
+
+## Free space: what a store no longer needs
+
+See [operating.md](operating.md#freeing-space-in-the-store).
+
+### `datarepo prune`
+
+List what a store holds that no catalog needs, and with --delete, delete it.
+
+```text
+usage: datarepo prune [-h] --store STORE --catalogs FOLDER [--delete]
+
+list what a store holds that no catalog needs, and with --delete, delete it
+
+options:
+  -h, --help             show this help message and exit
+  --store STORE          the store to prune (required)
+  --catalogs FOLDER      a catalog folder that serves the store; whatever any catalog in it reads is kept; repeat it for each such folder (required) (repeatable)
+  --delete               delete what is listed; without this, nothing is changed
 ```
 
 ## Ask: read a catalog

@@ -228,7 +228,8 @@ The uses are a fixed list: `protein_statistics`, `quantitation`, `age_analysis`,
 `occupancy` and `cysteine`. Loading the manifest refuses any other key, and a use with no reason,
 because a misspelt key would sit where no filter on the real one finds it. The dataset stays in every
 table. The next `build` writes the restrictions to `dataset_restrictions` and onto the dataset's
-`dataset_overview.restrictions`, and moves the catalog id, with no re-ingest. `datarepo manifest` lists
+`dataset_overview.restrictions`, and moves the catalog id, with no re-ingest. An agent whose query reads the numbers a use
+bears on is told of it in the answer, reason included, so write the reason for that reader. `datarepo manifest` lists
 them as `restricted <use>: <reason>`.
 
 A **DIA** dataset can be stored without its protein groups (unreleased). MetaMorpheus writes `AllDiaProteinGroups.tsv` for
@@ -356,8 +357,9 @@ and any dataset the census does not include, in `catalog_checks` (kind `census`)
     stage, so it outlives a superseded run folder. `build` serves it in seven `differential_*` tables
     ([build.md](build.md#the-differential-layer)). One stage per bundle: a stage re-run over the same search is refused
     at registration, and the refusal names the artefact already registered and its stage folder. To serve the new one,
-    move the old artefact out of `<store>/_engine/differential.register/` first. `build` also refuses two that it finds,
-    such as one copied in by hand. No re-ingest is ever
+    add `--replace`. The old artefact stays in `<store>/_engine/differential.register/`, no build serves it, and moving
+    the new one out brings it back. A datarepo from before `--replace` (1.1.0 or earlier) refuses to build a store
+    where a stage was replaced. `build` also refuses two that it finds, such as one copied in by hand. No re-ingest is ever
     needed: a re-ingest that writes a new bundle needs the stage registered again for it. For example:
 
     ```bash
@@ -394,7 +396,7 @@ and the site comes out byte-identical. Every flag is in [cli.md](cli.md#datarepo
 | `--purpose TEXT` | state the question your instance serves. It is shown in the tagline, the overview, `llms.txt` and the structured data. Without it no page claims a purpose |
 | `--about FILE` | give the front page a Markdown overview of your project |
 | `--keyword WORD` | add a schema.org keyword to every dataset page (repeatable) |
-| `--study-latest LAYER` | load that study layer's newest delivery. Study results are never loaded unless you name them |
+| `--study-latest LAYER` | load that study layer's newest delivery, of the layer version this datarepo carries. Study results are never loaded unless you name them |
 | `--base-url URL` | set where the site will be served. Enables the sitemap and absolute links |
 | `--data-url URL` | set where the bundle store is served. Enables download links and `croissant.json` |
 | `--notice TEXT` | put a banner on every page, e.g. "preview: data will be regenerated" |
@@ -427,6 +429,36 @@ datarepo mcp --catalog /data/repo/catalog.duckdb --install
 A running MCP server keeps the catalog it opened. After a rebuild it serves the **previous** one
 until it is reconnected, and every answer's provenance then carries `catalog_file_changed`. In Claude
 Code, run `/mcp`, select the server, and reconnect.
+
+## Freeing space in the store
+
+A re-ingest writes a new bundle beside the old one, so a store grows. `prune` lists what no catalog needs any more:
+
+```bash
+datarepo prune --store /data/repo/store --catalogs /data/repo/catalogs            # list it; nothing changes
+datarepo prune --store /data/repo/store --catalogs /data/repo/catalogs --delete   # delete it
+```
+
+**It deletes two things:**
+- **a bundle that a newer one of its dataset replaced,** when a catalog reads the newer one;
+- **the runs of an engine that no build serves any more** (today `go.annotate_groups`).
+
+**It keeps everything else:**
+- whatever any catalog file in the folders you name reads, not only the current one. Name every catalog folder that serves the
+  store, repeating `--catalogs`: **a catalog that you don't name is not protected**;
+- a bundle newer than any that a catalog reads, such as one ingested since the last publish;
+- every bundle of a dataset that no catalog reads, so that including it again needs no re-ingest;
+- every other engine's runs, and every study delivery.
+
+**Deleting can't be undone.** An old bundle can be written again only while its search output is still there. Each deleted
+folder's `bundle.json` or `run.json` stays in `<store>/_pruned/<time>/`, beside `pruned.tsv`, the list of what went.
+
+**Run it when no ingest or build is running.** It refuses while a catalog is being built in a folder you named, and on Windows it
+leaves any folder with an open file. It cannot see an ingest. It exits `1` if it left anything that should have gone, and says
+why.
+
+**A file with a hard link somewhere else** frees no space until its last copy goes, so a disk can gain less than the total
+shown.
 
 ## When a dataRepo upgrade needs a re-ingest
 

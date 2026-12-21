@@ -37,6 +37,10 @@ public sealed record ArtefactRef(string Path, IReadOnlyDictionary<string, object
 
     public IReadOnlyDictionary<string, long> RowCounts => CatalogBuilder.StrMap(SourcesPy.Get(Record, "tables"), CatalogBuilder.PyInt);
 
+    /// <summary>The artefacts its registration replaced, by id (<c>differential.register --replace</c>); none for any other.</summary>
+    public IReadOnlyList<string> Replaces =>
+        (SourcesPy.Get(Record, Runner.ReplacesKey) as IEnumerable<object?> ?? []).Select(id => SourcesPy.Str(id)).ToList();
+
     /// <summary>The table's Parquet file, or null when the artefact did not write one.</summary>
     public string? TablePath(string table)
     {
@@ -54,6 +58,9 @@ public static class Runner
 
     public const string RunRecord = "run.json";
 
+    /// <summary>The <c>run.json</c> key that names the artefacts this one replaces (<see cref="NotReplaced"/>).</summary>
+    public const string ReplacesKey = "replaces";
+
     /// <summary>Core tables that only an engine artefact fills, and the engine that fills each. A bundle never
     /// holds one; <c>build</c> loads them from <c>&lt;store&gt;/_engine/</c> instead.</summary>
     public static readonly IReadOnlyDictionary<string, string> EngineTables =
@@ -65,8 +72,11 @@ public static class Runner
     /// (<c>CatalogGo.cs</c>).</summary>
     public const string GoEngine = "go.annotate_groups";
 
+    /// <summary>The engines whose artefacts no build serves any more, so a store needs none of them.</summary>
+    public static readonly IReadOnlyList<string> RetiredEngines = [GoEngine];
+
     /// <summary>go (a): one database file's direct GO terms per entry, under one go.obo (<c>go:DEF-ACCESSION-GO-ANNOTATION
-    /// v1</c>, mzLib #1497). One artefact per (file, go.obo, mzLib, definition), shared by every search that read the file.</summary>
+    /// v2</c>, mzLib #1497 and go D39). One artefact per (file, go.obo, mzLib, definition), shared by every search that read the file.</summary>
     public const string GoAnnotateDatabases = "go.annotate_databases";
 
     /// <summary>go (b) and the ontology: one go.obo's terms and is_a/part_of closure, and one consumer map's categories
@@ -144,6 +154,16 @@ public static class Runner
         foreach (var a in list)
             (Serves(a) && System.Version.Parse(a.SchemaVersion) == newest[Key(a)] ? served : skipped).Add(a);
         return (served, skipped);
+    }
+
+    /// <summary>The artefacts of <paramref name="all"/> that no other of them replaces, in its order. Which one replaces which is
+    /// settled before <see cref="ServedArtefacts"/> looks at schemas, so a replaced one stays replaced when its successor is
+    /// registered again under a newer schema.</summary>
+    public static List<ArtefactRef> NotReplaced(IEnumerable<ArtefactRef> all)
+    {
+        var list = all.ToList();
+        var replaced = list.SelectMany(a => a.Replaces).ToHashSet(StringComparer.Ordinal);
+        return list.Where(a => !replaced.Contains(a.ArtefactId)).ToList();
     }
 
     /// <summary>Every engine artefact in the store (or one engine's), ordered by engine and id.</summary>

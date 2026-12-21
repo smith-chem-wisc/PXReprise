@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using PXReprise.Bundle;
 using PXReprise.Catalog;
 using PXReprise.Ingest.Sources;
@@ -88,6 +89,9 @@ public static class Mcp
         _ => exc.GetType().Name,
     };
 
+    /// <summary>A DuckDB error that no table or column name caused (a bad pattern, cast or syntax), so the list of tables is no help.</summary>
+    private static readonly Regex OwnFault = new("^(?!Catalog|Binder)[A-Z][A-Za-z ]* Error: ", RegexOptions.CultureInvariant);
+
     /// <summary>An error an agent can act on: what went wrong, and what to send instead.</summary>
     public static Dictionary<string, object?> ErrorPayload(Exception exc)
     {
@@ -96,7 +100,9 @@ public static class Mcp
             var t when t == typeof(QueryRefusedException) => "Send one statement, and only a question -- the catalog is read-only.",
             var t when t == typeof(QueryTimeoutException) => "Narrow it: filter on dataset_id, or aggregate instead of returning rows.",
             var t when t == typeof(ToolException) => "Check the argument named in the message.",
-            var t when t == typeof(CatalogException) => "Call datarepo_describe('tables') to see what this catalog actually has.",
+            var t when t == typeof(CatalogException) => !SchemaContract.IsPython0320 && OwnFault.IsMatch(exc.Message)
+                ? "The message is DuckDB's. Fix what it names in the statement."
+                : "Call datarepo_describe('tables') to see what this catalog actually has.",
             _ => "Call datarepo_describe() for what this catalog holds.",
         };
         return new Dictionary<string, object?>(StringComparer.Ordinal)

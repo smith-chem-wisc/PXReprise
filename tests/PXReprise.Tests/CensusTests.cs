@@ -143,7 +143,7 @@ public class CensusTests
         Assert.That(tsv.Single(l => l.StartsWith("PXD000100")), Does.Contain("insulin resistance;type 2 diabetes"));   // sorted, so the row is stable
         var prov = JsonDocument.Parse(File.ReadAllText(Path.Combine(outDir, "provenance.json"))).RootElement;
         Assert.That(prov.GetProperty("inputs")[0].GetProperty("sha256").GetString(), Has.Length.EqualTo(64));
-        Assert.That(prov.GetProperty("tools").GetProperty("mzlib").GetString(), Does.StartWith("1.0.601"));
+        Assert.That(prov.GetProperty("tools").GetProperty("mzlib").GetString(), Does.StartWith("1.0.602"));
     }
 
     [Test]
@@ -297,10 +297,11 @@ public class CensusTests
     public async Task AQuestionNamingAnUnknownProfileIsAUsageError()
     {
         var (s, q, outDir) = Setup();
-        File.WriteAllText(q, File.ReadAllText(q).Replace("tmt-dda@1", "tmt-dda@9"));
+        // A version no profile will ever reach: tmt-dda@9 was this test's unknown profile until it became a real one.
+        File.WriteAllText(q, File.ReadAllText(q).Replace("tmt-dda@1", "tmt-dda@999"));
         var (exit, data) = await Run(s, "census", q, "--profiles", TestSupport.ProfilesDir, "--out", outDir);
         Assert.That(exit, Is.EqualTo(Envelope.ExitUsage));
-        Assert.That(data.GetProperty("error").GetProperty("message").GetString(), Does.Contain("tmt-dda@9"));
+        Assert.That(data.GetProperty("error").GetProperty("message").GetString(), Does.Contain("tmt-dda@999"));
         Assert.That(s.Calls, Is.Empty, "no PRIDE call is made before the question is known to be valid");
     }
 
@@ -310,7 +311,7 @@ public class CensusTests
         var (exit, data) = await Run(new FakeSearch(), "version");
         Assert.That(exit, Is.EqualTo(0));
         Assert.That(data.GetProperty("verbs").EnumerateArray().Select(v => v.GetString()), Is.EqualTo(Program.Verbs));
-        Assert.That(data.GetProperty("tools").GetProperty("mzlib").GetString(), Does.StartWith("1.0.601"));
+        Assert.That(data.GetProperty("tools").GetProperty("mzlib").GetString(), Does.StartWith("1.0.602"));
     }
 
     [TestCase(new string[0], "a verb is required")]

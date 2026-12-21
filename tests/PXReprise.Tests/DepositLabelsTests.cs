@@ -45,6 +45,18 @@ public class DepositLabelsTests
         Assert.That(runs[0].Data!.Psms, Is.EqualTo(5000));
     }
 
+    // G179: the enrichment fact's source may be the question's curated SDRF, a person's word and not the record's text.
+    [Test]
+    public void AnEnrichmentTheCuratedSdrfStatesIsAPersonsWord()
+    {
+        var runs = DepositLabeller.SampleTypes("PXD000001", Files, "none", "no enrichment", new Dictionary<string, RunShares> { ["a.raw"] = Run() },
+            NoDecisions, ChemistrySource.CuratedSdrf);
+        Assert.That(runs.Select(r => r.Value), Is.All.EqualTo(SampleType.WholeProteome));
+        Assert.That(runs[0].Sources, Is.EqualTo(new[] { LabelSource.Person, LabelSource.DataCheck }));
+        Assert.That(runs[2].Sources, Is.EqualTo(new[] { LabelSource.Person }));
+        Assert.That(runs[0].Reason, Does.StartWith("the curated SDRF names no enrichment"));
+    }
+
     [Test]
     public void OneProbedRunThatContradictsTheTextMakesEveryRunUnknown()
     {

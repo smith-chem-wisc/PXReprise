@@ -1,4 +1,6 @@
+using System.Globalization;
 using PXReprise.Bundle;
+using PXReprise.Catalog;
 using PXReprise.DataCli;
 using PXReprise.Storage;
 
@@ -46,6 +48,50 @@ internal static class StoreCommands
             using var to = new LocalStore(a.Value("--store")!);
             return Copy(from, to, a.Positionals("accession"), a.Flag("--dry-run"), a.Flag("--verbose"));
         });
+    }
+
+    /// <summary><c>prune</c>: what the store holds that no catalog needs (<see cref="StorePrune"/>). Nothing is deleted without
+    /// <c>--delete</c>.</summary>
+    /// <returns>0, or 1 when something that should have gone could not.</returns>
+    public static int Prune(string[] argv, TextWriter output)
+    {
+        var a = new Args.Spec($"{Prog} prune", Cli.Summaries["prune"])
+            .Option("--store", Args.Kind.Value, "the store to prune", required: true)
+            .Option("--catalogs", Args.Kind.Append, "a catalog folder that serves the store; whatever any catalog in it reads is kept; repeat it for each such folder", metavar: "FOLDER", required: true)
+            .Option("--delete", Args.Kind.Flag, "delete what is listed; without this, nothing is changed")
+            .Parse(argv);
+        var plan = StorePrune.Plan(a.Value("--store")!, a.List("--catalogs"));
+        foreach (var item in plan.Items)
+            output.WriteLine($"{item.Kind,-7} {Size(item.Bytes),9}  {item.Folder}  {item.Why}");
+        output.WriteLine($"keeps {plan.Read} bundle(s) that {plan.Catalogs.Count} catalog(s) read, {plan.DatasetUnread} of datasets that none reads, and "
+            + $"{plan.Newer} newer than any read");
+
+        if (!a.Flag("--delete"))
+        {
+            Left(plan.Left);
+            output.WriteLine($"would delete {Total(plan.Items)}. Nothing was changed: add --delete to delete it.");
+            return 0;
+        }
+        var result = StorePrune.Delete(plan, DateTimeOffset.UtcNow);
+        Left(result.Left);
+        output.WriteLine($"deleted {Total(result.Deleted)}; their records are in {result.Records}");
+        return result.Left.Count == 0 ? 0 : 1;
+
+        void Left(IReadOnlyList<PruneLeft> left)
+        {
+            foreach (var l in left) output.WriteLine($"left    {l.Folder}: {l.Why}");
+        }
+        static string Size(long bytes) => bytes >= 1_000_000_000
+            ? (bytes / 1e9).ToString("F1", CultureInfo.InvariantCulture) + " GB" : (bytes / 1e6).ToString("F1", CultureInfo.InvariantCulture) + " MB";
+        static string Total(IReadOnlyList<PruneItem> items)
+        {
+            string Of(string kind, string what)
+            {
+                var these = items.Where(i => i.Kind == kind).ToList();
+                return $"{these.Count} {what} ({Size(these.Sum(i => i.Bytes))})";
+            }
+            return $"{Of("bundle", "replaced bundle(s)")} and {Of("run", "run(s) of engines no longer served")}, {Size(items.Sum(i => i.Bytes))} in all";
+        }
     }
 
     /// <summary>The store layer is PXReprise's (PXReprise.Storage) and throws its own types. A refused overwrite or a

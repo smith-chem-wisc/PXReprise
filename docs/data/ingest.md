@@ -33,7 +33,7 @@ datarepo doctor                # what this build is, and whether an MCP server i
 ```
 datarepo 1.0.0  schema 0.0.17
   runtime          .NET 10.0.10
-  mzLib            1.0.601.0
+  mzLib            1.0.602.0
   parquet          ParquetSharp 24.0.0.0
   mcp SDK          ModelContextProtocol 2.2.0.0
 …
@@ -353,9 +353,16 @@ quantity sits on a precursor where label-free's sits on a peptidoform.
   - A listed run with no rows is kept, with `dia_run_skipped`.
 - **A `File Name` keeps its extension** (`X.raw`, or `X.mzML` for a search of the runs' mzML). The run is found without
   it. A name that is no run of the deposit is refused.
-- **Reconciliation:** the distinct precursors against `dia_precursors.precursors` (results.txt's headline), and each
-  run's rows against `dia_precursors.runs`. `bundle.json`'s `dia` block counts rows, precursors, quantities and blanks,
-  and keeps the table's note lines (`# contaminants: assessed`).
+- **Decoys are kept** (G178). From MetaMorpheus #3028 (after 1.1.16) the three tables also list the decoys that pass,
+  labelled `D`. They are stored as a DDA search's decoys are:
+  - `precursors.target_decoy` is `decoy`, and their quantities are in `quant_values`;
+  - every 1% view leaves them out.
+- **Reconciliation:** results.txt counts targets and contaminants, never a decoy, so two counts are compared with it:
+  - the distinct precursors that are not decoys, against `dia_precursors.precursors` (results.txt's headline);
+  - each run's rows that are not decoys, against `dia_precursors.runs`.
+
+  `bundle.json`'s `dia` block counts rows, precursors, quantities and blanks, and keeps the table's note lines
+  (`# contaminants: assessed`). Where the search listed decoys, it also counts them, in `decoy_precursors`.
 
 ## What it writes
 
@@ -671,7 +678,7 @@ It exits 1 on any failure. Against aging's 0.9.0 bundles it fails (PXD036557: 29
 | `search_settings_missing` | warning | The MetaMorpheus settings folder (`--mm-settings`, or `<work_root>/mm_settings/<release>`) is not on disk, so no modification definitions were loaded; those left unresolved are in `unresolved_modifications`. |
 | `collapsed_duplicate_rows` | info | The producer wrote a row more than once, identical in every column; the copies were dropped. |
 | `metric_conflict` | warning | One metric reached the bundle from two sources under one definition, and they disagree. |
-| `isobaric_channels_not_in_sdrf` | warning | Channels of the search's `TmtDesign.txt` that no SDRF row names by file and label; their assays sit on the design's own sample. |
+| `isobaric_channels_not_in_sdrf` | warning | Channels of the search's `TmtDesign.txt` that hold a sample and that no SDRF row names by file and label; their assays sit on the design's own sample. |
 | `isobaric_files_uncalibrated` | info | Files an isobaric search read as acquired, not calibrated (no `-calib` in their searched name). |
 | `isobaric_reference_channels` | info | Channels whose design `Sample Type` is not `study sample`: their values measure that reference; an `empty` channel's assay has no sample (from 1.5.0). |
 | `isobaric_plex_exceeded` | warning | A file of the design has more channels than the manifest's `labelling_plex`. |
@@ -679,6 +686,7 @@ It exits 1 on any failure. Against aging's 0.9.0 bundles it fails (PXD036557: 29
 | `isobaric_rows_ambiguous_*`, `isobaric_rows_repeated_*`, `isobaric_rows_unplaced_*`, `isobaric_columns_missing_*` | warning | Rows of an isobaric table (`_peptides`, `_protein_groups`) not stored: a `|`-joined key, a key on several rows, a key naming no feature of the bundle; or design channels with no column. |
 | `isobaric_values_without_peptidoform_peptides` | info | Peptidoforms with `DEF-TMT-PEP` values and no `peptidoforms` row. |
 | `occupancy_not_ingested` | info | PTM site occupancy was not stored, and the message says why (an isobaric search's count cell is per file; a DIA search's comes only from MetaMorpheus's DIA writer). `ptm_stoichiometry` has no rows because of that, not because no site was modified. |
+| `dia_precursor_quantities_only` | info | A DIA dataset's `quant_values` are of precursors alone: the search writes no peptide or protein-group quantity. |
 | `dia_quantity_kinds_absent` | info | A DIA search's precursor table writes no quantity kinds, so its blank `Precursor Quantity` cells, counted here, are read as `NotLooked` and store no row. Such a file cannot tell a precursor below the floor from one not looked for. |
 | `dia_precursors_without_accession` | info | DIA precursor rows whose library entry named no protein: stored with `protein_accessions` NULL, placing no site. |
 | `dia_precursors_unparsed` | warning | DIA precursor rows whose full sequence gave no ProForma: not stored. |

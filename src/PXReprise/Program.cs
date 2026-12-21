@@ -18,7 +18,48 @@ public static class Program
     /// <summary>Where profiles are read from when --profiles is not given: beside the executable.</summary>
     public static string DefaultProfilesDir => Path.Combine(AppContext.BaseDirectory, "profiles");
 
-    public static async Task<int> Main(string[] argv) => await RunAsync(argv, Console.Out, CancellationToken.None);
+    /// <summary>The options that take no value.</summary>
+    private static readonly IReadOnlySet<string> Flags = new HashSet<string>(StringComparer.Ordinal) { "queue", "write" };
+
+    /// <summary>The environment variables a temporary folder is read from: Windows reads TMP then TEMP, Linux TMPDIR.</summary>
+    internal static readonly string[] TempVariables = { "TEMP", "TMP", "TMPDIR" };
+
+    public static async Task<int> Main(string[] argv)
+    {
+        // G191 (D115): the machine file's temp_dir, for this process and every program it starts, before any verb runs, so
+        // no start script can forget it. Here only, never in RunAsync: tests call RunAsync, and must not move their own
+        // process's temporary folder.
+        UseTempDir(MachineTempDir(argv), Environment.SetEnvironmentVariable);
+        return await RunAsync(argv, Console.Out, CancellationToken.None);
+    }
+
+    /// <summary>
+    /// The temp_dir of the machine file a command line names with <c>--machine</c>; null without one. A command line or
+    /// machine file that does not read gives null too: the verb itself then reports it, in its envelope.
+    /// </summary>
+    internal static string? MachineTempDir(IReadOnlyList<string> argv)
+    {
+        try
+        {
+            return new Arguments(argv, Flags).Option("machine") is { } file ? Machine.Load(file).TempDir : null;
+        }
+        catch (Exception e) when (e is UsageException or ConfigException or IOException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Creates <paramref name="dir"/> and points every temporary-folder variable at it through <paramref name="set"/>; with
+    /// no folder (no machine file), leaves them as they are.
+    /// </summary>
+    internal static void UseTempDir(string? dir, Action<string, string?> set)
+    {
+        if (dir is null) return;
+        string full = Path.GetFullPath(dir);
+        Directory.CreateDirectory(full);
+        foreach (string name in TempVariables) set(name, full);
+    }
 
     public static async Task<int> RunAsync(string[] argv, TextWriter stdout, CancellationToken ct,
         Func<IProjectSearch>? searchFactory = null, Func<Census.IRankSource>? rankSource = null, Func<Fetch.IMassiveFiles>? massiveFiles = null,
@@ -26,7 +67,7 @@ public static class Program
     {
         try
         {
-            var args = new Arguments(argv, new HashSet<string>(StringComparer.Ordinal) { "queue", "write" });
+            var args = new Arguments(argv, Flags);
             if (args.Words.Count == 0) throw new UsageException($"a verb is required: {string.Join(", ", Verbs)}");
             object? data = await Dispatch(args, ct, searchFactory, rankSource, massiveFiles, diaPredictors).ConfigureAwait(false);
             return Envelope.Ok(stdout, data);
@@ -345,7 +386,7 @@ public static class Program
             {
                 Positional(args, 0);
                 args.AllowOnly("spectra", "qc", "out", "organism", "profile", "profile-file", "profiles", "machine",
-                    "extra-db", "exclude", "run-date", "accession", "design", "condition-columns", "enriched", "probe-offsets", "dia-library");
+                    "extra-db", "exclude", "run-date", "accession", "design", "condition-columns", "enriched", "probe-offsets", "dia-library", "library");
                 var profile = ResolveProfile(args);
                 if (args.Option("design") is { } given && !File.Exists(given)) throw new UsageException($"--design {given} does not exist");
                 // D84: a probe's measured precursor offsets, as the batch passes them to a profile with
@@ -365,7 +406,9 @@ public static class Program
                     Chemistry: Search.SearchStage.ChemistryOutsideTheBatch(profile, args.Required("spectra"), args.Option("design")),
                     LibraryRouteClasses: enriched.Count > 0 ? enriched : null, ProbePrecursorOffsets: probeOffsets,
                     // Decision 0072: the prepared .msl a DIA profile (dia@1) searches.
-                    DiaLibrary: args.Option("dia-library"));
+                    DiaLibrary: args.Option("dia-library"),
+                    // Decision 0115: --library read searches as a search worker does, reading the chain and writing none.
+                    LibraryReadOnly: LibraryReadOnly(args.Option("library")));
                 return await Search.SearchStage.RunAsync(request, ct).ConfigureAwait(false);
             }
 
@@ -395,15 +438,20 @@ public static class Program
             case "differential":
             {
                 // pxreprise differential --search <04_search> --out <06_differential> [--sdrf corrected.sdrf.tsv] [--threads N]
+                //   [--strata "characteristics[organism part],plex" | --strata none]
                 // D84 (QuantProject 155): mzLib's differential analysis of one finished search, with QuantProject's defaults.
+                // --strata: as a question's [exceptions] strata, in place of GR-5's default list (PXR-T40).
                 Positional(args, 0);
-                args.AllowOnly("search", "out", "sdrf", "threads");
+                args.AllowOnly("search", "out", "sdrf", "threads", "strata");
                 string searchDir = args.Required("search"), outDir = args.Required("out");
                 if (!Directory.Exists(searchDir)) throw new UsageException($"--search {searchDir} does not exist");
                 int threads = -1;
                 if (args.Option("threads") is { } t && (!int.TryParse(t, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out threads) || threads < 1))
                     throw new UsageException($"--threads must be a whole number of 1 or more, not {t}");
-                var record = Differential.DifferentialStage.Run(searchDir, outDir, args.Option("sdrf"), threads);
+                IReadOnlyList<string>? strata = args.Option("strata") is { } st
+                    ? (st.Trim() == "none" ? [] : st.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+                    : null;
+                var record = Differential.DifferentialStage.Run(searchDir, outDir, args.Option("sdrf"), threads, strata);
                 return Differential.DifferentialStage.Summary(record, outDir);
             }
 
@@ -577,11 +625,13 @@ public static class Program
                 // v0.4.26, a probe worker's share:
                 //   pxreprise worker sums <dir>             write <dir>\SHA256SUMS (a software folder or database set)
                 //   pxreprise worker check <dir> [--sums F] check <dir>'s files against SHA256SUMS (exit 1 on a mismatch)
-                //   pxreprise worker release <share> --reason "..." [--metamorpheus NAME] [--dotnet NAME] [--database-set NAME]
+                //   pxreprise worker release <share> --reason "..." [--metamorpheus NAME] [--dotnet NAME] [--database-set NAME] [--library-set NAME]
                 //     publish THIS build (the one running) to the share and raise current.toml's generation
+                //   pxreprise worker libraries <share> --machine m.toml --reason "..."
+                //     decision 0115: freeze the machine's spectral library chains into the share's libraries\<utc>\ for a search worker
                 var rest = args.Words.Skip(1).ToList();
-                if (!(rest is ["sums", _] || rest is ["check", _] || rest is ["release", _]))
-                    throw new UsageException("usage: pxreprise worker sums <dir>, worker check <dir> [--sums FILE], or worker release <share> --reason \"...\" [--metamorpheus NAME] [--dotnet NAME] [--database-set NAME]");
+                if (rest.Count != 2 || !WorkerVerbs.Contains(rest[0], StringComparer.Ordinal))
+                    throw new UsageException("usage: pxreprise worker sums <dir>, worker check <dir> [--sums FILE], worker release <share> --reason \"...\" [--metamorpheus NAME] [--dotnet NAME] [--database-set NAME] [--library-set NAME], or worker libraries <share> --machine m.toml --reason \"...\"");
                 switch (rest[0])
                 {
                     case "sums":
@@ -595,19 +645,36 @@ public static class Program
                             throw new InvalidDataException($"{problems.Count} of {n} file(s) do not match: {string.Join("; ", problems.Take(20))}{(problems.Count > 20 ? "; ..." : "")}");
                         return new { dir = Path.GetFullPath(rest[1]), files_checked = n, ok = true };
                     }
-                    default:
+                    case "libraries":
                     {
-                        args.AllowOnly("reason", "metamorpheus", "dotnet", "database-set");
-                        var c = new Batch.WorkerShare(rest[1]).Release(AppContext.BaseDirectory, RunRecord.Versions()["pxreprise"],
-                            args.Option("metamorpheus"), args.Option("dotnet"), args.Option("database-set"), args.Required("reason"));
-                        return new { generation = c.Generation, pxreprise = c.Pxreprise, software = c.Software, metamorpheus = c.MetaMorpheus, dotnet = c.Dotnet, database_set = c.DatabaseSet };
+                        args.AllowOnly("machine", "reason");
+                        var machine = Machine.Load(args.Required("machine"));
+                        var (name, chains) = new Batch.WorkerShare(rest[1]).PublishLibraries(machine.SpectralLibraryRoot, args.Required("reason"), DateTime.UtcNow);
+                        return new { library_set = name, chains };
                     }
+                    default:
+                        return WorkerRelease(args, rest[1], AppContext.BaseDirectory, RunRecord.Versions()["pxreprise"]);
                 }
             }
 
             default:
                 throw new UsageException($"unknown verb '{args.Words[0]}'; verbs: {string.Join(", ", Verbs)}");
         }
+    }
+
+    /// <summary>The <c>worker</c> verb's sub-commands.</summary>
+    private static readonly string[] WorkerVerbs = { "sums", "check", "release", "libraries" };
+
+    /// <summary>
+    /// <c>worker release</c>: publishes <paramref name="build"/> as <paramref name="version"/> to the share and raises
+    /// <c>current.toml</c>'s generation. The verb passes the running build; a test passes a small one.
+    /// </summary>
+    internal static object WorkerRelease(Arguments args, string share, string build, string version)
+    {
+        args.AllowOnly("reason", "metamorpheus", "dotnet", "database-set", "library-set");
+        var c = new Batch.WorkerShare(share).Release(build, version, args.Option("metamorpheus"), args.Option("dotnet"),
+            args.Option("database-set"), args.Required("reason"), args.Option("library-set"));
+        return new { generation = c.Generation, pxreprise = c.Pxreprise, software = c.Software, metamorpheus = c.MetaMorpheus, dotnet = c.Dotnet, database_set = c.DatabaseSet, library_set = c.LibrarySet };
     }
 
     private static string ProfilesDir(Arguments args) => args.Option("profiles") ?? DefaultProfilesDir;
@@ -624,6 +691,14 @@ public static class Program
 
     private static IReadOnlyList<string> List(string? csv) =>
         csv is null ? Array.Empty<string>() : csv.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+
+    /// <summary><c>search --library read</c> (decision 0115): true for read, false when absent; any other value is refused.</summary>
+    internal static bool LibraryReadOnly(string? value) => value switch
+    {
+        null => false,
+        "read" => true,
+        _ => throw new UsageException($"--library {value}: the only value is read (a search worker's: read the chain, write none)"),
+    };
 
     /// <summary>
     /// <c>search --probe-offsets</c>: a JSON object of each probe run's precursor offset in ppm (<c>{"run": 9.4}</c>), the

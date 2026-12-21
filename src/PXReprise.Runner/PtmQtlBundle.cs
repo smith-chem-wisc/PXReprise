@@ -273,7 +273,7 @@ public static class PtmQtlBundle
 
         var occupancy = Query(con, $"""
             SELECT a.run_id, s.protein_accession, s.position, s.residue, s.site_type, s.modification_name, o.occupancy_state,
-                   o.modified_fraction_intensity, o.intensity_modified, o.intensity_total, o.intensity_is_ceiling
+                   o.modified_fraction_intensity, o.intensity_modified, o.intensity_total, o.intensity_is_ceiling, o.n_modified_psms
             FROM {stoich} o JOIN {sites} s USING (ptm_site_id) JOIN {assays} a USING (assay_id)
             WHERE o.denominator_grouping = 'run' AND a.assay_id LIKE '%:label_free'
               AND s.target_decoy = 'target' AND s.best_ambiguity_level = '1'
@@ -281,7 +281,7 @@ public static class PtmQtlBundle
             """).Select(r => new StoredOccupancyCell((string)r[0]!, (string)r[1]!, Convert.ToInt32(r[2]), ((string)r[3]!)[0], (string)r[4]!,
                 (string)r[5]!, (string)r[6]!, r[7] is null ? double.NaN : Convert.ToDouble(r[7]),
                 r[8] is null ? double.NaN : Convert.ToDouble(r[8]), r[9] is null ? double.NaN : Convert.ToDouble(r[9]),
-                r[10] is false)).ToList();
+                r[10] is false) { ModifiedPsms = r[11] is null ? null : Convert.ToInt64(r[11]) }).ToList();
         counts["occupancy cells"] = occupancy.Count;
 
         // A design sample made of fractions of one injection is one S4 sample, and MetaMorpheus's value
@@ -324,7 +324,7 @@ public static class PtmQtlBundle
             {
                 var pooledCells = Query(con, $"""
                     SELECT o.assay_id, s.protein_accession, s.position, s.residue, s.site_type, s.modification_name, o.occupancy_state,
-                           o.modified_fraction_intensity, o.intensity_modified, o.intensity_total, o.intensity_is_ceiling
+                           o.modified_fraction_intensity, o.intensity_modified, o.intensity_total, o.intensity_is_ceiling, o.n_modified_psms
                     FROM {stoich} o JOIN {sites} s USING (ptm_site_id) JOIN {assays} a USING (assay_id)
                     WHERE o.denominator_grouping = 'sample_group' AND a.assay_kind = 'design_sample'
                       AND s.target_decoy = 'target' AND s.best_ambiguity_level = '1'
@@ -333,7 +333,7 @@ public static class PtmQtlBundle
                     .Select(r => new StoredOccupancyCell(pooledAssays[(string)r[0]!], (string)r[1]!, Convert.ToInt32(r[2]), ((string)r[3]!)[0], (string)r[4]!,
                         (string)r[5]!, (string)r[6]!, r[7] is null ? double.NaN : Convert.ToDouble(r[7]),
                         r[8] is null ? double.NaN : Convert.ToDouble(r[8]), r[9] is null ? double.NaN : Convert.ToDouble(r[9]),
-                        r[10] is false)).ToList();
+                        r[10] is false) { ModifiedPsms = r[11] is null ? null : Convert.ToInt64(r[11]) }).ToList();
                 counts["P32 pooled samples read"] = pooledAssays.Count;
                 counts["P32 pooled occupancy cells"] = pooledCells.Count;
                 occupancy.AddRange(pooledCells);

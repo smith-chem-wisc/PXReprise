@@ -8,7 +8,10 @@
 // Selection (aging, 2026-09-27):
 //   - catalog ptm_sites: target, best_q_value <= 0.01, best_ambiguity_level = '1';
 //   - biological classes only (Bio below); deamidation, citrullination, Gla, sulfo-Y, ADP-ribosyl excluded, and since
-//     agingPTM-v5 hydroxy-P and hydroxy-K, since agingPTM-v7 malonyl-K;
+//     agingPTM-v5 hydroxy-K, since agingPTM-v7 malonyl-K, since agingPTM-v11 dimethyl-K, dimethyl-R, succinyl-K,
+//     glutaryl-K, crotonyl-K, butyryl-K and hydroxybutyryl-K; trimethyl-K only on histones (OnlyOnHistones) and,
+//     since agingPTM-v11 again, hydroxy-P only before a collagen repeat's glycine (OnlyBeforeCollagenGlycine).
+//     UniProt's own sites of these classes are not touched;
 //   - n_psms >= --min-psms (5), summed over the organism's datasets;
 //   - dropped when the accession is not in the proteome (isoforms), the residue or position disagrees, or UniProt
 //     already has a 'modified residue' of the same chemistry there. mzLib loads only 'modified residue' and 'lipid
@@ -29,6 +32,18 @@
 // every UniProt feature (agingPTM-v6 and earlier).
 //   [--leave-out PXD...]   (repeatable) a deposit's sites do not count (the trial's leave-one-out)
 //   With --from-sites, the verdicts are read back from DIR/uniprot_sites_<organism>.tsv.
+//
+// --blocked-cut-evidence drop (agingPTM-v11; the maintainer, 2026-12-21: "yes, drop the 284 cut-site sites from v11"; aging
+// 490): a GPTMD site of a modification that blocks trypsin on K (BlockingOnK: acetyl, GG, trimethyl, as mzLib's
+// CleavageBlockingModifications has them, #1119 and #1647) does not count a peptide that ENDS on the modified lysine while
+// the protein goes on after it. Trypsin cannot cut there; searches without RespectCleavageBlockingModifications (label-free-dda
+// before @12, MetaMorpheus 1.1.12 and earlier) still reported such peptides, and the spectral libraries already leave them out
+// (LibraryCleaning). The site's target peptidoforms in its own datasets (catalog peptidoforms: the site's accession among
+// theirs, the modification's Unimod id on a K, and the residues around it equal to the site's 15-residue sequence_window) are
+// split into those at the cut and those inside. A site with any at the cut and fewer than --min-psms PSMs inside is dropped
+// (blocked_cut_sites_<organism>.tsv, blocked_cut_isoform_sites.tsv); the check comes after every other one. A moved site
+// (D91) is judged on the accession its evidence names. Needs --catalog. The default, count, counts every peptide
+// (agingPTM-v10 and earlier).
 //
 //   dotnet run BuildPtmDb.cs -- --catalog C.duckdb --out DIR --tag agingPTM-v2 --xml mouse=P.xml [--xml human=P.xml ...]
 //                               [--min-psms 5] [--sites-out DIR] [--exclude-enriched data/ptm-db/enriched_ptm_exclusions_<date>.tsv]
@@ -98,11 +113,18 @@ var enrichedFor = exclRows.Select(e => (e.Dataset, e.Class)).ToHashSet();
 // current proteome no longer has moves to its gene's current entry (Relocate); without it, the site is dropped as before.
 var previous = (opt.GetValueOrDefault("previous-proteome") ?? new()).Select(s => s.Split('=', 2)).ToDictionary(p => p[0], p => p[1]);
 if (previous.Count > 0 && mode != "proteome") return Usage("--previous-proteome is for --mode proteome");
-if (mode == "isoforms") return RunIsoforms(catalog, fromSites, outDir, sitesOut, tag, minPsms, xmls, proteomes, only, excluded, exclProv);
+string blockedCut = opt.GetValueOrDefault("blocked-cut-evidence")?[0] ?? "count";
+if (blockedCut is not ("count" or "drop")) return Usage("--blocked-cut-evidence is count (the default) or drop");
+if (blockedCut == "drop" && catalog is null) return Usage("--blocked-cut-evidence drop needs --catalog: it reads the peptidoforms behind each site");
+if (mode == "isoforms") return RunIsoforms(catalog, fromSites, outDir, sitesOut, tag, minPsms, xmls, proteomes, only, excluded, exclProv, blockedCut == "drop");
 if (mode != "proteome") return Usage("--mode is proteome (the default) or isoforms");
 
 var all = Stopwatch.StartNew();
 var (meta, rows) = fromSites is null ? Select(catalog!, minPsms, excluded) : (null, FromSites(fromSites, xmls.Keys));
+// --blocked-cut-evidence drop: each blocking site's evidence, at the cut and inside, over its own datasets.
+var cutEvidence = blockedCut == "drop"
+    ? BlockedCutEvidence(catalog!, rows.Where(r => BlockingOnK.ContainsKey(r.Modification)).Select(r => (r.Accession, r.Position, r.Modification, r.Datasets.Split(','))))
+    : null;
 var prov = new JsonObject
 {
     ["built_utc"] = DateTime.UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss'+00:00'"),
@@ -114,9 +136,20 @@ var prov = new JsonObject
     {
         ["q_max"] = 0.01, ["ambiguity_level"] = "1", ["target_only"] = true, ["min_psms_summed"] = minPsms,
         ["modifications"] = new JsonArray(Bio.Keys.Order(StringComparer.Ordinal).Select(k => (JsonNode)k).ToArray()),
+        ["only_on_histones"] = new JsonObject
+        {
+            ["modifications"] = new JsonArray(OnlyOnHistones.Order(StringComparer.Ordinal).Select(k => (JsonNode)k).ToArray()),
+            ["histone"] = "a UniProt entry whose similarity comment starts with one of: " + string.Join("; ", HistoneFamilies),
+        },
+        ["only_before_a_collagen_glycine"] = new JsonObject
+        {
+            ["modifications"] = new JsonArray(OnlyBeforeCollagenGlycine.Order(StringComparer.Ordinal).Select(k => (JsonNode)k).ToArray()),
+            ["rule"] = "the next residue is a glycine that is one of three in G-x-x-G-x-x-G, in the entry's sequence",
+        },
         ["excluded_if_uniprot_modified_residue_same_class"] = true,
         ["uniprot_overlap_ignored_for"] = new JsonArray(NotLoadedByMzLib.Order(StringComparer.Ordinal).Select(k => (JsonNode)k).ToArray()),
         ["enriched_for_excluded"] = exclProv,
+        ["blocked_cut_evidence"] = BlockedCutProvenance(blockedCut, minPsms),
     },
     ["uniprot_sites"] = uniprotSites == "all" ? "all: every UniProt modified residue kept" : new JsonObject
     {
@@ -132,7 +165,7 @@ var prov = new JsonObject
 foreach (var (org, src) in xmls.OrderBy(kv => kv.Key, StringComparer.Ordinal))
 {
     var t0 = Stopwatch.StartNew();
-    var (ann, seq, uni) = LoadUniprot(src);
+    var (ann, seq, uni, histones) = LoadUniprot(src);
     Dictionary<(string, int), (int Pos, bool Keep)>? uniKeep = null;
     JsonObject? uniProv = null;
     if (uniprotSites == "regular")
@@ -171,10 +204,13 @@ foreach (var (org, src) in xmls.OrderBy(kv => kv.Key, StringComparer.Ordinal))
                 (byGene.TryGetValue(key, out var l) ? l : byGene[key] = new()).Add(g.Acc);
     }
     var keptAt = new Dictionary<(string, int, string), int>();
+    var cutDropped = new List<(Site Site, CutEvidence Evidence)>();
     foreach (var found in rows.Where(r => r.Organism == org))
     {
         var s = found;
-        var (cls, res) = Bio[s.Modification];
+        // --from-sites may read an earlier build's list, made before a class left Bio.
+        if (!Bio.TryGetValue(s.Modification, out var bio)) { drop["class_not_selected"] = drop.GetValueOrDefault("class_not_selected") + 1; continue; }
+        var (cls, res) = bio;
         string? why = null;
         if (old is not null && !seq.ContainsKey(s.Accession))
         {
@@ -184,7 +220,16 @@ foreach (var (org, src) in xmls.OrderBy(kv => kv.Key, StringComparer.Ordinal))
         if (!seq.TryGetValue(s.Accession, out string? sq)) why ??= "not_in_canonical_xml";
         else if (s.Position < 1 || s.Position > sq.Length) why = "position_out_of_range";
         else if (res is null ? s.Position > 2 : sq[s.Position - 1] != res) why = res is null ? "nterm_acetyl_not_at_1_or_2" : "residue_mismatch";
+        else if (OnlyOnHistones.Contains(s.Modification) && !histones.Contains(s.Accession)) why = "not_on_a_histone";
+        else if (OnlyBeforeCollagenGlycine.Contains(s.Modification) && !BeforeCollagenGlycine(sq, s.Position)) why = "not_before_a_collagen_glycine";
         else if (!NotLoadedByMzLib.Contains(cls) && ann.TryGetValue((s.Accession, s.Position), out var have) && have.Contains(cls)) why = "already_in_uniprot";
+        // Last, so that every other reason keeps its count: judged on the accession the evidence names (found, not a moved s).
+        else if (cutEvidence is not null && cutEvidence.TryGetValue((found.Accession, found.Position, found.Modification), out var ce)
+                 && ce.Cut > 0 && ce.Inside < minPsms)
+        {
+            why = BlockedCutReason;
+            cutDropped.Add((found, ce));
+        }
         if (why is not null) { drop[why] = drop.GetValueOrDefault(why) + 1; continue; }
         var k = s with { Residue = sq![s.Position - 1] };
         // A moved site can land where the same site was also found on the current entry: one site, its evidence summed.
@@ -224,10 +269,26 @@ foreach (var (org, src) in xmls.OrderBy(kv => kv.Key, StringComparer.Ordinal))
         sb.Append($"{s.Accession}\t{s.Position}\t{s.Residue}\t{s.Modification}\t{s.SiteType}\t{s.NDatasets}\t{s.NPsms}\t{s.Datasets}\r\n");
     File.WriteAllText(tsv, sb.ToString());
     var perMod = kept.GroupBy(s => s.Modification).OrderByDescending(g => g.Count()).ThenBy(g => g.Key, StringComparer.Ordinal);
+    JsonObject? cutProv = null;
+    if (cutEvidence is not null)
+    {
+        string cutTsv = Path.Combine(sitesOut, $"blocked_cut_sites_{org}.tsv");
+        WriteBlockedCut(cutTsv, cutDropped);
+        cutProv = new JsonObject
+        {
+            ["dropped"] = cutDropped.Count,
+            ["by_modification"] = new JsonObject(cutDropped.GroupBy(d => d.Site.Modification).OrderBy(g => g.Key, StringComparer.Ordinal)
+                .Select(g => KeyValuePair.Create(g.Key, (JsonNode?)g.Count()))),
+            ["only_at_the_cut"] = cutDropped.Count(d => d.Evidence.Inside == 0),
+            ["tsv"] = cutTsv, ["tsv_sha256"] = Sha(cutTsv),
+        };
+        Console.WriteLine($"{org}: {cutDropped.Count} sites dropped whose evidence is a peptide cut at the blocked lysine ({cutTsv})");
+    }
     prov["organisms"]![org] = new JsonObject
     {
+        ["blocked_cut_evidence"] = cutProv,
         ["source_xml"] = src, ["source_sha256"] = Sha(src), ["output_xml"] = dst, ["output_sha256"] = Sha(dst),
-        ["sites_written"] = written, ["proteins_touched"] = kept.Select(s => s.Accession).Distinct().Count(),
+        ["sites_written"] = written, ["proteins_touched"] = kept.Select(s => s.Accession).Distinct().Count(), ["histones"] = histones.Count,
         ["sites_by_modification"] = new JsonObject(perMod.Select(g => KeyValuePair.Create(g.Key, (JsonNode?)g.Count()))),
         ["dropped"] = new JsonObject(drop.Select(kv => KeyValuePair.Create(kv.Key, (JsonNode?)kv.Value))),
         ["sites_tsv"] = tsv, ["uniprot_sites"] = uniProv, ["wall_s"] = Math.Round(t0.Elapsed.TotalSeconds, 1),
@@ -283,10 +344,136 @@ static (JsonObject Meta, List<Site> Rows) Select(string catalog, int minPsms, Ha
     return (meta, rows);
 }
 
+/// <summary>
+/// --blocked-cut-evidence drop: for each site of a BlockingOnK modification, the PSMs of the target peptidoforms of its own
+/// datasets that carry it, split into those whose modified lysine is the peptide's last residue while the protein goes on
+/// after it (Cut) and the rest (Inside). A peptidoform carries a site when the site's accession is among its accessions,
+/// the modification's Unimod id sits on a K, and the residues around that K (up to 7 each side, within the peptide) equal
+/// the site's 15-residue sequence_window, whose '_' marks a protein end. PSMs are the peptidoforms' n_psms.
+/// </summary>
+static Dictionary<(string Acc, int Pos, string Mod), CutEvidence> BlockedCutEvidence(string catalog,
+    IEnumerable<(string Acc, int Pos, string Mod, string[] Datasets)> sites)
+{
+    var datasetsOf = new Dictionary<(string Acc, int Pos, string Mod), HashSet<string>>();
+    foreach (var (acc, pos, mod, ds) in sites)
+    {
+        if (!datasetsOf.TryGetValue((acc, pos, mod), out var set)) datasetsOf[(acc, pos, mod)] = set = new HashSet<string>(StringComparer.Ordinal);
+        set.UnionWith(ds.Where(d => d.Length > 0));
+    }
+    var allDatasets = datasetsOf.Values.SelectMany(s => s).ToHashSet(StringComparer.Ordinal);
+    var positions = datasetsOf.Keys.GroupBy(k => (k.Acc, k.Mod)).ToDictionary(g => g.Key, g => g.Select(k => k.Pos).ToList());
+    var modOfId = BlockingOnK.ToDictionary(kv => kv.Value, kv => kv.Key, StringComparer.Ordinal);
+
+    using var con = new DuckDBConnection($"Data Source={catalog};ACCESS_MODE=READ_ONLY");
+    con.Open();
+    var window = new Dictionary<(string Acc, int Pos, string Mod), string>();
+    using (var c = con.CreateCommand())
+    {
+        string names = string.Join(",", BlockingOnK.Keys.Select(n => "'" + n.Replace("'", "''") + "'"));
+        c.CommandText = "SELECT protein_accession, position, modification_name, any_value(sequence_window) FROM ptm_sites " +
+                        $"WHERE target_decoy='target' AND residue='K' AND modification_name IN ({names}) GROUP BY 1,2,3";
+        using var r = c.ExecuteReader();
+        while (r.Read())
+        {
+            var key = (r.GetString(0), Convert.ToInt32(r.GetValue(1)), r.GetString(2));
+            if (datasetsOf.ContainsKey(key) && r.GetValue(3) is string w) window[key] = w;
+        }
+    }
+    var cut = new Dictionary<(string, int, string, string), long>();
+    var inside = new Dictionary<(string, int, string, string), long>();
+    using (var c = con.CreateCommand())
+    {
+        c.CommandText = "SELECT dataset_id, peptidoform, base_sequence, n_psms, protein_accessions FROM peptidoforms " +
+                        $"WHERE target_decoy='target' AND regexp_matches(peptidoform, 'K\\[UNIMOD:({string.Join("|", BlockingOnK.Values)})\\]')";
+        using var r = c.ExecuteReader();
+        while (r.Read())
+        {
+            string ds = r.GetString(0);
+            if (!allDatasets.Contains(ds)) continue;
+            string bare = r.GetString(2);
+            long n = Convert.ToInt64(r.GetValue(3));
+            var accs = r.GetValue(4) is IEnumerable<object> list ? list.Select(o => o?.ToString() ?? "").ToArray() : Array.Empty<string>();
+            foreach (var (index, id) in ModifiedResidues(r.GetString(1)))
+            {
+                if (!modOfId.TryGetValue(id, out string? mod) || index >= bare.Length || bare[index] != 'K') continue;
+                string left = bare.Substring(Math.Max(0, index - 7), Math.Min(7, index));
+                string right = bare.Substring(index + 1, Math.Min(7, bare.Length - index - 1));
+                foreach (string acc in accs)
+                {
+                    if (!positions.TryGetValue((acc, mod), out var ps)) continue;
+                    foreach (int pos in ps)
+                    {
+                        var key = (acc, pos, mod);
+                        if (!datasetsOf[key].Contains(ds) || !window.TryGetValue(key, out string? w) || w.Length != 15 || w[7] != 'K') continue;
+                        if (w.Substring(7 - left.Length, left.Length) != left || w.Substring(8, right.Length) != right) continue;
+                        bool atCut = index == bare.Length - 1 && w[8] != '_';
+                        var into = atCut ? cut : inside;
+                        into[(acc, pos, mod, ds)] = into.GetValueOrDefault((acc, pos, mod, ds)) + n;
+                    }
+                }
+            }
+        }
+    }
+    var result = new Dictionary<(string Acc, int Pos, string Mod), CutEvidence>();
+    foreach (var (key, dss) in datasetsOf)
+    {
+        long c = 0, i = 0;
+        var cutOnly = new List<string>();
+        foreach (string ds in dss.Order(StringComparer.Ordinal))
+        {
+            long dc = cut.GetValueOrDefault((key.Acc, key.Pos, key.Mod, ds)), di = inside.GetValueOrDefault((key.Acc, key.Pos, key.Mod, ds));
+            c += dc; i += di;
+            if (dc > 0 && di == 0) cutOnly.Add(ds);
+        }
+        result[key] = new CutEvidence(c, i, string.Join(",", cutOnly));
+    }
+    return result;
+}
+
+/// <summary>The residues a ProForma peptidoform modifies, as (0-based index in the bare sequence, Unimod number). A terminal
+/// tag ("[..]-" or "-[..]") is skipped; a tag after a residue belongs to that residue.</summary>
+static IEnumerable<(int Index, string Id)> ModifiedResidues(string proforma)
+{
+    int residue = -1;
+    for (int i = 0; i < proforma.Length; i++)
+    {
+        char ch = proforma[i];
+        if (ch == '[')
+        {
+            int close = proforma.IndexOf(']', i);
+            if (close < 0) yield break;
+            string tag = proforma.Substring(i + 1, close - i - 1);
+            bool terminal = (close + 1 < proforma.Length && proforma[close + 1] == '-') || (i > 0 && proforma[i - 1] == '-');
+            if (!terminal && residue >= 0 && tag.StartsWith("UNIMOD:", StringComparison.OrdinalIgnoreCase)) yield return (residue, tag[7..]);
+            i = close;
+        }
+        else if (char.IsAsciiLetterUpper(ch)) residue++;
+    }
+}
+
+static JsonObject BlockedCutProvenance(string mode, int minPsms) => new()
+{
+    ["mode"] = mode,
+    ["rule"] = mode == "drop"
+        ? $"a site of {string.Join(", ", BlockingOnK.Keys)} is dropped when a target peptidoform of its own datasets that ends on the modified lysine, the protein going on after it, carries it and fewer than {minPsms} PSMs of the others do: trypsin cannot cut at a blocked lysine (the maintainer, 2026-12-21; aging 490); checked after every other rule"
+        : "every peptide counts (agingPTM-v10 and earlier)",
+    ["modifications_unimod"] = new JsonObject(BlockingOnK.OrderBy(kv => kv.Key, StringComparer.Ordinal).Select(kv => KeyValuePair.Create(kv.Key, (JsonNode?)("UNIMOD:" + kv.Value)))),
+    ["matched_by"] = "catalog peptidoforms (target, any q): same dataset, the site's accession among theirs, the Unimod id on a K, the residues around it equal to ptm_sites.sequence_window",
+};
+
+static void WriteBlockedCut(string path, List<(Site Site, CutEvidence Evidence)> rows)
+{
+    var b = new StringBuilder("accession\tposition\tmodification\tn_psms\tpsms_at_the_cut\tpsms_inside\tdatasets_only_at_the_cut\tdatasets\r\n");
+    foreach (var (s, e) in rows.OrderBy(r => r.Site.Organism, StringComparer.Ordinal).ThenBy(r => r.Site.Accession, StringComparer.Ordinal)
+                 .ThenBy(r => r.Site.Position).ThenBy(r => r.Site.Modification, StringComparer.Ordinal))
+        b.Append($"{s.Accession}\t{s.Position}\t{s.Modification}\t{s.NPsms}\t{e.Cut}\t{e.Inside}\t{e.CutOnlyDatasets}\t{s.Datasets}\r\n");
+    File.WriteAllText(path, b.ToString());
+}
+
 // ---------------------------------------------------------------------------------------------- --mode isoforms
 
 static int RunIsoforms(string? catalog, string? fromSites, string outDir, string sitesOut, string tag, int minPsms, Dictionary<string, string> xmls,
-    Dictionary<string, string> proteomes, HashSet<string>? only, HashSet<string> excluded, JsonNode? exclProv)
+    Dictionary<string, string> proteomes, HashSet<string>? only, HashSet<string> excluded, JsonNode? exclProv, bool dropBlockedCut)
 {
     var all = Stopwatch.StartNew();
     JsonObject? meta = null;
@@ -353,6 +540,11 @@ static int RunIsoforms(string? catalog, string? fromSites, string outDir, string
         foreach (var k in selected.Keys.Where(k => !only.Contains(k.Acc)).ToList()) selected.Remove(k);
         Console.WriteLine($"--accessions: {selected.Count} selected site(s) on the {only.Count} accession(s) named");
     }
+    // --blocked-cut-evidence drop: as in the proteome mode, judged per isoform site over its own datasets.
+    var cutEvidence = dropBlockedCut
+        ? BlockedCutEvidence(catalog!, selected.Where(kv => BlockingOnK.ContainsKey(kv.Key.Mod)).Select(kv => (kv.Key.Acc, kv.Key.Pos, kv.Key.Mod, kv.Value.Datasets.ToArray())))
+        : null;
+    var cutDropped = new List<(Site Site, CutEvidence Evidence)>();
 
     var prov = new JsonObject
     {
@@ -360,17 +552,22 @@ static int RunIsoforms(string? catalog, string? fromSites, string outDir, string
         ["script"] = "PXReprise tools/ptm-db/BuildPtmDb.cs --mode isoforms (C# port of aging results/ptm_db_2026-09-27/isoform_sites.py)",
         ["tag"] = tag, ["catalog"] = meta, ["from_sites"] = fromSites, ["enriched_for_excluded"] = exclProv?.DeepClone(),
         ["rule"] = "site on an isoform accession, reported in a 1%-FDR target protein group that lists the isoform and not its canonical " +
-                   $"(MetaMorpheus parsimony); >= {minPsms} PSMs summed over those datasets",
+                   $"(MetaMorpheus parsimony); >= {minPsms} PSMs summed over those datasets; " +
+                   $"{string.Join(", ", OnlyOnHistones.Order(StringComparer.Ordinal))} only where the canonical's --proteome entry is a histone; " +
+                   $"{string.Join(", ", OnlyBeforeCollagenGlycine.Order(StringComparer.Ordinal))} only directly before a glycine that is one of three in G-x-x-G-x-x-G",
         ["dotnet"] = Environment.Version.ToString(),
         ["ensembl_only_canonicals"] = ensemblProv,
         ["only_accessions"] = only is null ? null : new JsonArray(only.Order(StringComparer.Ordinal).Select(a => (JsonNode?)a).ToArray()),
+        ["blocked_cut_evidence"] = BlockedCutProvenance(dropBlockedCut ? "drop" : "count", minPsms),
         ["organisms"] = new JsonObject(),
     };
     foreach (var (org, src) in xmls.OrderBy(kv => kv.Key, StringComparer.Ordinal))
     {
-        var (_, seq, _) = LoadUniprot(src);
+        var (_, seq, _, _) = LoadUniprot(src);
         var keep = new Dictionary<string, List<Site>>(StringComparer.Ordinal);
         var elsewhere = new SortedSet<string>(StringComparer.Ordinal);
+        var leftOut = new SortedDictionary<string, int>(StringComparer.Ordinal);
+        HashSet<string>? histones = null;   // the canonical proteome's, read only if a site needs them
         foreach (var (k, v) in selected.Where(kv => kv.Key.Org == org))
         {
             // The searches also carry other isoform databases (tier3_compartment since v1), so a site's accession may belong
@@ -378,6 +575,23 @@ static int RunIsoforms(string? catalog, string? fromSites, string outDir, string
             if (!seq.TryGetValue(k.Acc, out string? sq)) { elsewhere.Add(k.Acc); continue; }
             if (k.Pos < 1 || k.Pos > sq.Length || sq[k.Pos - 1].ToString() != k.Res)
                 throw new InvalidDataException($"{k.Acc} {k.Pos}: residue {k.Res} does not match the isoform sequence in {src}");
+            // --from-sites may read an earlier build's list, made before a class left Bio.
+            string? why = !Bio.ContainsKey(k.Mod) ? "class_not_selected"
+                : OnlyBeforeCollagenGlycine.Contains(k.Mod) && !BeforeCollagenGlycine(sq, k.Pos) ? "not_before_a_collagen_glycine" : null;
+            if (why is null && OnlyOnHistones.Contains(k.Mod))
+            {
+                // An isoform XML carries no family comments: the canonical's entry in the proteome decides.
+                histones ??= proteomes.TryGetValue(org, out string? prot) ? LoadUniprot(prot).Histones
+                    : throw new ArgumentException($"{k.Mod} is selected only on histones: give --proteome {org}=<UniProt proteome XML> to know them");
+                if (!histones.Contains(canon.GetValueOrDefault(k.Acc) ?? k.Acc.Split('-')[0])) why = "not_on_a_histone";
+            }
+            // Last, so that every other reason keeps its count.
+            if (why is null && cutEvidence is not null && cutEvidence.TryGetValue((k.Acc, k.Pos, k.Mod), out var ce) && ce.Cut > 0 && ce.Inside < minPsms)
+            {
+                why = BlockedCutReason;
+                cutDropped.Add((new Site(org, k.Acc, k.Pos, k.Mod, "", v.Datasets.Count, v.Psms, string.Join(",", v.Datasets)), ce));
+            }
+            if (why is not null) { leftOut[why] = leftOut.GetValueOrDefault(why) + 1; continue; }
             (keep.TryGetValue(k.Acc, out var l) ? l : keep[k.Acc] = new()).Add(new Site(org, k.Acc, k.Pos, k.Mod, "", v.Datasets.Count, v.Psms, string.Join(",", v.Datasets)));
         }
         string dst = Path.Combine(outDir, Path.GetFileName(src).Replace(".xml", $"_{tag}.xml"));
@@ -387,8 +601,22 @@ static int RunIsoforms(string? catalog, string? fromSites, string outDir, string
             ["source_xml"] = src, ["source_sha256"] = Sha(src), ["output_xml"] = dst, ["output_sha256"] = Sha(dst), ["sites_written"] = written,
             ["sites_by_accession"] = new JsonObject(keep.OrderBy(kv => kv.Key, StringComparer.Ordinal).Select(kv => KeyValuePair.Create(kv.Key, (JsonNode?)kv.Value.Count))),
             ["selected_accessions_not_in_this_xml"] = new JsonArray(elsewhere.Select(a => (JsonNode?)a).ToArray()),
+            ["left_out"] = new JsonObject(leftOut.Select(kv => KeyValuePair.Create(kv.Key, (JsonNode?)kv.Value))),
         };
         Console.WriteLine($"{org}: {written} isoform sites written to {dst}" + (elsewhere.Count > 0 ? $"; {elsewhere.Count} selected accession(s) not in this XML: {string.Join(", ", elsewhere)}" : ""));
+    }
+    if (cutEvidence is not null)
+    {
+        string cutTsv = Path.Combine(sitesOut, "blocked_cut_isoform_sites.tsv");
+        WriteBlockedCut(cutTsv, cutDropped);
+        prov["blocked_cut_dropped"] = new JsonObject
+        {
+            ["dropped"] = cutDropped.Count, ["only_at_the_cut"] = cutDropped.Count(d => d.Evidence.Inside == 0),
+            ["by_organism_and_modification"] = new JsonObject(cutDropped.GroupBy(d => $"{d.Site.Organism} {d.Site.Modification}").OrderBy(g => g.Key, StringComparer.Ordinal)
+                .Select(g => KeyValuePair.Create(g.Key, (JsonNode?)g.Count()))),
+            ["tsv"] = cutTsv, ["tsv_sha256"] = Sha(cutTsv),
+        };
+        Console.WriteLine($"{cutDropped.Count} isoform sites dropped whose evidence is a peptide cut at the blocked lysine ({cutTsv})");
     }
     prov["wall_s"] = Math.Round(all.Elapsed.TotalSeconds, 1);
     string provFile = Path.Combine(outDir, $"isoform_provenance_{tag}.json");
@@ -582,12 +810,14 @@ static List<Site> FromSites(string dir, IEnumerable<string> orgs) =>
         .Select(p => new Site(o, p[0], int.Parse(p[1]), p[3], p[4], int.Parse(p[5]), long.Parse(p[6]), p[7]))).ToList();
 
 /// <summary>(accession, position) -> chemistry classes of UniProt 'modified residue' features; accession -> sequence;
-/// and every such feature in document order (its index among the entry's modified residues; position 0 when it has none).</summary>
-static (Dictionary<(string, int), HashSet<string>> Ann, Dictionary<string, string> Seq, List<UniSite> Sites) LoadUniprot(string xml)
+/// and every such feature in document order (its index among the entry's modified residues; position 0 when it has none);
+/// and the accessions of the histones (HistoneFamilies).</summary>
+static (Dictionary<(string, int), HashSet<string>> Ann, Dictionary<string, string> Seq, List<UniSite> Sites, HashSet<string> Histones) LoadUniprot(string xml)
 {
     var ann = new Dictionary<(string, int), HashSet<string>>();
     var seq = new Dictionary<string, string>(StringComparer.Ordinal);
     var sites = new List<UniSite>();
+    var histones = new HashSet<string>(StringComparer.Ordinal);
     using var reader = XmlReader.Create(xml, new XmlReaderSettings { DtdProcessing = DtdProcessing.Ignore, IgnoreWhitespace = true });
     reader.MoveToContent();
     // The document's own namespace: UniProt's REST files declare http://uniprot.org/uniprot, its FTP reference proteomes
@@ -601,6 +831,9 @@ static (Dictionary<(string, int), HashSet<string>> Ann, Dictionary<string, strin
         var e = (XElement)XNode.ReadFrom(reader);
         string acc = e.Element(ns + "accession")!.Value;
         string sq = seq[acc] = string.Concat(e.Element(ns + "sequence")!.Value.Where(c => !char.IsWhiteSpace(c)));
+        if (e.Elements(ns + "comment").Where(c => (string?)c.Attribute("type") == "similarity").Select(c => c.Element(ns + "text")?.Value ?? "")
+            .Any(t => HistoneFamilies.Any(h => t.StartsWith(h, StringComparison.Ordinal))))
+            histones.Add(acc);
         int index = 0;
         foreach (var f in e.Elements(ns + "feature").Where(f => (string?)f.Attribute("type") == "modified residue"))
         {
@@ -617,7 +850,7 @@ static (Dictionary<(string, int), HashSet<string>> Ann, Dictionary<string, strin
             sites.Add(new UniSite(acc, index++, pos, pos >= 1 && pos <= sq.Length ? sq[pos - 1] : '?', desc, cls));
         }
     }
-    return (ann, seq, sites);
+    return (ann, seq, sites, histones);
 }
 
 /// <summary>--uniprot-sites regular: each UniProt modified residue with the deposits that vouch for it (comma-joined;
@@ -849,6 +1082,10 @@ record Site(string Organism, string Accession, int Position, string Modification
 
 record Exclusion(string Dataset, string Class, string Source);
 
+/// <summary>--blocked-cut-evidence: a site's PSMs from peptides cut at its blocked lysine, the rest, and the datasets whose
+/// only evidence was at the cut.</summary>
+record CutEvidence(long Cut, long Inside, string CutOnlyDatasets);
+
 record UniSite(string Acc, int Index, int Pos, char Res, string Desc, string Class);
 
 record EnsemblEntry(string Acc, string? Gene, string? GeneId);
@@ -870,18 +1107,70 @@ static partial class Program
     {
         ["Phosphorylation on S"] = ("phospho", 'S'), ["Phosphorylation on T"] = ("phospho", 'T'), ["Phosphorylation on Y"] = ("phospho", 'Y'),
         ["Acetylation on K"] = ("acetylK", 'K'), ["Acetylation on X"] = ("acetylNterm", null),
-        ["Methylation on K"] = ("me1K", 'K'), ["Dimethylation on K"] = ("me2K", 'K'), ["Trimethylation on K"] = ("me3K", 'K'),
-        ["Methylation on R"] = ("me1R", 'R'), ["Dimethylation on R"] = ("me2R", 'R'),
+        ["Methylation on K"] = ("me1K", 'K'), ["Trimethylation on K"] = ("me3K", 'K'), ["Methylation on R"] = ("me1R", 'R'),
+        // agingPTM-v11 (the maintainer, 2026-12-08: "i agree with your recommendations for what to remove from the xml"):
+        // Dimethylation on K and Dimethylation on R are not selected, and Trimethylation on K only on histones
+        // (OnlyOnHistones; the maintainer, same day: "lets keep the ones on histones. if we every want to extend
+        // identification to more cases, we'll need more data on real trimethylations"). Each keeps the residue's charge,
+        // so a real one hardly moves its peptide's elution against the unmodified form (UniProt's sites: 1-2% of the
+        // gradient), yet GPTMD's sites of these three move 9-12%, and more matches per site do not make them agree.
+        // UniProt's own sites of the three are kept or left out as before (--uniprot-sites). The comparison rests on few
+        // UniProt peptides (3, 13 and 20), so put them back if a larger reference disagrees.
         // agingPTM-v5 (the maintainer, 2026-10-26/27: "clean the databases and keep them clean until other PRs produce clean
         // databases"): Hydroxylation on P and K are not selected. GPTMD's sites of both carry the misplaced Met/Trp
         // oxidation fingerprint. Put them back once GPTMD's own filters make them clean.
+        // agingPTM-v11 (the maintainer, 2026-12-08: "yes"): Hydroxylation on P is selected again, but only directly
+        // before a collagen repeat's glycine (OnlyBeforeCollagenGlycine). 94% of those elute where UniProt's
+        // hydroxyprolines do, against at most 50% of the rest. Hydroxylation on K stays out.
+        ["Hydroxylation on P"] = ("hydroxyP", 'P'),
         // agingPTM-v7: Malonylation on K is not selected either. Its GPTMD sites run 10.1% on entrapment partners under
         // label-free-dda@12, and @13 takes it out of GPTMD's list.
-        ["Succinylation on K"] = ("succinyl", 'K'), ["Glutarylation on K"] = ("glutaryl", 'K'),
-        ["Crotonylation on K"] = ("crotonyl", 'K'), ["Butyrylation on K"] = ("butyryl", 'K'), ["Hydroxybutyrylation on K"] = ("hydroxybutyryl", 'K'),
+        // agingPTM-v11 (the maintainer, same "yes"): Succinylation, Glutarylation, Crotonylation, Butyrylation and
+        // Hydroxybutyrylation on K are not selected either. Real ones elute 17-33% of the gradient after the unmodified
+        // peptide (about 50 synthetic peptides each, ProteomeTools' PTM TrainKit), while GPTMD's hardly move: at most 3-29%
+        // elute where real ones do. UniProt's own sites of the five are kept or left out as before.
         ["HexNAc on S"] = ("oglcnac", 'S'), ["HexNAc on T"] = ("oglcnac", 'T'),
         ["GG (Ubiquitination Site) on K"] = ("GG", 'K'),
     };
+
+    /// <summary>Bio modifications selected only on a histone (agingPTM-v11): H1, H2A, H2B, H3 and H4, variants included,
+    /// as UniProt's similarity comment places the entry (HistoneFamilies). An isoform's canonical decides.</summary>
+    static readonly HashSet<string> OnlyOnHistones = new(StringComparer.Ordinal) { "Trimethylation on K" };
+
+    /// <summary>The Bio modifications on K that block trypsin (mzLib's CleavageBlockingModifications: acyl-K and GG since
+    /// #1119, trimethyl-K since #1647; mono- and dimethyl-K do not block), with the Unimod number the catalog's
+    /// peptidoforms write them as (--blocked-cut-evidence).</summary>
+    static readonly Dictionary<string, string> BlockingOnK = new(StringComparer.Ordinal)
+    {
+        ["Acetylation on K"] = "1", ["GG (Ubiquitination Site) on K"] = "121", ["Trimethylation on K"] = "37",
+    };
+
+    /// <summary>The drop reason --blocked-cut-evidence drop writes.</summary>
+    const string BlockedCutReason = "evidence_only_from_peptides_cut_at_the_blocked_lysine";
+
+    /// <summary>The starts of UniProt's similarity comments that make an entry a histone (not "histone deacetylase",
+    /// not "histone-like Alba").</summary>
+    static readonly string[] HistoneFamilies =
+    {
+        "Belongs to the histone H1/H5 family", "Belongs to the histone H2A family", "Belongs to the histone H2B family",
+        "Belongs to the histone H3 family", "Belongs to the histone H4 family",
+    };
+
+    /// <summary>Bio modifications selected only directly before a collagen repeat's glycine (agingPTM-v11; see
+    /// BeforeCollagenGlycine).</summary>
+    static readonly HashSet<string> OnlyBeforeCollagenGlycine = new(StringComparer.Ordinal) { "Hydroxylation on P" };
+
+    /// <summary>Whether the residue at 1-based <paramref name="pos"/> sits directly before a glycine that is one of three
+    /// in G-x-x-G-x-x-G in <paramref name="sq"/>. It is judged by the sequence, not the protein's name, so collagen-like
+    /// proteins count.</summary>
+    static bool BeforeCollagenGlycine(string sq, int pos)
+    {
+        int g = pos;   // 0-based index of the next residue
+        if (g < 1 || g >= sq.Length || sq[g] != 'G') return false;
+        for (int first = g - 6; first <= g; first += 3)
+            if (first >= 0 && first + 6 < sq.Length && sq[first] == 'G' && sq[first + 3] == 'G' && sq[first + 6] == 'G') return true;
+        return false;
+    }
 
     /// <summary>UniProt 'modified residue' description prefix -> the Unimod id the catalog's ptm_sites gives the same
     /// chemistry (from results/enrichment-split_2026-11-04 uniprot_sites.cs); the first match wins.</summary>

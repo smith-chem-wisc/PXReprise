@@ -9,7 +9,7 @@ namespace PXReprise.Runner;
 /// <summary>The <c>ptmqtl.*</c> engines: site pairs per search, pooled pairs per species,
 /// and site-trait fits per search and trait.</summary>
 /// <remarks>
-/// <para>The method is ptmQtl's (<c>ptmQtl:DEF-PTM-PAIR v3</c>, <c>ptmQtl:DEF-SITE-TRAIT v3</c>), applied by
+/// <para>The method is ptmQtl's (<c>ptmQtl:DEF-PTM-PAIR v4</c>, <c>ptmQtl:DEF-SITE-TRAIT v3</c>), applied by
 /// <see cref="PtmQtlCore"/> through mzLib only. The inputs are read from the bundle by <see cref="PtmQtlBundle"/>.
 /// This class decides what to run on, keys each artefact on its inputs, and writes it.</para>
 /// <para><b>Inputs by role.</b></para>
@@ -512,7 +512,7 @@ public static class PtmQtlEngine
     }
 
     private static readonly string[] FitColumns = ["scope", "trait_id", "feature_key", "status", "df", "replicates", "median_fraction",
-        "covariates", "covariate_effects", "replicate_variance", "residual_variance", "residual_variance_borrowed", "counted_runs"];
+        "covariates", "covariate_effects", "replicate_variance", "residual_variance", "residual_variance_borrowed", "counted_runs", "replicate_term"];
 
     private static string WriteFits(IEnumerable<Row> fits, string path)
     {
@@ -581,6 +581,7 @@ public static class PtmQtlEngine
                         ["fitted"] = (long)fit.Rows.Count(r => r["estimable_int"] is true),
                         ["covariates"] = fit.Covariates.Select(c => (object?)c).ToList(),
                         ["covariates_not_fitted"] = fit.CovariatesNotFitted.Select(c => (object?)c).ToList(),
+                        ["covariate_terms_redundant"] = fit.RedundantTerms.Select(c => (object?)c).ToList(),
                         ["covariate_confounded"] = fit.Confounded,
                         ["trait_depth"] = TraitDepthRecord(fit.TraitDepth),
                         ["search_gate"] = Gate(bundle),

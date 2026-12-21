@@ -76,8 +76,11 @@ public static class DesignStage
     /// search, and the batch parks the deposit before its whole download).
     /// </summary>
     /// <param name="searchedFiles">The files the search reads (paths or names); rows naming other files are dropped.</param>
+    /// <param name="unknownFactorIsOwnCondition">mzLib's <c>UnknownFactorIsOwnCondition</c>: a channel whose factor is
+    /// <c>not available</c> is read as a condition of its own instead of refused. Only the differential stage's corrected SDRF
+    /// asks for it (PXR-T41), and leaves such channels out of every comparison; a search never does.</param>
     public static SdrfIsobaricDesign? FindIsobaric(string metadataDir, IReadOnlyList<string> searchedFiles, string? curated,
-        IReadOnlyList<string>? conditionColumns, string kit, out JsonObject record)
+        IReadOnlyList<string>? conditionColumns, string kit, out JsonObject record, bool unknownFactorIsOwnCondition = false)
     {
         if (!IsobaricMassTag.TryGetIsobaricMassTag(kit, out var tag) || tag is null)
             throw new SearchSetupException($"the kit {kit} is not one mzLib defines");
@@ -89,7 +92,7 @@ public static class DesignStage
                 .Order(StringComparer.Ordinal).Select(f => ("deposit", f, (IReadOnlyList<string>?)null)));
         foreach (var (source, sdrf, columns) in candidates)
         {
-            var d = ReadIsobaric(sdrf, searchedFiles, columns, tag, out string plexRule, out var scope, out string? error);
+            var d = ReadIsobaric(sdrf, searchedFiles, columns, tag, unknownFactorIsOwnCondition, out string plexRule, out var scope, out string? error);
             if (d is { IsValid: true })
             {
                 record = IsobaricRecord(source, sdrf, d, plexRule, kit);
@@ -241,7 +244,7 @@ public static class DesignStage
     /// join goes in <paramref name="scope"/>.
     /// </remarks>
     private static SdrfIsobaricDesign? ReadIsobaric(string sdrf, IReadOnlyList<string> searchedFiles, IReadOnlyList<string>? conditionColumns,
-        IsobaricMassTag tag, out string plexRule, out JsonObject? scope, out string? error)
+        IsobaricMassTag tag, bool unknownFactorIsOwnCondition, out string plexRule, out JsonObject? scope, out string? error)
     {
         error = null;
         scope = null;
@@ -261,6 +264,7 @@ public static class DesignStage
             {
                 Tag = tag, PlexColumn = column, SinglePlex = column is null ? "1" : null,
                 ConditionColumns = conditionColumns, SearchedFiles = searchedFiles.ToList(),
+                UnknownFactorIsOwnCondition = unknownFactorIsOwnCondition,
             });
         }
         catch (Exception e) when (e is not OperationCanceledException)

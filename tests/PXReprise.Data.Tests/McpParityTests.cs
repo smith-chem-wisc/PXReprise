@@ -363,6 +363,22 @@ public class McpParityTests
         (new Regex(" " + Regex.Escape(CatalogBuilder.NoProteinGroupsDoc), RegexOptions.CultureInvariant), ""),
         (new Regex(Regex.Escape(" A dataset whose protein groups are not included has no rows here, which is not ") + @"\\""no protein\\"""
             + Regex.Escape(": its `dataset_overview.n_protein_groups_1pct` is NULL."), RegexOptions.CultureInvariant), ""),
+        // Format 19 also leaves a flag about the machine out of n_open_findings, and says so.
+        (new Regex(Regex.Escape(CatalogBuilder.LowCoreUseDoc), RegexOptions.CultureInvariant), ""),
+        (new Regex(Regex.Escape(CatalogBuilder.ReagentSitesDoc), RegexOptions.CultureInvariant), ""),
+        // Schema 0.0.19 says whose q-value each one is: the peptide's, or a spectrum's. Both were called the supporting PSMs'.
+        .. new[]
+        {
+            SchemaColumn("peptidoforms", "best_q_value"), SchemaColumn("peptidoforms", "best_q_value_notch"), SchemaColumn("ptm_sites", "best_q_value"),
+            "Lowest q-value among the supporting PSMs.", "Lowest notch q-value among the supporting PSMs.",
+        }.Select(text => (new Regex(Regex.Escape(text), RegexOptions.CultureInvariant), "<a best q-value: rewritten in schema 0.0.19>")),
+        (new Regex(Regex.Escape(" No dataset in the instance populates this table today: the three ingested SDRFs carry only organism and biological replicate."),
+            RegexOptions.CultureInvariant), ""),
+        // Schema 0.0.19 (G178) says that a decoy can have quantities. quant_values' description gains the sentences at its end, which are
+        // removed, so the text both answers share is still compared.
+        (new Regex(Regex.Escape(" A decoy can have quantities too: a DDA search's decoy protein groups do, and so do the decoy precursors a DIA search "
+            + "lists. Before summing or averaging, join the feature (`protein_groups`, `precursors`) and leave out `target_decoy = 'decoy'`, or join a "
+            + "`_1pct` view, which holds no decoy."), RegexOptions.CultureInvariant), ""),
         // 1.5.0 also adds sdrf's word `community sdrf` to sample_characteristics.source and runs.fraction_source. Both
         // descriptions are already masked whole since schema 0.0.16 (above), so no mask is added for it.
         // 1.4.5 (PXR-R32, catalog format 16): the indexes count DEPOSITS, so their dataset columns are reworded; old and new
@@ -419,7 +435,7 @@ public class McpParityTests
         }.Select(text => (new Regex(Regex.Escape(text), RegexOptions.CultureInvariant), "<age_effect_meta.definition_id: rewritten in aging layer 0.7.0>")),
     ];
 
-    /// <summary>Aging layer 0.8.0 (DATAREPO-92, DEF-AGE-EFFECT v4): the two age-effect tables' descriptions and eight columns'
+    /// <summary>Aging layer 0.8.0 (DATAREPO-92, -104, DEF-AGE-EFFECT v4): the two age-effect tables' descriptions and several columns'
     /// are rewritten, each old and new text masking to one placeholder. <c>age_effect_refusals.fit_refused</c> left the layer, so
     /// the C# server, describing a Python catalog that still has it, has no prose and no values for it: only Python's are removed.</summary>
     private static readonly (Regex Pattern, string Mask)[] AgingLayer080 =
@@ -435,7 +451,9 @@ public class McpParityTests
             ("age_effects", "AgeEffect", "age_centre_years"), ("age_effects", "AgeEffect", "model_form"), ("age_effects", "AgeEffect", "stratum"),
             ("age_effects", "AgeEffect", "beta"), ("age_effects", "AgeEffect", "q_value"), ("age_effects", "AgeEffect", "definition_id"),
             ("age_effect_refusals", "AgeEffectRefusal", "model_form"), ("age_effect_refusals", "AgeEffectRefusal", "definition_id"),
-            ("age_effect_meta", "AgeEffectMeta", "beta_meta"),
+            ("age_effect_meta", "AgeEffectMeta", "beta_meta"), ("age_effect_meta", "AgeEffectMeta", "n_datasets"), ("age_effect_meta", "AgeEffectMeta", "dataset_ids"),
+            ("age_effect_meta", "AgeEffectMeta", "i_squared"), ("age_effect_meta", "AgeEffectMeta", "tau2"), ("age_effect_meta", "AgeEffectMeta", "n_direction_agree"),
+            ("age_effect_meta", "AgeEffectMeta", "n_direction_disagree"), ("age_effect_meta", "AgeEffectMeta", "leave_one_out_max_delta"),
         }.SelectMany(d => new[] { StudyColumn("aging", d.Item1, d.Item3), FrozenColumn("0.0.14", "study/aging.yaml", d.Item2, d.Item3) }
             .Select(text => (new Regex(Regex.Escape(text), RegexOptions.CultureInvariant), $"<{d.Item1}.{d.Item3}: rewritten in aging layer 0.8.0>"))),
         (new Regex(Regex.Escape(" -- Why. Closed list from the definition's section 5. One of: ") + "[a-z_, ]+\\.", RegexOptions.CultureInvariant), ""),

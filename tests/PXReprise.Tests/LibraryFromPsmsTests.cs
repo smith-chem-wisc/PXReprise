@@ -92,4 +92,33 @@ public class LibraryFromPsmsTests
         var e = Assert.Throws<SearchSetupException>(() => LibraryFromPsms.Write(thin, "QValue", null, Path.Combine(TestSupport.TempDir(), "x.msp")));
         Assert.That(e!.Message, Does.Contain("has no 'Full Sequence' column"));
     }
+    // G200: mzLib 1.0.601 gives a neutral-loss ion its charge for an intensity, so its peak came out near zero. A real row of
+    // PXD053698 (MetaMorpheus 1.1.16), whose b11 without phosphoric acid is the most intense ion.
+    [Test]
+    public void ANeutralLossIonKeepsItsOwnIntensity()
+    {
+        const string header = "File Name\tScan Number\tScan Retention Time\tNum Experimental Peaks\tTotal Ion Current\tPrecursor Scan Number\tPrecursor Charge\tPrecursor Intensity\tPrecursor MZ\tPrecursor Mass\tScore\tDelta Score\tNotch\tBase Sequence\tFull Sequence\tEssential Sequence\tAmbiguity Level\tSpectrum Match Count\tMods\tMods Chemical Formulas\tMods Combined Chemical Formula\tNum Variable Mods\tMissed Cleavages\tMonoisotopic Mass\tMass Diff (Da)\tMass Diff (ppm)\tAccession\tName\tGene Name\tOrganism Name\tIdentified Sequence Variations\tSplice Sites\tContaminant\tDecoy\tDescription\tStart and End Residues In Full Sequence\tPrevious Residue\tNext Residue\tTheoreticals Searched\tDecoy/Contaminant/Target\tMatched Ion Series\tMatched Ion Mass-To-Charge Ratios\tMatched Ion Mass Diff (Da)\tMatched Ion Mass Diff (Ppm)\tMatched Ion Intensities\tMatched Ion Counts\tNormalized Spectral Angle\tLocalization Score\tImprovement Possible\tCumulative Target\tCumulative Decoy\tQValue\tCumulative Target Notch\tCumulative Decoy Notch\tQValue Notch\tPEP\tPEP_QValue";
+        const string row = "CSF_03M_8-calib\t10166\t42.11405\t39.00000\t96250.17078\t10163\t2.00000\t253094.62500\t749.30936\t1496.60417\t5.174\t0.174\t0\tISHELESSSSEVN\tISHELESS[Common Biological:Phosphorylation on S]SSEVN\tISHELESS[Common Biological:Phosphorylation on S]SSEVN\t1\t5\tPhosphorylation on S\tHO3P\tHO3P\t1\t0\t1496.60320\t0\t0.65000\tP10923\tOsteopontin\tprimary:Spp1, synonym:Eta-1, synonym:Op, synonym:Spp-1\tMus musculus\t\t\tN\tN\tfull\t[282 to 294]\tR\t-\t\tT\t[y2+1];[b4+1, b5+1, b6+1, (b11-97.98)+1]\t[y2+1:232.13008];[b4+1:467.22146, b5+1:580.31178, b6+1:709.35077, (b11-97.98)+1:1168.51198]\t[y2+1:0.00089];[b4+1:-0.00342, b5+1:0.00284, b6+1:-0.00076, (b11-97.98)+1:0.00031]\t[y2+1:3.86];[b4+1:-7.33, b5+1:4.90, b6+1:-1.07, (b11-97.98)+1:0.27]\t[y2+1:2919];[b4+1:1809, b5+1:2295, b6+1:2486, (b11-97.98)+1:7277]\t5\t0.4418\t\t\t213347.92218614745\t7756.077813852818\t0.036359\t194550.177589\t5516.911147\t0.028362\t0.7657271176576614\t0.008492451267156597";
+        string dir = TestSupport.TempDir(), table = TestSupport.WriteFile(dir, "AllPSMs.psmtsv", header + "\n" + row + "\n");
+        var ions = LibraryFromPsms.BestPerPrecursor(table, "PEP_QValue", 0.01, out _).Values.Single().MatchedIons;
+        var loss = ions.Single(i => i.NeutralTheoreticalProduct.NeutralLoss != 0);
+        Assert.Multiple(() =>
+        {
+            Assert.That(ions.Select(i => i.Intensity), Is.EqualTo(new[] { 2919.0, 1809, 2295, 2486, 7277 }));
+            Assert.That((loss.NeutralTheoreticalProduct.FragmentNumber, loss.NeutralTheoreticalProduct.NeutralLoss, loss.Charge, loss.Mz), Is.EqualTo((11, 97.98, 1, 1168.51198)));
+            Assert.That(loss.NeutralTheoreticalProduct.NeutralMass, Is.EqualTo(1168.51198.ToMass(1) - 0.00031).Within(1e-9), "its mass error too");
+        });
+        LibraryFromPsms.Write(table, "PEP_QValue", null, Path.Combine(dir, "x.msp"));
+        Assert.That(File.ReadLines(Path.Combine(dir, "x.msp")).Single(l => l.Contains("b11")).Split('\t')[1], Is.EqualTo("1"), "the most intense ion of the spectrum");
+    }
+
+    [Test]
+    public void ASearchWhosePepWasNotTrainedForEveryPsmGivesNoLibrary()
+    {
+        const string count = "All target PSMs with pep q-value <= 0.01: 7";
+        const string notTrained = "PEP filtering was requested, but PEP was not trained for 7 target PSMs (trypsin: 7), so those were filtered by q-value notch <= 0.01.";
+        Assert.That(LibraryFromPsms.FilterColumnOf(new[] { count }), Is.EqualTo("PEP_QValue"));
+        Assert.That(LibraryFromPsms.FilterColumnOf(File.ReadAllLines(Path.Combine(Task, "results.txt"))), Is.EqualTo("QValue"));
+        Assert.That(Assert.Throws<SearchSetupException>(() => LibraryFromPsms.FilterColumnOf(new[] { notTrained, count }))!.Message, Does.Contain("PEP was not trained for all of them"));
+    }
 }

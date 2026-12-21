@@ -101,6 +101,12 @@ headline count even though both q-values pass. The ingester counts by it, and th
 text and `notch_ambiguous` the conclusion. A catalog built before format 13 has the rule as a
 `psms_1pct` view.
 
+**MetaMorpheus's own counts are in `metrics`** (`psms_1pct`, `peptides`, `protein_groups`, `id_rate`, with `scope = 'dataset'`).
+From MetaMorpheus 1.1.15 a search counts by its own identification filter, so its four numbers follow v2 of their definitions
+and an earlier search's follow v1. `metrics.definition_version` says which. The ingest files v1's. The build files v2's (catalog
+format 19), from the copies of results.txt and provenance.json in each bundle, so no bundle is ingested again. Compare two counts
+only under one version and one filter (`dataset_overview.confidence_rule`).
+
 **A DIA dataset has no PSMs** (catalog format 19). Its `n_psms_1pct` and `n_psms_all` are NULL, and `n_precursors_1pct`
 counts its target precursors, each once however many runs found it. Its `quant_scale` is `dia_fragment_area`: a DIA
 quantity is a sum of MS2 fragment areas, and is never pooled with a DDA intensity. Where a DIA dataset is served, the
@@ -158,7 +164,7 @@ separately from `Tables.Core` (`src/PXReprise.Bundle/Generated/Tables.g.cs`).
 |---|---|---|
 | `age_effects` | (dataset, feature, response, estimator, quant_basis, model_form, stratum, effect_kind), and for a stage contrast its stage pair and two levels | `aging:DEF-AGE-EFFECT v4` |
 | `age_effect_refusals` | one row per fit **not** performed, with its status | `aging:DEF-AGE-EFFECT v4` §5 |
-| `age_effect_meta` | (organism, feature, response, estimator, quant_basis, stratum, tissue, acquisition, method_scope, effect_kind, stage_pair) | `aging:DEF-AGE-EFFECT-META v1.6` |
+| `age_effect_meta` | (organism, feature, response, estimator, quant_basis, stratum, tissue, acquisition, method_scope, effect_kind, stage_pair) | `aging:DEF-AGE-EFFECT-META v1.7` |
 | `age_effects_by_lifespan` | a view: each slope of `age_effects`, with its change per tenth of the species' lifespan (catalog format 19) | `aging:DEF-AGE-EFFECT-META v1.5` §6.4 |
 | `sample_ages` | one row per sample | not yet definition-backed |
 | `curated_sample_characteristics` | (sample, characteristic) | aging's curation, versioned by `curation_version` (aging 078) |
@@ -183,7 +189,7 @@ GROUP BY 1 ORDER BY median_beta;
 ```
 
 **Loading a delivery is opt-in, and it moves the catalog id.** `--study aging=<bundle-id>` pins one;
-`--study-latest aging` takes the newest and is refused with `--release`. A build that names no layer
+`--study-latest aging` takes the newest of the layer version this build carries, and is refused with `--release`. A build that names no layer
 gets the empty tables, and says which deliveries were on offer. A catalog built with age effects and
 one built without them answer 46 benchmark questions differently, so they cannot share an id.
 Loading one also adds `study-unique` and `study-reference` checks, and records the delivery in
@@ -211,6 +217,7 @@ protein", which is the question the repository exists for.
 | `dataset_annotations` | 1/dataset | the producer's notes, flags, status and reason, its declared `sdrf`, the `operator_sdrf` the ingest read in place of any other SDRF (G107) and a split's `split_reason`, from the manifest `build` was given |
 | `run_exclusions` | 1/excluded run | runs the manifest's `excluded_runs` leaves out of analysis, with the reason; `run_id` joins `runs` |
 | `dataset_restrictions` | 1/dataset/use | uses the manifest's `restrictions` says the whole dataset is unfit for, with the reason; the same uses are listed on `dataset_overview.restrictions` (NULL when the manifest has no entry for the dataset) |
+| `quantification_methods` | 1/dataset | the search's own `QuantificationMethods.md` (MetaMorpheus #3019), as it wrote it, read from the bundle's copy (`sources/QuantificationMethods.md`), with the sha256 the bundle recorded; no row when the search wrote none (every MetaMorpheus up to 1.1.16). A `datarepo_sql` answer that reads `quant_values` names it, and so does `describe` of `quant_values` |
 | `deposit_records` | 1/deposit fetched | from 1.5.0: whether PRIDE had a record (`found`), when it was fetched, its sha256 and the mzLib that read it; no row means never fetched |
 | `deposit_contacts` | 1/person/role | PRIDE's lab heads and submitters, every value as PRIDE wrote it, e-mail included (an empty string is NULL) |
 | `deposit_references` | 1/paper | PRIDE's citation line, PubMed id (NULL for PRIDE's 0) and DOI |
@@ -264,14 +271,14 @@ each served search, `build` joins each member of its non-decoy `protein_groups` 
 takes (`go_group_members.annotated_as`), the entry to its direct terms over every database file the search read, and
 each direct term through `go_closure`, then expands each CC term over the members that carry it, with that member's own
 `inherited`, `propagated` and evidence and the group's `q_value`, `n_members` and `n_with`. That is go's definition
-`go:DEF-GROUP-GO-ANNOTATION v1`, computed from the stored tables (go's DEFINITIONS.md), so its rows and its id are
-unchanged: `build` reproduces go's own fixture (`go-view-v1-a83d1c63`) row for row, and `go.annotate_groups`' rows for a
-search. An isoform with no GO of its own takes its entry's terms (go D37) even when the two are in different database
-files, through `go_accession_terms.isoform_of`. `protein_group` is the group's accessions `|`-joined in the bundle's
-order. `organelle_term_categories` holds, per dataset, the map's rows for every term the search's groups carry, and
-`annotation_sources` one row per search, which every one of its rows cites. `go_group_status` gives every group go's
-status, so a group with no localization says why, and go's five header counters (D26) are counts there at
-`q_value <= 0.01`.
+`go:DEF-GROUP-GO-ANNOTATION v2` (v1 up to mzLib 1.0.597), computed from the stored tables (go's DEFINITIONS.md), so its
+rows and its id are go's: `build` reproduces go's own fixture (`go-view-v2-aad4426b`) row for row, whole and with its
+database split into two files, and `go.annotate_groups`' rows for a search. An isoform with no GO of its own takes its
+entry's terms (go D37) even when the two are in different database files, through `go_accession_terms.isoform_of`.
+`protein_group` is the group's accessions `|`-joined in the bundle's order. `organelle_term_categories` holds, per
+dataset, the map's rows for every term the search's groups carry, and `annotation_sources` one row per search, which
+every one of its rows cites. `go_group_status` gives every group go's status, so a group with no localization says why,
+and go's five header counters (D26) are counts there at `q_value <= 0.01`.
 
 A search is served GO when it has its `go.resolve_members` artefact and each of its target files has its
 `go.annotate_databases` artefact; otherwise three `catalog_checks` rows of kind `engine-coverage`, which always pass,
@@ -330,7 +337,7 @@ beside the bundle, never in it, so re-running the stage costs a registration and
 |---|---|---|
 | `differential_stages` | 1/registered stage | the stage's `provenance.json`: method, quant style, the design it read, the search's filter, `analysed`, the kinds of its findings |
 | `differential_analyses` | 1/analysis | each analysis folder (`mbr_kept`, `msms_only`) and its `DifferentialResults.metadata.json`: counts, design warnings, `settings_json` verbatim, the inputs bound to the bundle |
-| `differential_results` | 1/feature/contrast | `DifferentialResults.tsv`, row for row, mzLib's 57 columns typed; a row with no number says why in `status` |
+| `differential_results` | 1/feature/contrast | `DifferentialResults.tsv`, row for row, mzLib's 60 columns typed (an older file's 57, and NULL in the other three); a row with no number says why in `status` |
 | `differential_decisions` | 1/ruling | `DifferentialDecisions.tsv`, row for row |
 | `differential_exclusions` | 1/sample or file left out | the record's `samples_left_out` and `lost_transfer_files` |
 | `differential_findings` | 1/stage finding | the record's `findings`, e.g. `one_condition` for a stage that analysed nothing |
@@ -340,7 +347,8 @@ Every row carries `dataset_id`, `bundle_id` and `artefact_id`. A results row joi
 `protein_groups.bundle_id = bundle_id AND protein_groups.protein_group_id = dataset_id || ':' || feature_accessions`.
 The tables are in every catalog of format 18, empty when no stage is registered; `catalog_tables.kind` is
 `engine:differential.register`, and the `engine-coverage` check names the datasets with no stage. Two stages for one
-bundle are refused, never one picked. The layer needs no core schema change, so no bundle id moves.
+bundle are refused, never one picked, unless one was registered to replace the other (`--replace`). The layer needs no
+core schema change, so no bundle id moves.
 
 ### The catalog's account of itself
 
@@ -423,9 +431,9 @@ catalogs/
 
 - **The bundle and engine tables are views** over the store's Parquet (`quant_values`, `peptidoforms`, `proteins`, ...), with
   `dataset_id` and `bundle_id` written into each view per file, so a filter on one dataset reads that dataset's files
-  only. `samples` is still copied (a few thousand rows), because its `*_name` columns are added to it. The derived
+  only. `samples`, `metrics`, `definitions` and `findings` are still copied, because the build changes them. The derived
   tables, the study tables, the manifest's tables and the catalog's own tables are copied too: they are small. A
-  catalog folder is megabytes, not tens of gigabytes, and a build copies no bundle rows.
+  catalog folder is megabytes, not tens of gigabytes, and a build copies only its smallest tables.
 - **Each deposit's derived rows are computed once** (D48 step 2b) and kept in the folder, under
   `derived/<derivation id>/<dataset>/<bundle>/`: its `dataset_overview` row, its `protein_datasets` and
   `search_modifications_placed` rows, and the partial rows `protein_index` and `peptide_index` are aggregated from. They

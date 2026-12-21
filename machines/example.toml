@@ -13,6 +13,11 @@ accept_thermo_licence = false
 # Stop the batch when free space on the work disk falls below this (GB). Default 250.
 min_free_gb = 50
 
+# Temporary files: pxreprise points TEMP, TMP and TMPDIR here for itself and every program it starts (MetaMorpheus,
+# datarepo, FlashLFQ, Chronologer), before any command runs, so nothing lands on the system drive. Created if missing.
+# Default: a "temp" folder under work_root.
+# temp_dir = "D:/pxreprise/temp"
+
 # Threads one MetaMorpheus search may use. Default: every core.
 # max_threads = 16
 
@@ -120,6 +125,12 @@ min_free_gb = 50
 # gap = 5
 # quiet_hours = 2
 # assignment_hours = 24
+# A machine that runs whole searches (decision 0115): how many deposits it is assigned at once (0, the default, assigns
+# none), and its own quiet and assignment limits, since a whole search takes far longer than a probe. Deposits that passed
+# their probe are left to it while it has room; see docs/commands.md, `worker`.
+# search_window = 0
+# search_quiet_hours = 2
+# search_assignment_hours = 72
 #
 # On the machine that probes, [worker] names the same folder, seen from there, and that machine's own run root and
 # state directory. It runs the delivering machine's copy of the question, which that machine's batch publishes at each
@@ -129,6 +140,8 @@ min_free_gb = 50
 # share = '\\delivering-machine\pxreprise-share'
 # run_root = "E:/pxreprise/runs"
 # state_dir = "E:/pxreprise/state"
+# role = "probe"    # or "search" (decision 0115): search whole the deposits assigned, reading the release's library set,
+#                     # copied into this machine's spectral_library_root; it starts only once the release names both sets
 
 # OPTIONAL (unreleased; decision 0096). ptmQtl's engines, run by the batch with no one asking: `ptmqtl.site_pairs` on each
 # label-free deposit as it is delivered, and before each publish `ptmqtl.pool_pairs` over every deposit paired so far
@@ -152,7 +165,7 @@ min_free_gb = 50
 # (1.1.13 for label-free-dda-uniprot@1, the profile a new installation runs: its databases download by themselves) from
 # https://github.com/smith-chem-wisc/MetaMorpheus/releases/tag/1.1.13, unzip it anywhere, and point at CMD.dll (run as
 # `dotnet CMD.dll`, any OS) or, on Windows, CMD.exe. Several releases can sit side by side: 1.1.11 for the older
-# label-free-dda@2, 1.1.14 for tmt-dda@4 and @5, 1.1.15 for label-free-dda@15 and @16, label-free-dda-lowres@9 and @10, and tmt-dda@6 and @7, 1.1.16 for label-free-dda@17, label-free-dda-lowres@11 and tmt-dda@8 (which
+# label-free-dda@2, 1.1.14 for tmt-dda@4 and @5, 1.1.15 for label-free-dda@15 and @16, label-free-dda-lowres@9 and @10, and tmt-dda@6 and @7, 1.1.16 for label-free-dda@17, label-free-dda-lowres@11 and @12, and tmt-dda@8, 1.1.17 for label-free-dda@19, label-free-dda-lowres@13 and tmt-dda@9 (which
 # need the ageing project's databases, as every profile but those two does; see "Profiles" in the documentation).
 # This table must come LAST in the file.
 [metamorpheus]
@@ -160,3 +173,4 @@ min_free_gb = 50
 # "1.1.11" = "D:/tools/MetaMorpheus-1.1.11/CMD.dll"
 # "1.1.15" = "D:/tools/MetaMorpheus-1.1.15/CMD.dll"
 # "1.1.16" = "D:/tools/MetaMorpheus-1.1.16/CMD.dll"
+# "1.1.17" = "D:/tools/MetaMorpheus-1.1.17/CMD.dll"

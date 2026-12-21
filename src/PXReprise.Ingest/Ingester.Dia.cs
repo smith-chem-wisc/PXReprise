@@ -179,6 +179,8 @@ public static partial class Ingester
             (category, name) => c.Registry.Lookup(name, rules: rules, category: category)?.UnimodCurie, rules);
         var resultsPath = Join(c.ResultsDir, "results.txt");
         if (File.Exists(resultsPath)) writer.AddSource(resultsPath, "results_txt", "results.txt");
+        // MetaMorpheus's DIA task writes no QuantificationMethods.md yet (QuantProject 134); one it writes is kept as a DDA search's is.
+        QuantificationMethods.Keep(writer, c.ResultsDir);
 
         var instruments = c.Sdrf.RunFacts.Values
             .Select(f => f.GetValueOrDefault("instrument_model"))
@@ -251,6 +253,10 @@ public static partial class Ingester
             findings.AddRange(DuplicateFindings(collapsed, datasetId));
         }
         findings.AddRange(DiaFindings(reading, datasetId));
+        findings.Add(Finding(datasetId, "dia_precursor_quantities_only", "info",
+            "This dataset's quantities (`quant_values`) are of precursors alone: MetaMorpheus's DIA search writes none for a peptide "
+            + "or a protein group, and datarepo does not work one out. So no row for a protein means that it was not quantified as a "
+            + "protein, not that it was absent."));
         findings.Add(Finding(datasetId, "occupancy_not_ingested", "info",
             "PTM site occupancy was not stored: for a DIA search it comes only from MetaMorpheus's own DIA writer, which "
             + "MetaMorpheus 1.1.16 does not have, and the ingest never computes it (dataRepo D79). `ptm_stoichiometry` has no rows "
@@ -344,6 +350,9 @@ public static partial class Ingester
             ["table_notes"] = reading.Notes.Cast<object?>().ToList(),
             ["library"] = libraryNote,
         };
+        // A MetaMorpheus after 1.1.16 lists the decoys that pass (#3028): said only then, so a search without any keeps its notes.
+        if (reading.DistinctPrecursorCount > reading.NotDecoyPrecursorCount)
+            diaNotes.Insert(diaNotes.IndexOf("peptide_rows"), "decoy_precursors", reading.DistinctPrecursorCount - reading.NotDecoyPrecursorCount);
         if (reading.Ms1QuantityKinds.Count > 0) diaNotes["ms1_quantity_kinds"] = Counts(reading.Ms1QuantityKinds);
         writer.Notes["dia"] = diaNotes;
         writer.Notes["reconciliation"] = checks.Select(x => x.AsDict()).ToList();
@@ -477,13 +486,14 @@ public static partial class Ingester
             string s when double.TryParse(s, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var x) => x,
             _ => null,
         };
-        checks.Add(new Check("dia_precursors", reading.DistinctPrecursorCount, Number(Get(block, "precursors")),
+        // results.txt counts targets and contaminants; a decoy the table lists (MetaMorpheus #3028) is in neither count (G178).
+        checks.Add(new Check("dia_precursors", reading.NotDecoyPrecursorCount, Number(Get(block, "precursors")),
             "provenance dia_precursors.precursors (results.txt's headline)",
             "A library merged without deduplication can count one precursor twice in the headline (dataRepo 179)."));
         foreach (var (file, count) in Map(Get(block, "runs")) ?? new Dictionary<string, object?>())
         {
             var stem = Dia.RunStem(c.RunNames, file) ?? Path.GetFileNameWithoutExtension(file);
-            checks.Add(new Check($"dia_precursors_run:{stem}", reading.RowsPerRun.GetValueOrDefault(stem), Number(count),
+            checks.Add(new Check($"dia_precursors_run:{stem}", reading.NotDecoyRowsPerRun.GetValueOrDefault(stem), Number(count),
                 $"provenance dia_precursors.runs[{file}]"));
         }
         if (proteinGroupCount is not null)

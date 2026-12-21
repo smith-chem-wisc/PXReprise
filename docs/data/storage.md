@@ -41,12 +41,15 @@ With no accession, `push` and `pull` copy every complete folder in the store:
 | `_engine/<engine>/<artefact_id>/` | `run.json` |
 | `_study/<layer>/<id>/` | `study.json` |
 
+`pull` copies a bundle that `prune` deleted here back again, if the shared store still holds it: name the accessions you want.
+
 Naming accessions copies only those datasets' bundles. A folder whose name starts with `.` is one still being written,
 and is skipped.
 
 Not copied:
 
-- anything else under `_` (1.5.0's `_companion/` is added once its record file is named);
+- anything else under `_` (1.5.0's `_companion/` is added once its record file is named; `_pruned/` holds only the records of what
+  `prune` deleted);
 - catalogs and the derived tables beside them, since a catalog is built for the machine that reads it;
 - the search output an ingest read, which stays on the machine that searched. A re-ingest runs there.
 

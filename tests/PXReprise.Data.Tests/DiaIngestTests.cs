@@ -342,7 +342,7 @@ public partial class DiaIngestTests
     {
         Assert.Multiple(() =>
         {
-            Assert.That(Codes(_ok), Does.Contain("occupancy_not_ingested"));
+            Assert.That(Codes(_ok), Does.Contain("occupancy_not_ingested").And.Contain("dia_precursor_quantities_only"));
             Assert.That((string)Finding(_ok, "dia_quantity_kinds_absent")["message"]!, Does.Contain("its 0 blank"));
         });
     }

@@ -10,7 +10,12 @@ namespace PXReprise.Runner;
 /// <c>intensity_unassigned</c>.</param>
 /// <param name="Fraction">The stored fraction (4 dp), read only for <c>quantified</c>.</param>
 public sealed record StoredOccupancyCell(string Run, string Protein, int Position, char Residue, string SiteType, string Modification,
-    string State, double Fraction, double IntensityModified, double IntensityTotal, bool UnmodifiedQuantified);
+    string State, double Fraction, double IntensityModified, double IntensityTotal, bool UnmodifiedQuantified)
+{
+    /// <summary>The spectra that show the modification at this site in this run (<c>n_modified_psms</c>); null when not
+    /// known, as in a dataset not read from a bundle.</summary>
+    public long? ModifiedPsms { get; init; }
+}
 
 /// <summary>Everything one dataset gives the ptmQtl engines, already read from its bundle.</summary>
 /// <param name="RunToSample">Every run's sample: a fraction maps to its sample, an injection to itself (S4).</param>
@@ -105,6 +110,10 @@ public sealed record SiteTraitsResult(List<Row> Rows, List<Row> Fits, Dictionary
     /// <summary>The covariates given with one level among the samples fitted, so not fitted.</summary>
     public IReadOnlyList<string> CovariatesNotFitted { get; init; } = [];
 
+    /// <summary>The covariate terms that the terms before them already give, so left out with no change to the trait's fit
+    /// (ptmQtl D98).</summary>
+    public IReadOnlyList<string> RedundantTerms { get; init; } = [];
+
     /// <summary>The trait's Spearman correlation with depth over the samples fitted: evidence, never a filter
     /// (DEF-SITE-TRAIT v3).</summary>
     public StatisticalModels.SpearmanResult? TraitDepth { get; init; }
@@ -114,7 +123,7 @@ public sealed record SiteTraitsResult(List<Row> Rows, List<Row> Fits, Dictionary
     public string? Confounded { get; init; }
 }
 
-/// <summary>ptmQtl's definitions, applied through mzLib only: <c>ptmQtl:DEF-PTM-PAIR v3</c> and
+/// <summary>ptmQtl's definitions, applied through mzLib only: <c>ptmQtl:DEF-PTM-PAIR v4</c> and
 /// <c>ptmQtl:DEF-SITE-TRAIT v3</c> (<c>ptmQtl/design/DEFINITIONS.md</c>).</summary>
 /// <remarks>
 /// <para>This computes nothing the definitions do not say. Every number comes from mzLib's
@@ -122,11 +131,16 @@ public sealed record SiteTraitsResult(List<Row> Rows, List<Row> Fits, Dictionary
 /// <see cref="SiteTraitEffects"/>. What is here is the shared rules: which modifications (S2), which deposits (S3),
 /// runs and samples (S4), and site keys (S5). It also shapes the rows to the column contract.</para>
 /// <para>It follows ptmQtl's reference program (<c>tools/ptmqtl-reference</c>) step for step, and its output must match
-/// <c>tests/PXReprise.Data.Tests/Fixtures/ptmqtl-reference-v4/expected</c> (G37, G64).</para>
+/// <c>tests/PXReprise.Data.Tests/Fixtures/ptmqtl-reference-v6/expected</c> (G37, G64).</para>
 /// </remarks>
 public static class PtmQtlCore
 {
-    public const string PairDefinition = "ptmQtl:DEF-PTM-PAIR v3";
+    public const string PairDefinition = "ptmQtl:DEF-PTM-PAIR v4";
+
+    /// <summary>ptmQtl D96 (type A and site-trait fits): the fewest spectra, over a deposit's whole-proteome runs, that must
+    /// show the modification at a site. Seen in fewer, a modification is often a wrong identification: by decoys, 25 % of
+    /// modified peptidoforms seen once are wrong, and 4 % of those seen three times or more (notch q-value, 186 deposits).</summary>
+    public const int MinModifiedPsms = 3;
 
     /// <summary>D78: the q-value at or below which a type A pair is a call, for the depth null.</summary>
     public const double CallQ = 0.1;
@@ -254,18 +268,25 @@ public static class PtmQtlCore
 
     /// <summary>S1 + S2 (with S2c, S2d) + S3b + S4: the stored cells as mzLib cells, biological and not left out by an
     /// artefact rule, of whole-proteome runs only, combined per sample.</summary>
-    /// <param name="bounds">Type A's and site-trait fits' reading (DEF-PTM-PAIR v3, DEF-SITE-TRAIT v3; D37, D40, D44): a
+    /// <param name="bounds">Type A's and site-trait fits' reading (DEF-PTM-PAIR v3 on, DEF-SITE-TRAIT v3; D37, D40, D44): a
     /// cell seen in one form is a bound. A stored covered-zero enters (MetaMorpheus 1.1.13 on), and so do the engine's
     /// own (up to 1.1.12) and each count-only cell's peptidoform counts (<see cref="WithEngineBounds"/>). Without it, a
     /// stored covered-zero is left out and counted.</param>
+    /// <param name="minModifiedPsms">ptmQtl D96: a site whose cells show the modification in fewer spectra than this, over the
+    /// deposit's whole-proteome runs, is left out and counted. A site with a cell whose spectra are not known is kept. 0
+    /// leaves none out.</param>
     public static List<SiteRunOccupancy> Occupancy(PtmQtlDataset dataset, Dictionary<string, string> categories, Dictionary<string, long> leftOut,
-        bool bounds = false)
+        bool bounds = false, int minModifiedPsms = 0)
     {
         var anyModification = dataset.Excluded.Where(e => e.Modification is null).Select(e => (e.Protein, e.Position)).ToHashSet();
         var oneModification = dataset.Excluded.Where(e => e.Modification is not null).Select(e => (e.Protein, e.Position, e.Modification!)).ToHashSet();
         var ruleOf = dataset.Excluded.GroupBy(e => (e.Protein, e.Position, e.Modification)).ToDictionary(g => g.Key, g => g.First().Rule);
         var cells = new List<SiteRunOccupancy>();
         var unassigned = new HashSet<(string, int, string, string)>();
+        var seldomSeen = minModifiedPsms <= 0 ? [] : dataset.Occupancy.Where(c => dataset.OccupancyRuns?.Contains(c.Run) != false)
+            .GroupBy(c => (c.Protein, c.Position, c.Modification))
+            .Where(g => g.All(c => c.ModifiedPsms is not null) && g.Sum(c => c.ModifiedPsms!.Value) < minModifiedPsms).Select(g => g.Key).ToHashSet();
+        var seldomSeenSites = new HashSet<ModificationSite>();
         foreach (var c in dataset.Occupancy)
         {
             if (dataset.OccupancyRuns is { } runs && !runs.Contains(c.Run))
@@ -303,11 +324,18 @@ public static class PtmQtlCore
                 continue;
             }
             var site = new ModificationSite(c.Protein, c.Position, c.Residue, name);
+            if (seldomSeen.Contains((c.Protein, c.Position, c.Modification)))
+            {
+                Count(leftOut, $"ptmQtl D96 cells left out: the site is seen modified in fewer than {minModifiedPsms} spectra");
+                seldomSeenSites.Add(site);
+                continue;
+            }
             cells.Add(new SiteRunOccupancy(site, c.Run, state, c.IntensityModified, c.IntensityTotal, c.UnmodifiedQuantified)
             {
                 ReportedFraction = state == OccupancyState.Quantified ? c.Fraction : null,
             });
         }
+        if (minModifiedPsms > 0) leftOut[$"ptmQtl D96 sites left out: seen modified in fewer than {minModifiedPsms} spectra"] = seldomSeenSites.Count;
         cells = MergeDuplicateSites(cells, leftOut);
         if (bounds) cells = WithEngineBounds(dataset, cells, unassigned, leftOut);
         return SiteOccupancyCalculator.CombineRuns(cells, dataset.RunToSample).ToList();
@@ -456,7 +484,7 @@ public static class PtmQtlCore
 
     private static double? Num(double v) => double.IsFinite(v) ? v : null;
 
-    /// <summary>A <c>ptm_pairs</c> row, columns as <c>DEF-PTM-PAIR v3</c> gives them.</summary>
+    /// <summary>A <c>ptm_pairs</c> row, columns as <c>DEF-PTM-PAIR v4</c> gives them.</summary>
     /// <param name="depthLike">D78: a type A row of a depth-like deposit, or a pooled row with one behind it; flagged
     /// <c>depth_like</c>, never dropped.</param>
     private static Row PairRow(bool isA, string scope, string keyA, string keyB, string proteinA, string proteinB, bool overlapping,
@@ -503,7 +531,8 @@ public static class PtmQtlCore
     /// <remarks>
     /// <para>Type P leaves out only what S2d (a) says of it: an NEM deposit's Cys-containing peptidoforms. S2c's and
     /// S2d's site exclusions reach the occupancy-based results, type A and site-trait fits.</para>
-    /// <para>Type A is <c>DEF-PTM-PAIR v3</c>: a cell seen in one form is a bound, tied at its end of the site's ranks
+    /// <para>Type A is <c>DEF-PTM-PAIR v4</c>: a site seen modified in too few spectra is left out (<see cref="MinModifiedPsms"/>).
+    /// A cell seen in one form is a bound, tied at its end of the site's ranks
     /// (<see cref="Occupancy"/> with bounds), and the correlation is partial given each sample's depth
     /// (<see cref="Depth"/>, D40). A sample with no depth is left out of every pair. D78's null labels the deposit
     /// (<see cref="DepthNull"/>).</para>
@@ -522,7 +551,7 @@ public static class PtmQtlCore
             // The observation side of type A (which sites share a peptide) reads the runs its occupancy reads.
             var observations = SiteOccupancyCalculator.CombineObservations(
                 dataset.OccupancyRuns is { } runs ? dataset.Observations.Where(o => runs.Contains(o.Run)).ToList() : dataset.Observations, dataset.RunToSample);
-            var occupancy = Occupancy(dataset, dataset.Categories(), leftOut, bounds: true);
+            var occupancy = Occupancy(dataset, dataset.Categories(), leftOut, bounds: true, MinModifiedPsms);
             var depth = Depth(dataset);
             leftOut["D40 samples with occupancy and no depth (left out of every pair)"] =
                 occupancy.Select(c => c.Run).Distinct().LongCount(s => !depth.ContainsKey(s));
@@ -547,7 +576,7 @@ public static class PtmQtlCore
         return new SitePairsResult(rows, pairs, leftOut) { DepthNull = depthNull };
     }
 
-    /// <summary>Type A under <c>DEF-PTM-PAIR v3</c>: mzLib's <see cref="PtmPairEngine.CoVarying"/> with bounds, partial
+    /// <summary>Type A under <c>DEF-PTM-PAIR v4</c>: mzLib's <see cref="PtmPairEngine.CoVarying"/> with bounds, partial
     /// given depth. A site enters when measured, in either form or both, in at least <see cref="MinQuantifiedFraction"/>
     /// of the samples.</summary>
     public static IReadOnlyList<PtmPair> TypeA(IReadOnlyList<SiteRunOccupancy> occupancy, IReadOnlyList<PeptidoformObservation> observations,
@@ -683,15 +712,20 @@ public static class PtmQtlCore
     /// <summary>DEF-SITE-TRAIT v3's covariates as mzLib takes them: each one categorical, coded as indicator columns
     /// against the level that sorts first (ordinal), each term named <c>&lt;covariate&gt;=&lt;level&gt;</c>, covariates
     /// in ordinal order of their names. A covariate with one level among the samples is not fitted.</summary>
+    /// <remarks>ptmQtl D98: a term that the intercept and the terms before it already give (each batch holds one sex, so sex
+    /// is a sum of batches) is redundant, and is left out and named. The terms kept span the same space, so every site is
+    /// adjusted for exactly what it would have been, and the trait's fit does not depend on which of them is left out.</remarks>
     /// <param name="covariates">Each covariate's level per sample.</param>
     /// <param name="samples">The samples fitted; each needs a level of every covariate.</param>
+    /// <returns>Each sample's values of the terms kept, those terms, the covariates with one level, and the redundant terms.</returns>
     /// <exception cref="RunnerException">A sample has no level for a covariate.</exception>
-    public static (Dictionary<string, double[]> Values, List<string> Terms, List<string> NotFitted) CovariateDesign(
+    public static (Dictionary<string, double[]> Values, List<string> Terms, List<string> NotFitted, List<string> Redundant) CovariateDesign(
         IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>> covariates, IReadOnlyCollection<string> samples)
     {
         var terms = new List<string>();
         var notFitted = new List<string>();
-        var columns = new List<(IReadOnlyDictionary<string, string> LevelOf, string Level)>();
+        var redundant = new List<string>();
+        var columns = new List<double[]>();
         foreach (var (name, levelOf) in covariates.OrderBy(kv => kv.Key, StringComparer.Ordinal))
         {
             var levels = samples.Select(s => levelOf.TryGetValue(s, out var l) && l.Length > 0 ? l
@@ -704,33 +738,43 @@ public static class PtmQtlCore
             }
             foreach (var level in levels.Skip(1))
             {
+                var column = samples.Select(s => levelOf[s] == level ? 1.0 : 0.0).ToArray();
+                if (!Independent([.. columns, column]))
+                {
+                    redundant.Add($"{name}={level}");
+                    continue;
+                }
                 terms.Add($"{name}={level}");
-                columns.Add((levelOf, level));
+                columns.Add(column);
             }
         }
-        var values = samples.ToDictionary(s => s, s => columns.Select(c => c.LevelOf[s] == c.Level ? 1.0 : 0.0).ToArray(), StringComparer.Ordinal);
-        return (values, terms, notFitted);
+        var values = samples.Select((s, i) => (s, i)).ToDictionary(t => t.s, t => columns.Select(c => c[t.i]).ToArray(), StringComparer.Ordinal);
+        return (values, terms, notFitted, redundant);
     }
 
-    /// <summary>Whether the intercept, the trait and the given covariate terms can be told apart over the samples: the
-    /// design has full column rank.</summary>
-    private static bool Separable(IReadOnlyList<string> samples, IReadOnlyDictionary<string, double> trait,
-        IReadOnlyDictionary<string, double[]> values, IReadOnlyList<int> terms)
+    /// <summary>Whether the intercept and the columns, each one value per sample, are linearly independent.</summary>
+    private static bool Independent(IReadOnlyList<double[]> columns)
     {
-        var x = MathNet.Numerics.LinearAlgebra.Matrix<double>.Build.Dense(samples.Count, 2 + terms.Count,
-            (i, j) => j == 0 ? 1 : j == 1 ? trait[samples[i]] : values[samples[i]][terms[j - 2]]);
+        var x = MathNet.Numerics.LinearAlgebra.Matrix<double>.Build.Dense(columns[0].Length, 1 + columns.Count, (i, j) => j == 0 ? 1 : columns[j - 1][i]);
         return x.Rank() == x.ColumnCount;
     }
 
+    /// <summary>Whether the trait can be told apart from the covariate terms <see cref="CovariateDesign"/> keeps, which are
+    /// independent of one another: the intercept, the trait and the terms are independent too.</summary>
+    private static bool Separable(IReadOnlyList<string> samples, IReadOnlyDictionary<string, double> trait, IReadOnlyDictionary<string, double[]> values) =>
+        Independent([samples.Select(s => trait[s]).ToArray(), .. Enumerable.Range(0, values[samples[0]].Length).Select(j => samples.Select(s => values[s][j]).ToArray())]);
+
     /// <summary><c>ptmqtl.site_traits</c> on one dataset and one trait (<c>DEF-SITE-TRAIT v3</c>).</summary>
     /// <remarks>
-    /// <para>v3 (ptmQtl G64, D37, D90) reads the cells as type A does (<see cref="Occupancy"/> with bounds): a run seen in
-    /// one form, a floor, a count-only cell or a covered zero enters, never dropped. mzLib fits it as a count
+    /// <para>v3 (ptmQtl G64, D37, D90) reads the cells as type A does (<see cref="Occupancy"/> with bounds, and D96's
+    /// <see cref="MinModifiedPsms"/>): a run seen in one form, a floor, a count-only cell or a covered zero enters, never
+    /// dropped. mzLib fits it as a count
     /// (<see cref="BoundCellModel.Sampling"/>), with each sample's depth (<see cref="Depth"/>) in the detection link, so a
     /// sample with no depth is left out of the fit and counted. The covariates are categorical
-    /// (<see cref="CovariateDesign"/>). When they cannot be told apart from the trait, no site is fitted and no term is
-    /// dropped: every site's row has the status <see cref="CovariateConfounded"/> and no value
-    /// (<see cref="SiteTraitsResult.Confounded"/> says why).
+    /// (<see cref="CovariateDesign"/>). When the trait cannot be told apart from them, no site is fitted: every site's row
+    /// has the status <see cref="CovariateConfounded"/> and no value (<see cref="SiteTraitsResult.Confounded"/> says why).
+    /// Covariates that overlap one another and not the trait do not stop the fit: their redundant terms are left out and
+    /// named (<see cref="SiteTraitsResult.RedundantTerms"/>, ptmQtl D98).
     /// Depth is never a covariate (aging's DEF-AGE-EFFECT §3.4); the trait's rank correlation with depth over the samples
     /// fitted is recorded as evidence (<see cref="SiteTraitsResult.TraitDepth"/>), never a filter.</para>
     /// <para>As v2 (D33), the response is the log2 odds of occupancy, <c>response</c> = <c>log2_odds_occupancy</c>.</para>
@@ -749,25 +793,27 @@ public static class PtmQtlCore
             throw new RunnerException($"{dataset.DatasetId} has no whole-proteome run (ptmQtl S3b): no site-trait fit is computed on it.");
         var leftOut = new Dictionary<string, long>(StringComparer.Ordinal);
         var nterms = ProteinNTerms(dataset);
-        var occupancy = Occupancy(dataset, dataset.Categories(), leftOut, bounds: true);
+        var occupancy = Occupancy(dataset, dataset.Categories(), leftOut, bounds: true, MinModifiedPsms);
         var depth = Depth(dataset);
         var samples = trait.Keys.Where(depth.ContainsKey).Order(StringComparer.Ordinal).ToList();
         leftOut["D40 samples with the trait and no depth (left out of the fit)"] = trait.Count - samples.Count;
         leftOut["samples with occupancy and no trait value (left out of the fit)"] = occupancy.Select(c => c.Run).Distinct().LongCount(s => !trait.ContainsKey(s));
         var fitted = samples.ToDictionary(s => s, s => trait[s], StringComparer.Ordinal);
-        var (values, terms, notFitted) = CovariateDesign(covariates ?? new Dictionary<string, IReadOnlyDictionary<string, string>>(), samples);
+        covariates ??= new Dictionary<string, IReadOnlyDictionary<string, string>>();
+        var (values, terms, notFitted, redundant) = CovariateDesign(covariates, samples);
         string? confounded = null;
-        if (terms.Count > 0 && !Separable(samples, fitted, values, Enumerable.Range(0, terms.Count).ToList()))
+        if (terms.Count > 0 && !Separable(samples, fitted, values))
         {
-            var named = terms.Select((t, j) => (Covariate: t[..t.IndexOf('=')], j)).GroupBy(t => t.Covariate)
-                .Where(g => !Separable(samples, fitted, values, g.Select(t => t.j).ToList())).Select(g => g.Key).ToList();
-            confounded = $"the covariate(s) {string.Join(", ", named.Count > 0 ? named : terms.Select(t => t[..t.IndexOf('=')]).Distinct())} "
+            // Named: each covariate the trait cannot be told apart from on its own, or all of them when only together.
+            var all = covariates.Where(c => !notFitted.Contains(c.Key)).OrderBy(c => c.Key, StringComparer.Ordinal).ToList();
+            var named = all.Where(c => !Separable(samples, fitted, CovariateDesign(new Dictionary<string, IReadOnlyDictionary<string, string>> { [c.Key] = c.Value }, samples).Values)).ToList();
+            confounded = $"the covariate(s) {string.Join(", ", (named.Count > 0 ? named : all).Select(c => c.Key))} "
                 + $"cannot be told apart from {traitId} over the {samples.Count} samples fitted";
         }
         var traitDepth = StatisticalModels.SpearmanCorrelation.Correlate(samples.Select(s => fitted[s]).ToList(), samples.Select(s => depth[s]).ToList());
         var rows = new List<Row>();
         var fits = new List<Row>();
-        // Confounded: no site is fitted, and no term is dropped to get a fit (aging's rule). Every site still gets its row,
+        // Confounded: no site is fitted, and no covariate is dropped to get a fit (aging's rule). Every site still gets its row,
         // with mzLib's own counts and no value, as a site below support does: support is set out of reach, so nothing is fitted.
         var options = new SiteTraitOptions { Scale = OccupancyScale.Log2Odds, BoundCells = BoundCellModel.Sampling, RunDepth = depth,
             MinRuns = confounded is null ? new SiteTraitOptions().MinRuns : int.MaxValue };
@@ -813,9 +859,10 @@ public static class PtmQtlCore
                 ["replicate_variance"] = Num(e.ReplicateVariance),
                 ["residual_variance"] = Num(e.ResidualVariance),
                 ["residual_variance_borrowed"] = e.ResidualVarianceBorrowed,
+                ["replicate_term"] = e.ReplicateTerm,
                 ["counted_runs"] = (long)e.CountedRuns,
             });
         }
-        return new SiteTraitsResult(rows, fits, leftOut) { Covariates = terms, CovariatesNotFitted = notFitted, TraitDepth = traitDepth, Confounded = confounded };
+        return new SiteTraitsResult(rows, fits, leftOut) { Covariates = terms, CovariatesNotFitted = notFitted, RedundantTerms = redundant, TraitDepth = traitDepth, Confounded = confounded };
     }
 }

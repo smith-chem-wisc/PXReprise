@@ -7,14 +7,15 @@ using Quantification.PtmQtl;
 namespace PXReprise.Data.Tests;
 
 /// <summary>The ptmqtl.* engines (ptmQtl 025-030; our 026, 031): ptmQtl's reference case, reproduced.</summary>
-/// <remarks>Fixtures/ptmqtl-reference-v4 is ptmQtl's own `results/reference_case_v4` (DEF-PTM-PAIR v3: bounds, depth,
-/// D78's null; DEF-SITE-TRAIT v3: log2 odds, bounds as counts, covariates; see its PROVENANCE.md). The inputs are parsed as `tools/ptmqtl-reference`
-/// reads them; the engine core then has to give `expected/`: numbers to 1e-12 relative, text exactly.</remarks>
+/// <remarks>Fixtures/ptmqtl-reference-v6 is ptmQtl's own `results/reference_case_v6` (DEF-PTM-PAIR v4: bounds, depth, D96,
+/// D78's null; DEF-SITE-TRAIT v3: log2 odds, bounds as counts, covariates, D96; see its PROVENANCE.md). The inputs are parsed
+/// as `tools/ptmqtl-reference` reads them; the engine core then has to give `expected/`: numbers to 1e-12 relative (1e-8 for a
+/// site-trait row with counted runs, an optimizer's output), text exactly.</remarks>
 public class PtmQtlEngineTests
 {
     private static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
 
-    private static string Dir => Path.Combine(TestContext.CurrentContext.TestDirectory, "Fixtures", "ptmqtl-reference-v4");
+    private static string Dir => Path.Combine(TestContext.CurrentContext.TestDirectory, "Fixtures", "ptmqtl-reference-v6");
 
     private sealed record Pool(string Id, IReadOnlySet<string> Members);
 
@@ -73,7 +74,7 @@ public class PtmQtlEngineTests
                 o["previous_residue"].Length > 0 ? o["previous_residue"][0] : null)).ToList(),
             occupancy.Where(c => c["dataset"] == ds).Select(c => new StoredOccupancyCell(c["run"], c["protein"], int.Parse(c["position"], Inv),
                 c["residue"][0], c["site_type"], c["modification"], c["state"], D(c["fraction"]), D(c["intensity_modified"]),
-                D(c["intensity_total"]), bool.Parse(c["unmodified_quantified"]))).ToList(),
+                D(c["intensity_total"]), bool.Parse(c["unmodified_quantified"])) { ModifiedPsms = long.Parse(c["n_modified_psms"], Inv) }).ToList(),
             runs.Where(r => r["dataset"] == ds).ToDictionary(r => r["run"], r => r["combine_to"], StringComparer.Ordinal),
             unimod,
             enriched.Contains(ds))
@@ -200,6 +201,34 @@ public class PtmQtlEngineTests
         Assert.That(() => PtmQtlCore.SitePairs(mixed), Throws.TypeOf<RunnerException>().With.Message.Contains("never mixed"));
     }
 
+    /// <summary>ptmQtl D96: a site that a deposit's whole-proteome runs show modified in fewer than three spectra is in none of
+    /// its type A pairs, and is counted. The reference case has P5 S23 in 2 spectra of D1 and 3 of D2, and P6 S33 in 3 of
+    /// D1. A site whose spectra are not known is kept.</summary>
+    [Test]
+    public void ASiteSeenModifiedInFewerThanThreeSpectraIsInNoTypeAPair()
+    {
+        var all = Datasets().ToDictionary(d => d.DatasetId);
+        (string Proteins, long Sites) TypeA(PtmQtlDataset d)
+        {
+            var result = PtmQtlCore.SitePairs(d);
+            var proteins = result.Pairs.Where(p => p.Pair.ResultType == PairResultType.A).SelectMany(p => new[] { p.A.Protein, p.B.Protein });
+            return (string.Join(",", proteins.Where(p => p is "P5" or "P6").Distinct().Order(StringComparer.Ordinal)),
+                result.LeftOut["ptmQtl D96 sites left out: seen modified in fewer than 3 spectra"]);
+        }
+        var d1 = all["D1"];
+        var unknown = d1 with { Occupancy = d1.Occupancy.Select(c => c.Protein == "P5" ? c with { ModifiedPsms = null } : c).ToList() };
+        // Without run S2, which is then not a whole proteome (S3b), P6 is seen in 2 spectra of those that count.
+        var fewerRuns = d1 with { OccupancyRuns = d1.RunToSample.Keys.Where(r => r != "S2").ToHashSet(StringComparer.Ordinal) };
+        Assert.Multiple(() =>
+        {
+            Assert.That(PtmQtlCore.MinModifiedPsms, Is.EqualTo(3));
+            Assert.That(TypeA(d1), Is.EqualTo(("P6", 1L)));
+            Assert.That(TypeA(all["D2"]), Is.EqualTo(("P5", 0L)));
+            Assert.That(TypeA(unknown), Is.EqualTo(("P5,P6", 0L)));
+            Assert.That(TypeA(fewerRuns), Is.EqualTo(("", 2L)));
+        });
+    }
+
     /// <summary>v3's bounds at their edges, each counted, none guessed: an <c>intensity_unassigned</c> cell counts as
     /// stored, so no covered-zero is added there; an engine cell that saw the modified form where nothing is stored is
     /// counted, never added; the files of a design sample MetaMorpheus pooled (P32) are read as that sample; the
@@ -318,8 +347,16 @@ public class PtmQtlEngineTests
         Assert.That(expected.Select(e => e["scope"]).Distinct(), Is.EqualTo(new[] { "D1", "D4" }));
         Assert.That(expected.Select(e => e["response"]).Distinct(), Is.EqualTo(new[] { "log2_odds_occupancy" }));
         Assert.That(expected.Any(e => e["status"] == "Fitted" && int.Parse(e["counted_runs"], Inv) > 0), "the case fits a site with counted runs");
+        // D88: a site whose replicates hold one run each is fitted without the replicate term, measured only and counted;
+        // D87: a site with no replicate measured twice borrows the run-to-run variance.
+        var noTerm = expected.Where(e => e["status"] == "Fitted" && e["replicate_term"] == "False").ToList();
+        Assert.That(noTerm.Select(e => e["counted_runs"] == "0").Distinct().Order(), Is.EqualTo(new[] { false, true }), "D88, both paths");
+        Assert.That(noTerm.Select(e => e["replicate_variance"]).Distinct(), Is.EqualTo(new[] { "" }), "D88: no replicate variance, never 0");
+        Assert.That(expected.Any(e => e["status"] == "Fitted" && e["replicate_term"] == "True" && e["residual_variance_borrowed"] == "True"), "D87");
+        // D96: P5 S23 is seen modified in 2 spectra of D1, so it has no row there; P6 S33, seen in 3, has one.
+        Assert.That(expected.Where(e => e["scope"] == "D1").Select(e => e["protein_accessions"]).Where(p => p is "P5" or "P6"), Is.EqualTo(new[] { "P6" }), "D96");
         string[] side = ["status", "df", "replicates", "median_fraction", "replicate_variance", "residual_variance", "covariates",
-            "residual_variance_borrowed", "counted_runs"];
+            "residual_variance_borrowed", "counted_runs", "replicate_term"];
         foreach (var ds in Datasets().Where(d => d.DatasetId is "D1" or "D4"))
         {
             var samples = Tsv("inputs/runs.tsv").Where(r => r["dataset"] == ds.DatasetId).GroupBy(r => r["combine_to"]).ToList();
@@ -737,11 +774,12 @@ public class PtmQtlEngineTests
             ["sex"] = new Dictionary<string, string> { ["a"] = "M", ["b"] = "F", ["c"] = "M" },
             ["tissue"] = new Dictionary<string, string> { ["a"] = "liver", ["b"] = "liver", ["c"] = "liver" },
         };
-        var (values, terms, notFitted) = PtmQtlCore.CovariateDesign(levels, ["a", "b", "c"]);
+        var (values, terms, notFitted, redundant) = PtmQtlCore.CovariateDesign(levels, ["a", "b", "c"]);
         Assert.Multiple(() =>
         {
             Assert.That(terms, Is.EqualTo(new[] { "sex=M" }));
             Assert.That(notFitted, Is.EqualTo(new[] { "tissue" }));
+            Assert.That(redundant, Is.Empty);
             Assert.That((values["a"].Single(), values["b"].Single()), Is.EqualTo((1.0, 0.0)));
         });
         Assert.That(() => PtmQtlCore.CovariateDesign(levels, ["a", "z"]), Throws.TypeOf<RunnerException>().With.Message.Contains("no value of the covariate sex"));
@@ -771,13 +809,56 @@ public class PtmQtlEngineTests
             Assert.That(confounded.Fits.Select(f => f["covariates"]).Distinct(), Is.EqualTo(new[] { "acquisition_batch=b24;acquisition_batch=b3;sex=M" }));
             Assert.That(fine.Confounded, Is.Null);
         });
+        // Two covariates that only together give the ages: neither alone is named, so both are.
         var together = new Dictionary<string, IReadOnlyDictionary<string, string>>
         {
-            ["sex"] = batch["sex"],
-            ["sex_again"] = batch["sex"],
+            ["old"] = runs.ToDictionary(r => r["combine_to"], r => r["age_months"] == "24" ? "yes" : "no", StringComparer.Ordinal),
+            ["young"] = runs.ToDictionary(r => r["combine_to"], r => r["age_months"] == "3" ? "yes" : "no", StringComparer.Ordinal),
         };
         Assert.That(PtmQtlCore.SiteTraits(d4, "age_months", trait, replicate, together).Confounded,
-            Does.StartWith("the covariate(s) sex, sex_again cannot be told apart"));
+            Does.StartWith("the covariate(s) old, young cannot be told apart from age_months"));
+    }
+
+    /// <summary>ptmQtl D98: covariates that overlap one another and not the trait do not stop the fit. The redundant term is
+    /// left out and named, and the trait's fit is the same whichever covariate it is taken from.</summary>
+    [Test]
+    public void CovariatesThatOverlapOneAnotherAndNotTheTraitAreFittedWithoutTheRedundantTerm()
+    {
+        var d4 = Datasets().Single(d => d.DatasetId == "D4");
+        var runs = Tsv("inputs/runs.tsv").Where(r => r["dataset"] == "D4").ToList();
+        Dictionary<string, string> Per(Func<Dictionary<string, string>, string> value) => runs.ToDictionary(r => r["combine_to"], value, StringComparer.Ordinal);
+        var trait = runs.ToDictionary(r => r["combine_to"], r => D(r["age_months"]), StringComparer.Ordinal);
+        SiteTraitsResult Fit(params (string Name, Dictionary<string, string> LevelOf)[] covariates) => PtmQtlCore.SiteTraits(d4, "age_months", trait,
+            Per(r => r["replicate"]), covariates.ToDictionary(c => c.Name, c => (IReadOnlyDictionary<string, string>)c.LevelOf));
+        var sex = Per(r => r["sex"]);
+        // Four batches of three animals, one of each age and all of one sex: sex is a sum of batches, and age is still apart.
+        var batch = Per(r => "b" + int.Parse(r["replicate"][1..], Inv) % 4);
+
+        // The same covariate twice gives the fit exactly what it gives once.
+        var samples = trait.Keys.ToList();
+        var once = PtmQtlCore.CovariateDesign(new Dictionary<string, IReadOnlyDictionary<string, string>> { ["sex"] = sex }, samples);
+        var twice = PtmQtlCore.CovariateDesign(new Dictionary<string, IReadOnlyDictionary<string, string>> { ["sex"] = sex, ["sex_again"] = sex }, samples);
+        var batchFirst = Fit(("acquisition_batch", batch), ("sex", sex));
+        var sexFirst = Fit(("sex", sex), ("the_batch", batch));
+        static double Value(Row row, string column) => row[column] is double d ? d : double.NaN;
+        Assert.Multiple(() =>
+        {
+            Assert.That((once.Terms, once.Redundant), Is.EqualTo((new[] { "sex=M" }, Array.Empty<string>())));
+            Assert.That((twice.Terms, twice.Redundant), Is.EqualTo((new[] { "sex=M" }, new[] { "sex_again=M" })));
+            Assert.That(samples.All(s => twice.Values[s].SequenceEqual(once.Values[s])));
+            Assert.That((batchFirst.Confounded, sexFirst.Confounded), Is.EqualTo(((string?)null, (string?)null)));
+            Assert.That((batchFirst.Covariates, batchFirst.RedundantTerms), Is.EqualTo((
+                new[] { "acquisition_batch=b1", "acquisition_batch=b2", "acquisition_batch=b3" }, new[] { "sex=M" })));
+            Assert.That((sexFirst.Covariates.Count, sexFirst.RedundantTerms.Count), Is.EqualTo((3, 1)));
+            Assert.That(sexFirst.RedundantTerms.Single(), Does.StartWith("the_batch="));
+            Assert.That(batchFirst.Fits.Count(f => (string)f["status"]! == "Fitted"), Is.GreaterThan(0));
+            Assert.That(sexFirst.Fits.Select(f => (f["feature_key"], f["status"])), Is.EqualTo(batchFirst.Fits.Select(f => (f["feature_key"], f["status"]))));
+            // An optimizer's output, so compared to 1e-6 relative.
+            foreach (var (a, b) in batchFirst.Rows.Zip(sexFirst.Rows))
+                foreach (var column in new[] { "beta_int", "se_int", "p_int" })
+                    Assert.That(Value(b, column), double.IsNaN(Value(a, column)) ? Is.NaN : Is.EqualTo(Value(a, column)).Within(1e-4).Percent,
+                        $"{a["feature_key"]} {column}");
+        });
     }
 
     /// <summary>site_pairs on two real mouse bundles, then pool_pairs over their artefacts (scratch store; the

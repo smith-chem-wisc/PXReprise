@@ -274,7 +274,10 @@ public static partial class CatalogBuilder
     /// <c>precursors_1pct</c>, <c>dataset_overview.n_precursors_1pct</c>, a <c>quant_scale</c> of its own and <c>dia</c> checks,
     /// <c>CatalogDia.cs</c>), adds <c>modification_categories</c> with <c>mzlib_category</c> and <c>sequence_window</c> on
     /// <c>ptm_sites_by_chemistry</c> (PXR-R55), adds <c>age_effects_by_lifespan</c> over aging's layer 0.8.0, and counts the
-    /// protein groups of a DIA dataset that has none stored as NULL, not 0 (PXR-R98).</remarks>
+    /// protein groups of a DIA dataset that has none stored as NULL, not 0 (PXR-R98). It also files the 1% counts and the ID
+    /// rate of a search by MetaMorpheus 1.1.15 or later, and adds <c>metrics.definition_version</c>
+    /// (<c>CatalogFilterCounts.cs</c>). It serves each search's own <c>QuantificationMethods.md</c> in <c>quantification_methods</c>
+    /// (<c>CatalogQuantificationMethods.cs</c>; QuantProject DATAREPO-M1).</remarks>
     public static string CatalogVersion => SchemaContract.IsPython0320 ? "8" : "19";
 
     /// <summary>Bundle tables a catalog does not hold. PSMs are archived per deposit, never in a catalog (PXReprise's
@@ -435,6 +438,7 @@ public static partial class CatalogBuilder
         DepositContactsTable,
         DepositReferencesTable,
         ModificationCategoriesTable,
+        QuantificationMethodsTable,
     ];
 
     /// <summary>Views that apply the producing search engine's acceptance rule, so no caller has to restate
@@ -641,7 +645,7 @@ public static partial class CatalogBuilder
           + "a DDA search it is the test the ingest applied to `peptidoform_ions`, "
           + "so the two hold the same peptidoforms wherever the search left the AllPeptides.psmtsv the ions are read from. "
           + "Contaminants are left out. **It is not the producer's own peptide count:** that is in `metrics` "
-          + "(`name = 'peptides'`, `scope = 'dataset'`); `dataset_overview.n_peptidoforms_1pct` counts this view. For "
+          + "(`name = 'peptides'`, `scope = 'dataset'`; a DIA search has none); `dataset_overview.n_peptidoforms_1pct` counts this view. For "
           + "every search up to 1.1.14 this is the rule datarepo 1.4.5 used. Compare counts across datasets on one rule "
           + "(`confidence_rule`) and one MetaMorpheus release (`datasets.search_engine_version`).";
 
@@ -655,7 +659,7 @@ public static partial class CatalogBuilder
     internal const string OverviewPeptidoformsDoc =
         "Target peptidoforms in `peptidoforms_1pct`: those that pass the search's own filter, as `confidence_rule` names "
         + "it, at or below 0.01. Not the producer's peptide count, which is in `metrics` (`name = 'peptides'`, "
-        + "`scope = 'dataset'`).";
+        + "`scope = 'dataset'`; a DIA search has none).";
 
     /// <summary>What the derived tables and views MEAN, for <c>datarepo mcp</c>'s describe tool.</summary>
     /// <remarks>
@@ -705,7 +709,8 @@ public static partial class CatalogBuilder
                     + "search: FlashLFQ's MS1 apex); `dia_fragment_area` (a DIA search: summed MS2 fragment areas); for an isobaric "
                     + "search `reporter_ms2` or `reporter_ms3` (where every run's `runs.reporter_level` agrees), "
                     + "`reporter_level_mixed` (they differ) or `reporter_level_not_recorded` (any run's is unknown); NULL for any "
-                    + "other method. **Never pool values across `quant_scale`**; effects may be combined under "
+                    + "other method. **Never pool values across `quant_scale`**, and one scale does not make two datasets' values "
+                    + "comparable either; effects may be combined under "
                     + "`aging:DEF-AGE-EFFECT-META` v1.4, TMT read at MS3 only, with one method term per dataset. A dataset "
                     + "`reporter_level_mixed` or `reporter_level_not_recorded` is on neither track.",
                 ["confidence_rule"] = "The search's 1% rule, as `datasets.confidence_rule` records it: the identification "
@@ -720,12 +725,12 @@ public static partial class CatalogBuilder
                     + "protein in the searched databases has), `protein_group` from 1.1.13 (no other protein GROUP has it; "
                     + "QuantProject DEF-PROT-UNIQUE). Group-level counts are never lower. Never compare, pool or threshold "
                     + "the two across datasets of different scope. NULL: another engine, or a version that does not parse.",
-                ["n_ptm_sites"] = "Rows in `ptm_sites`, at any ambiguity level, contaminants included.",
+                ["n_ptm_sites"] = "Rows in `ptm_sites`, at any ambiguity level, contaminants included." + ReagentSitesDoc,
                 ["n_quant_values"] = "Rows in `quant_values` for this dataset: per-run values and, from 1.4.0, design "
                     + "samples' pooled values (`assays.assay_kind`), every definition together. A size, not a measure: "
                     + "never compare it across definitions.",
                 ["n_open_findings"] = "Findings at severity warning or error. Read them before quoting "
-                    + "any number from this row.",
+                    + "any number from this row." + LowCoreUseDoc,
                 ["restrictions"] = "The uses the producer says this whole dataset is UNFIT for, e.g. "
                     + "`protein_statistics` or `occupancy`, sorted; each one's reason is in `dataset_restrictions`. "
                     + "READ IT before using a number from the dataset. Empty when the manifest entry restricts "
@@ -1023,7 +1028,7 @@ public static partial class CatalogBuilder
             }),
         [GoAccessionTermsTable] = new(
             "Every entry of each target database file a served search read, with the GO terms it is annotated to DIRECTLY "
-            + "and its own evidence (`go:DEF-ACCESSION-GO-ANNOTATION v1`, `go.annotate_databases`, mzLib's "
+            + "and its own evidence (`go:DEF-ACCESSION-GO-ANNOTATION v2`, `go.annotate_databases`, mzLib's "
             + "`GoAccessionAnnotation`). Stored once per FILE and shared by every search that read it, never per bundle. All "
             + "three aspects. **Every entry has at least one row**: an entry with no term has one term-less row (`go_id` "
             + "NULL), so 'in the database with no GO' is not 'not in the database'. Ancestors are not rows: join `go_id` to "
@@ -1071,7 +1076,7 @@ public static partial class CatalogBuilder
             }),
         [GoGroupStatusTable] = new(
             "Every non-decoy protein group of each served search, whatever its q-value, ONCE, with go's "
-            + "`annotation_status` (`go:DEF-GROUP-GO-ANNOTATION v1`, D19's precedence): `annotated` (a member carries a term, "
+            + "`annotation_status` (`go:DEF-GROUP-GO-ANNOTATION v2`, D19's precedence): `annotated` (a member carries a term, "
             + "of any aspect), else `contaminant` (the group is marked contaminant), else `no_entry` (a member is not in the "
             + "search's databases), else `no_go_terms`. **This is where a group with no `protein_localizations` row says "
             + "why**: no term at all, or terms but none in `cellular_component` (`n_cc_terms = 0`). go's five header counters "
@@ -1158,7 +1163,8 @@ public static partial class CatalogBuilder
             "One row per (dataset, use) the producer says the WHOLE dataset is unfit for (the manifest's "
             + "`restrictions`, aging DATAREPO-74), with the producer's reason. The dataset is still in every table, "
             + "and nothing here filters it: a use listed here is the producer's ruling that the dataset must not be "
-            + "used that way, so an analysis of that kind leaves the dataset out itself. The uses: "
+            + "used that way, so an analysis of that kind leaves the dataset out itself, or, where the reason gives terms for "
+            + "using it, keeps to the terms. The uses: "
             + "`protein_statistics` (protein-level statistics), `quantitation` (any quantity), `age_analysis`, "
             + "`any_analysis` (none at all), `occupancy` (PTM site occupancy, e.g. a pulldown that inflates the "
             + "modified form on purpose) and `cysteine` (cysteine peptides and sites, e.g. a search that fixed "
@@ -1311,6 +1317,7 @@ public static partial class CatalogBuilder
                 ["n_names"] = "How many engine names collapsed into this row. Greater than 1 is the case "
                     + "this view exists for.",
             }),
+        [QuantificationMethodsTable] = QuantificationMethodsDoc(),
         [ModificationCategoriesTable] = new(
             "One row per dataset and modification name: the category MetaMorpheus wrote it under, read at build from "
             + "`peptidoforms.engine_full_sequences`. Join it to `ptm_sites` on (`dataset_id`, `modification_name`). "
@@ -1374,6 +1381,7 @@ public static partial class CatalogBuilder
                     + "the SDRF was asked and answered `not available` (G42), and no row says it was never "
                     + "asked. Never mapped to a term here.",
                 StringComparer.Ordinal),
+            ["metrics"] = new Dictionary<string, string>(StringComparer.Ordinal) { [DefinitionVersionColumn] = DefinitionVersionDoc },
         };
 
     /// <summary>The core table the discovery census fills at build (<see cref="CandidateCensus"/>).</summary>
@@ -1519,6 +1527,14 @@ public static partial class CatalogBuilder
         return found;
     }
 
+    /// <summary>The newest of one layer's deliveries that this build can load: written at the version of the layer it carries.</summary>
+    /// <remarks>A build refuses a delivery of another version. While an instance moves between releases its store holds both versions, so
+    /// the newest of all would stop whichever program did not write it. Where none can be loaded, this is the newest, which the build
+    /// then refuses and says why.</remarks>
+    /// <param name="deliveries">The layer's deliveries, oldest first (<see cref="DiscoverStudyBundles"/>); at least one.</param>
+    public static StudyBundleRef NewestDelivery(string layer, IReadOnlyList<StudyBundleRef> deliveries) =>
+        (Tables.Study.ContainsKey(layer) ? deliveries.LastOrDefault(d => d.LayerVersion == SchemaContract.StudyVersion(layer)) : null) ?? deliveries[^1];
+
     /// <summary>Choose at most one study bundle per layer, and load none unless asked.</summary>
     /// <remarks><b>Study bundles are opt-in.</b> A build that names no layer gets the empty study tables it has
     /// had since 0.6.0, which is the honest default: a catalog that silently picked up whichever model results
@@ -1526,7 +1542,7 @@ public static partial class CatalogBuilder
     /// earlier, with nothing in either to say why.</remarks>
     /// <param name="store">The instance's bundle store; study bundles live under its <c>_study/</c> directory.</param>
     /// <param name="pins"><c>{layer: bundle id or unique prefix}</c>.</param>
-    /// <param name="latest">Layers to take the newest delivery of.</param>
+    /// <param name="latest">Layers to take the newest delivery of, as <see cref="NewestDelivery"/> chooses it.</param>
     /// <param name="release">The release this catalog is for. <paramref name="latest"/> is then refused, for
     /// the same reason D11 refuses it for datasets -- a release that can pick up a later re-fit is not a release.</param>
     /// <exception cref="CatalogException">A layer has no delivery, a pin matches none or several, a layer is both
@@ -1559,7 +1575,7 @@ public static partial class CatalogBuilder
                     + "Run `datarepo study` for it first.");
             if (!pins.TryGetValue(layer, out var pin))
             {
-                chosen.Add(candidates[^1]);
+                chosen.Add(NewestDelivery(layer, candidates));
                 continue;
             }
             var matches = candidates.Where(c => c.BundleId.StartsWith(pin, StringComparison.Ordinal)).ToList();
@@ -2005,6 +2021,8 @@ public static partial class CatalogBuilder
             using (var con = Open(staging, readOnly: false))
             {
                 rowCounts = LoadTables(con, bundles, views);
+                var filterCounts = AddFilterCounts(con, bundles);
+                foreach (var ((_, table), n) in filterCounts) rowCounts[table] = rowCounts.GetValueOrDefault(table) + n;
                 Lap("tables");
                 var derivedChecks = BuildDerived(con, bundles, Lap, derivedRoot, out derivedComputed, out derivedReused, out var reconciliationTerms);
                 studyCounts = CreateStudyTables(con, study);
@@ -2023,13 +2041,14 @@ public static partial class CatalogBuilder
                     CreateRunExclusions(con, exclusions);
                     CreateRestrictions(con, restrictions);
                     CreateDeposits(con);
+                    CreateQuantificationMethods(con, bundles);
                     PrideRecords.CreateTables(con, pride);
                     foreach (var (name, body) in RunViews) Exec(con, $"CREATE VIEW \"{name}\" AS {body}");
                 }
                 if (census is not null) rowCounts[CandidateCensus.Table] = LoadCandidates(con, census, bundles);
                 Lap("manifest");
                 checks = [
-                    .. CheckRowCounts(con, bundles),
+                    .. CheckRowCounts(con, bundles, filterCounts),
                     .. views ? [IntegrityCheckedAtIngest()] : CheckIntegrity(con),
                     .. CheckDia(con),
                     .. derivedChecks,
@@ -2676,7 +2695,8 @@ public static partial class CatalogBuilder
     /// <summary>Every schema table as the union of the bundles that hold it: a copy, or with <paramref name="views"/> a
     /// view over the bundles' Parquet (D48 step 1).</summary>
     /// <remarks>In a views catalog <c>samples</c> is still copied (a few thousand rows): its <c>&lt;column&gt;_name</c>
-    /// columns are added by ALTER and UPDATE (G74), which a view cannot take. ptmQtl's tables come from their artefacts
+    /// columns are added by ALTER and UPDATE (G74), which a view cannot take. So are <see cref="FilterCountTables"/> and <c>findings</c>, whose
+    /// rows <see cref="AddFilterCounts"/> adds and leaves out. ptmQtl's tables come from their artefacts
     /// (<see cref="LoadPtmQtlRows"/>), and go's three are derived by <see cref="BuildGo"/> in both layouts, so here they are
     /// left for that.</remarks>
     private static Dictionary<string, long> LoadTables(DuckDBConnection con, IReadOnlyList<BundleRef> bundles, bool views = false)
@@ -2689,7 +2709,7 @@ public static partial class CatalogBuilder
             if (GoActive && Runner.GoTables.Contains(table)) continue;  // never in a bundle; derived from go's reference tables
             if (views && GoActive && PtmQtlTables.Values.Contains(table)) continue;
             if (LeftInBundles.Contains(table)) continue;
-            var asView = views && table != "samples";
+            var asView = views && table is not ("samples" or "findings") && !FilterCountTables.Contains(table);
             var parts = new List<string>();
             foreach (var r in bundles)
             {
@@ -2900,7 +2920,7 @@ public static partial class CatalogBuilder
             (SELECT count(*) FROM ptm_sites ps WHERE ps.dataset_id = d.dataset_id) AS n_ptm_sites,
             (SELECT count(*) FROM quant_values q WHERE q.dataset_id = d.dataset_id) AS n_quant_values,
             (SELECT count(*) FROM findings f
-              WHERE f.dataset_id = d.dataset_id AND f.severity IN ('warning', 'error')) AS n_open_findings
+              WHERE f.dataset_id = d.dataset_id AND f.severity IN ('warning', 'error'){AboutTheDataSql("f.code")}{(SchemaContract.IsPython0320 ? "" : $" AND NOT ({OnlyEmptyChannelsSql("f")})")}) AS n_open_findings
         FROM datasets d
 ";
 
@@ -3046,7 +3066,9 @@ public static partial class CatalogBuilder
     /// and a table left in the bundles (<see cref="LeftInBundles"/>), is counted from each Parquet file's footer, all
     /// footers in one read. Counting a view per bundle lists every bundle's file each time: on aging's 170 bundles,
     /// 0.13 s for each of 3,310 checks.</para></remarks>
-    private static List<CatalogCheck> CheckRowCounts(DuckDBConnection con, IReadOnlyList<BundleRef> bundles)
+    /// <param name="added">The rows the build itself added to a copied table (<see cref="AddFilterCounts"/>).</param>
+    private static List<CatalogCheck> CheckRowCounts(DuckDBConnection con, IReadOnlyList<BundleRef> bundles,
+        IReadOnlyDictionary<(string BundleId, string Table), long> added)
     {
         var copied = Query(con, "SELECT table_name FROM information_schema.tables WHERE table_type = 'BASE TABLE'")
             .Select(row => (string)row[0]!).ToHashSet(StringComparer.Ordinal);
@@ -3065,7 +3087,8 @@ public static partial class CatalogBuilder
                 }
                 long? observed;
                 if (copied.Contains(table))
-                    (observed, _) = CountAndExample(con, $"SELECT count(*), NULL FROM \"{table}\" WHERE bundle_id = ?", r.BundleId);
+                    observed = CountAndExample(con, $"SELECT count(*), NULL FROM \"{table}\" WHERE bundle_id = ?", r.BundleId).Count
+                        - added.GetValueOrDefault((r.BundleId, table));
                 else
                     observed = r.TablePath(table) is { } path ? footers.GetValueOrDefault(AsPosix(path)) : 0;
                 checks.Add(new CatalogCheck($"{r.DatasetId}/{table}", "row_count", observed == expected, observed, expected,
@@ -3215,8 +3238,31 @@ public static partial class CatalogBuilder
                 checks.Add(new CatalogCheck($"{layer}.curated_design_factors: one sample's runs carry the same factor rows",
                     "study-design", split == 0, split, 0, split == 0 ? null : $"e.g. sample {PyStr(example)}"));
             }
+            if (AnnotationsActive) checks.AddRange(CheckEffects(con, r));
         }
         return checks;
+    }
+
+    /// <summary>Whether a delivery's age effects are ones its datasets could have given (G166): the organism is the datasets' own, and no
+    /// fit took more samples than the dataset has assays. Only a table the delivery fills is checked.</summary>
+    /// <remarks>The bound is assays, not samples. One mouse's two extracts are one sample and two values of a paired fit: PXD036532 has 34
+    /// samples and fits of 68.</remarks>
+    private static IEnumerable<CatalogCheck> CheckEffects(DuckDBConnection con, StudyBundleRef delivery)
+    {
+        CatalogCheck Check(string claim, string sql)
+        {
+            var (wrong, example) = CountAndExample(con, sql);
+            return new CatalogCheck($"{delivery.Layer}.{claim}", "study-effect", wrong == 0, wrong, 0, wrong == 0 ? null : $"e.g. {PyStr(example)}");
+        }
+        foreach (var (table, dataset) in new[] { ("age_effects", "dataset_id"), ("age_effect_refusals", "dataset_id"), ("age_effect_meta", "unnest(dataset_ids)") })
+            if (delivery.RowCounts.GetValueOrDefault(table) > 0)
+                yield return Check($"{table}.organism is its datasets' own",
+                    $"SELECT count(*), min(dataset || ' ' || organism) FROM (SELECT DISTINCT {dataset} AS dataset, organism FROM \"{table}\") e "
+                    + "WHERE NOT EXISTS (SELECT 1 FROM samples s WHERE s.dataset_id = e.dataset AND s.organism = e.organism)");
+        if (delivery.RowCounts.GetValueOrDefault("age_effects") > 0)
+            yield return Check("age_effects.n_samples is at most the dataset's assays",
+                "SELECT count(*), min(dataset_id || ' ' || n) FROM (SELECT dataset_id, max(n_samples) AS n FROM age_effects GROUP BY 1) e "
+                + "WHERE n > (SELECT count(*) FROM assays a WHERE a.dataset_id = e.dataset_id)");
     }
 
     /// <summary>The catalog's account of itself: what went in, what came out, and what was checked.</summary>
@@ -3377,7 +3423,7 @@ public static partial class CatalogBuilder
         var views = viewNames.ToHashSet(StringComparer.Ordinal);
         foreach (var name in DerivedTables.Concat(viewNames))
         {
-            if ((name is AnnotationsTable or RunExclusionsTable or RestrictionsTable or DepositsTable or ModificationCategoriesTable || PrideTables.Contains(name)) && !AnnotationsActive) continue;
+            if ((name is AnnotationsTable or RunExclusionsTable or RestrictionsTable or DepositsTable or ModificationCategoriesTable or QuantificationMethodsTable || PrideTables.Contains(name)) && !AnnotationsActive) continue;
             var rows = Count(con, $"SELECT count(*) FROM \"{name}\"");
             Exec(con, "INSERT INTO catalog_tables VALUES (?, ?, ?)", name, rows, views.Contains(name) ? "view" : "derived");
         }

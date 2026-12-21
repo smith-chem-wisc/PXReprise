@@ -16,13 +16,29 @@ namespace PXReprise.Batch;
 /// A package is a probed deposit's folder with <c>READY.json</c> written last, naming every file with its size and
 /// SHA-256, so the controller takes nothing half-copied or changed in transit.
 /// </summary>
-public sealed class WorkerShare(string root)
+public sealed class WorkerShare(string root, string role = WorkerConfig.ProbeRole)
 {
     public string Root { get; } = root;
+
+    /// <summary>
+    /// Decision 0115: whose files these are. A probe worker and a search worker share one folder: control, software,
+    /// databases, library sets and the question are shared; each role has its own assignments, outbox and heartbeat.
+    /// </summary>
+    public string Role { get; } = role is WorkerConfig.ProbeRole or WorkerConfig.SearchRole
+        ? role : throw new ArgumentException($"a worker's role is {WorkerConfig.ProbeRole} or {WorkerConfig.SearchRole}, not '{role}'", nameof(role));
+
+    private bool IsSearch => Role == WorkerConfig.SearchRole;
     public string Control => Path.Combine(Root, "control");
-    public string AssignmentsFile => Path.Combine(Root, "accessions", "assigned.tsv");
-    public string Deposits => Path.Combine(Root, "deposits");
-    public string HeartbeatFile => Path.Combine(Root, "status", "status.json");
+    /// <summary>The search worker's own folder (decision 0115). Hand jobs (<c>jobs\</c>, <c>out\NNN-…</c>) may sit beside.</summary>
+    public string SearchDir => Path.Combine(Root, "search");
+    public string AssignmentsFile => IsSearch ? Path.Combine(SearchDir, "assigned.tsv") : Path.Combine(Root, "accessions", "assigned.tsv");
+    /// <summary>Where packages are handed back: a probe worker's <c>deposits\</c>, a search worker's <c>search\out\</c>.</summary>
+    public string Deposits => IsSearch ? Path.Combine(SearchDir, "out") : Path.Combine(Root, "deposits");
+    public string HeartbeatFile => Path.Combine(Root, "status", IsSearch ? "search.json" : "status.json");
+    /// <summary>Decision 0115: per assigned deposit, what only the controller knows and the search needs (<c>facts.json</c>).</summary>
+    public string AssignmentFactsDir => Path.Combine(SearchDir, "assignments");
+    /// <summary>This role's package schema.</summary>
+    public string Schema => IsSearch ? SearchPackageSchema : PackageSchema;
     public string CurrentFile => Path.Combine(Control, "current.toml");
     public string LimitsFile => Path.Combine(Control, "deposit_limits.toml");
     public string ReleasesFile => Path.Combine(Control, "releases.tsv");
@@ -30,6 +46,8 @@ public sealed class WorkerShare(string root)
     public string StopFile => Path.Combine(Control, "STOP");
     public string Software => Path.Combine(Root, "software");
     public string DatabaseSets => Path.Combine(Root, "db");
+    /// <summary>Decision 0115: frozen copies of the controller's spectral library chains, which a search worker reads.</summary>
+    public string LibrarySets => Path.Combine(Root, "libraries");
     /// <summary>The question the controller's driver loaded, with the files it reads, for the worker to run.</summary>
     public string QuestionDir => Path.Combine(Control, "question");
     public string QuestionFile => Path.Combine(QuestionDir, "question.toml");
@@ -38,6 +56,8 @@ public sealed class WorkerShare(string root)
     public const string StateEntryName = "state_entry.json";
     public const string DecisionsName = "decisions.tsv";
     public const string PackageSchema = "pxreprise probe package 1";
+    /// <summary>Decision 0115: a search worker's package, a whole search handed back; it never carries raw files.</summary>
+    public const string SearchPackageSchema = "pxreprise search package 1";
 
     // A search key: an accession, or a split deposit's group search (v0.4.43, PXD027754-mouse).
     private static readonly Regex Accession = new(@"^PXD\d+(-[a-z0-9]+)?$", RegexOptions.CultureInvariant);
@@ -79,6 +99,26 @@ public sealed class WorkerShare(string root)
         return rows;
     }
 
+    /// <summary>
+    /// Decision 0115: writes what a search worker needs to know of an assigned deposit and cannot read for itself (the
+    /// profile, the chemistry, the probe's precursor offsets, the enriched classes) as <c>search\assignments\&lt;acc&gt;\facts.json</c>,
+    /// whole (written beside, then renamed).
+    /// </summary>
+    public string WriteAssignmentFacts(string accession, JsonObject facts)
+    {
+        if (!Accession.IsMatch(accession)) throw new ArgumentException($"not an accession: {accession}", nameof(accession));
+        string path = Path.Combine(AssignmentFactsDir, accession, "facts.json");
+        WriteReplacing(path, facts.ToJsonString(new JsonSerializerOptions { WriteIndented = true, Encoder = Envelope.Json.Encoder }) + "\n");
+        return path;
+    }
+
+    /// <summary>The facts written for <paramref name="accession"/>, or null when there are none.</summary>
+    public JsonObject? ReadAssignmentFacts(string accession)
+    {
+        string path = Path.Combine(AssignmentFactsDir, accession, "facts.json");
+        return File.Exists(path) ? JsonNode.Parse(File.ReadAllText(path))!.AsObject() : null;
+    }
+
     // ------------------------------------------------------------------ heartbeat
 
     /// <summary>The worker's heartbeat: <paramref name="status"/> with the time it was written.</summary>
@@ -108,9 +148,12 @@ public sealed class WorkerShare(string root)
 
     /// <summary>No heartbeat, none for longer than <paramref name="after"/>, or one saying the worker has stopped or never
     /// started (a fresh "stopped" must not keep the controller waiting for hours).</summary>
-    public bool Quiet(TimeSpan after, DateTime nowUtc)
+    public bool Quiet(TimeSpan after, DateTime nowUtc) => Quiet(Heartbeat(), after, nowUtc);
+
+    /// <summary><see cref="Quiet(TimeSpan, DateTime)"/> on a heartbeat already read.</summary>
+    public static bool Quiet((DateTime? Utc, string? State) heartbeat, TimeSpan after, DateTime nowUtc)
     {
-        var (t, state) = Heartbeat();
+        var (t, state) = heartbeat;
         return t is not { } u || nowUtc - u > after
                || state is not null && (state.StartsWith("stopped", StringComparison.Ordinal) || state.StartsWith("not started", StringComparison.Ordinal));
     }
@@ -121,7 +164,8 @@ public sealed class WorkerShare(string root)
     /// <c>control\current.toml</c>: what the worker runs. <see cref="Generation"/> rises with every change; the worker stops
     /// between deposits when it does, so a change is acted on at once and never half-way through a probe.
     /// </summary>
-    public sealed record Current(int Generation, string Pxreprise, string? Software, string? MetaMorpheus, string? Dotnet, string? DatabaseSet);
+    public sealed record Current(int Generation, string Pxreprise, string? Software, string? MetaMorpheus, string? Dotnet, string? DatabaseSet,
+        string? LibrarySet = null);
 
     /// <summary>The current release, or null when there is none yet.</summary>
     public Current? ReadCurrent()
@@ -129,7 +173,7 @@ public sealed class WorkerShare(string root)
         if (!File.Exists(CurrentFile)) return null;
         var t = TomlSection.Load(CurrentFile);
         var c = new Current(checked((int)t.RequiredInteger("generation")), t.RequiredString("pxreprise"), t.OptionalString("software"),
-            t.OptionalString("metamorpheus"), t.OptionalString("dotnet"), t.OptionalString("database_set"));
+            t.OptionalString("metamorpheus"), t.OptionalString("dotnet"), t.OptionalString("database_set"), t.OptionalString("library_set"));
         t.RefuseUnknownKeys();
         return c;
     }
@@ -138,12 +182,44 @@ public sealed class WorkerShare(string root)
     public string? DatabaseSetIdentity(Current c) =>
         c.DatabaseSet is { } set ? Sha256Sums.Identity(Path.Combine(DatabaseSets, set, Sha256Sums.FileName)) : null;
 
+    /// <summary>The identity of the library set <paramref name="c"/> names (decision 0115), or null when it names none.</summary>
+    public string? LibrarySetIdentity(Current c) =>
+        c.LibrarySet is { } set ? Sha256Sums.Identity(Path.Combine(LibrarySets, set, Sha256Sums.FileName)) : null;
+
+    /// <summary>
+    /// Decision 0115: freezes the spectral library chains under <paramref name="libraryRoot"/> (the controller's
+    /// <c>spectral_library_root</c>) into <c>libraries\&lt;utc&gt;\</c>: each chain's current version, a registry of only those,
+    /// <c>set.json</c> (why, when, where from, the chains) and SHA256SUMS. Built beside, then put in place whole, so a worker
+    /// never sees half a set. A release names it (<see cref="Release"/>'s <c>librarySet</c>). Returns the set's name and its
+    /// chains.
+    /// </summary>
+    public (string Name, JsonArray Chains) PublishLibraries(string libraryRoot, string reason, DateTime utc)
+    {
+        string name = utc.ToString("yyyy-MM-dd'T'HHmmss'Z'", CultureInfo.InvariantCulture);
+        string dest = Path.Combine(LibrarySets, name);
+        if (Directory.Exists(dest)) throw new UsageException($"library set {name} exists already");
+        string staging = dest + ".copying";
+        if (Directory.Exists(staging)) Directory.Delete(staging, recursive: true);
+        var chains = Search.SpectralLibrary.Freeze(libraryRoot, staging);
+        var record = new JsonObject
+        {
+            ["schema"] = "pxreprise library set 1", ["reason"] = Clean(reason), ["utc"] = utc.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture),
+            ["machine"] = Environment.MachineName, ["source"] = Path.GetFullPath(libraryRoot), ["chains"] = chains.DeepClone(),
+        };
+        File.WriteAllText(Path.Combine(staging, "set.json"), record.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) + "\n");
+        Sha256Sums.Write(staging);
+        Directory.Move(staging, dest);
+        return (name, chains);
+    }
+
     /// <summary>
     /// Publishes a build to the worker: copies <paramref name="build"/> into <c>software\pxreprise-&lt;commit&gt;</c> with
     /// its SHA256SUMS (unless that folder exists), then writes <c>current.toml</c> with the next generation and appends the
     /// change to <c>releases.tsv</c>. A value not given keeps the current release's.
     /// </summary>
-    public Current Release(string build, string version, string? metamorpheus, string? dotnet, string? databaseSet, string reason)
+    /// <param name="librarySet">Decision 0115: a library set (<see cref="PublishLibraries"/>) for a search worker. Written to
+    /// <c>current.toml</c> only once a release names one, since a worker on an older build refuses a key it does not know.</param>
+    public Current Release(string build, string version, string? metamorpheus, string? dotnet, string? databaseSet, string reason, string? librarySet = null)
     {
         if (!File.Exists(Path.Combine(build, "pxreprise.dll")) && !File.Exists(Path.Combine(build, "pxreprise.exe")))
             throw new UsageException($"{build} holds no pxreprise build (pxreprise.dll or pxreprise.exe)");
@@ -170,7 +246,10 @@ public sealed class WorkerShare(string root)
         string? set = databaseSet ?? was?.DatabaseSet;
         if (set is not null && !File.Exists(Path.Combine(DatabaseSets, set, Sha256Sums.FileName)))
             throw new UsageException($"database_set = {set}: {Path.Combine(DatabaseSets, set, Sha256Sums.FileName)} does not exist (run `pxreprise worker sums` on the set first)");
-        var c = new Current((was?.Generation ?? 0) + 1, version, folder, metamorpheus ?? was?.MetaMorpheus, dotnet ?? was?.Dotnet, set);
+        string? libraries = librarySet ?? was?.LibrarySet;
+        if (libraries is not null && !File.Exists(Path.Combine(LibrarySets, libraries, Sha256Sums.FileName)))
+            throw new UsageException($"library_set = {libraries}: {Path.Combine(LibrarySets, libraries, Sha256Sums.FileName)} does not exist (publish one with `pxreprise worker libraries`)");
+        var c = new Current((was?.Generation ?? 0) + 1, version, folder, metamorpheus ?? was?.MetaMorpheus, dotnet ?? was?.Dotnet, set, libraries);
         var toml = new StringBuilder();
         toml.Append($"# What the probe worker runs (pxreprise worker release, {DateTime.UtcNow:yyyy-MM-dd'T'HH:mm:ss'Z'}, {Environment.MachineName}): {Clean(reason)}\n");
         toml.Append("# The worker stops between deposits when the generation changes, and its session switches it over (control\\README.md).\n");
@@ -178,10 +257,20 @@ public sealed class WorkerShare(string root)
         if (c.MetaMorpheus is not null) toml.Append($"metamorpheus = \"{c.MetaMorpheus}\"\n");
         if (c.Dotnet is not null) toml.Append($"dotnet = \"{c.Dotnet}\"\n");
         if (c.DatabaseSet is not null) toml.Append($"database_set = \"{c.DatabaseSet}\"\n");
+        if (c.LibrarySet is not null) toml.Append($"library_set = \"{c.LibrarySet}\"\n");
         WriteReplacing(CurrentFile, toml.ToString());
-        if (!File.Exists(ReleasesFile)) File.WriteAllText(ReleasesFile, "utc\tgeneration\tpxreprise\tsoftware\tmetamorpheus\tdotnet\tdatabase_set\treason\n");
+        const string header = "utc\tgeneration\tpxreprise\tsoftware\tmetamorpheus\tdotnet\tdatabase_set\treason\tlibrary_set";
+        if (!File.Exists(ReleasesFile)) File.WriteAllText(ReleasesFile, header + "\n");
+        else
+        {
+            // Decision 0115: library_set is the last column, so the rows written before it keep their places; an older file
+            // gains it in its header.
+            var lines = File.ReadAllText(ReleasesFile).ReplaceLineEndings("\n").TrimEnd('\n').Split('\n');
+            if (!lines[0].Split('\t').Contains("library_set", StringComparer.Ordinal))
+                File.WriteAllText(ReleasesFile, string.Join('\n', new[] { lines[0] + "\tlibrary_set" }.Concat(lines.Skip(1))) + "\n");
+        }
         File.AppendAllText(ReleasesFile, string.Join('\t', DateTime.UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture), c.Generation,
-            c.Pxreprise, c.Software, c.MetaMorpheus ?? "", c.Dotnet ?? "", c.DatabaseSet ?? "", Clean(reason)) + "\n");
+            c.Pxreprise, c.Software, c.MetaMorpheus ?? "", c.Dotnet ?? "", c.DatabaseSet ?? "", Clean(reason), c.LibrarySet ?? "") + "\n");
         return c;
     }
 
@@ -275,8 +364,10 @@ public sealed class WorkerShare(string root)
     public string WritePackage(string runDir, string accession, JsonObject entry, IReadOnlyList<string> decisionLines, JsonObject meta, bool withRaw)
     {
         if (!Accession.IsMatch(accession)) throw new ArgumentException($"not an accession: {accession}", nameof(accession));
+        // Decision 0115: the controller fetched nothing for a whole search; it checks the raws by their PRIDE checksums.
+        if (withRaw && IsSearch) throw new ArgumentException("a search package never carries raw files", nameof(withRaw));
         string dest = Path.Combine(Deposits, accession);
-        if (Directory.Exists(dest)) Directory.Delete(dest, recursive: true);
+        if (Directory.Exists(dest)) DeleteTree(dest);
         Directory.CreateDirectory(dest);
         var files = new JsonArray();
         foreach (string src in Directory.Exists(runDir)
@@ -293,7 +384,7 @@ public sealed class WorkerShare(string root)
         File.WriteAllText(Path.Combine(dest, StateEntryName), entry.ToJsonString(new JsonSerializerOptions { WriteIndented = true, Encoder = Envelope.Json.Encoder }) + "\n");
         File.WriteAllText(Path.Combine(dest, DecisionsName), string.Concat(decisionLines.Select(l => l + "\n")));
         foreach (string name in new[] { StateEntryName, DecisionsName }) files.Add(Listed(Path.Combine(dest, name), name));
-        meta["schema"] = PackageSchema;
+        meta["schema"] = Schema;
         meta["accession"] = accession;
         meta["written_utc"] = DateTime.UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture);
         meta["files"] = files;
@@ -312,7 +403,8 @@ public sealed class WorkerShare(string root)
     /// Checks a package against its READY.json: every listed file present with its size and SHA-256, nothing unlisted,
     /// the schema and accession right. The package, or the problems found.
     /// </summary>
-    public static (Package? Package, List<string> Problems) Verify(string dir)
+    /// <param name="schema">The package schema expected: a probe package unless a search package is asked for (decision 0115).</param>
+    public static (Package? Package, List<string> Problems) Verify(string dir, string schema = PackageSchema)
     {
         var problems = new List<string>();
         string acc = Path.GetFileName(Path.GetFullPath(dir).TrimEnd(Path.DirectorySeparatorChar));
@@ -322,7 +414,7 @@ public sealed class WorkerShare(string root)
         {
             return (null, new List<string> { $"{ReadyName} does not read: {ex.Message}" });
         }
-        if (ready["schema"]?.GetValue<string>() != PackageSchema) problems.Add($"schema is '{ready["schema"]}', not '{PackageSchema}'");
+        if (ready["schema"]?.GetValue<string>() != schema) problems.Add($"schema is '{ready["schema"]}', not '{schema}'");
         if (ready["accession"]?.GetValue<string>() != acc) problems.Add($"READY.json names {ready["accession"]}, but the folder is {acc}");
         if (ready["outcome"] is null) problems.Add("READY.json has no outcome");
         var listed = new HashSet<string>(StringComparer.Ordinal);
@@ -391,6 +483,13 @@ public sealed class WorkerShare(string root)
         }
         CopyTree(from, to);
         Directory.Delete(from, recursive: true);
+    }
+
+    /// <summary>Deletes a folder that may hold read-only files (a search's written SDRF), which Windows refuses to delete.</summary>
+    internal static void DeleteTree(string dir)
+    {
+        foreach (string f in Directory.EnumerateFiles(dir, "*", SearchOption.AllDirectories)) File.SetAttributes(f, FileAttributes.Normal);
+        Directory.Delete(dir, recursive: true);
     }
 
     private static bool WriteIfChanged(string path, string text)

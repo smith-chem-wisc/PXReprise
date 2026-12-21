@@ -6,9 +6,9 @@ using PXReprise.Study;
 
 namespace PXReprise.Data.Tests;
 
-/// <summary>Aging layer 0.8.0 (aging DATAREPO-92; <c>aging:DEF-AGE-EFFECT v4</c>, <c>-META v1.6</c>, <c>DEF-LIFE-COURSE v1</c>): a
-/// stage contrast is an age effect of its own kind, a row names its species' lifespan and its life stages, and a refusal is a
-/// status row. A Python 0.32.0 parity scope keeps the layer it had.</summary>
+/// <summary>Aging layer 0.8.0 (aging DATAREPO-92, -104 and -106; <c>aging:DEF-AGE-EFFECT v4</c>, <c>-META v1.7</c>, <c>DEF-LIFE-COURSE v1</c>): a
+/// stage contrast is an age effect of its own kind, a row names its species' lifespan and its life stages, a refusal is a
+/// status row, and a pooled effect counts its studies. A Python 0.32.0 parity scope keeps the layer it had.</summary>
 public class AgingLayer080Tests
 {
     private static List<ColumnSpec> Columns(string table) =>
@@ -30,6 +30,7 @@ public class AgingLayer080Tests
             Assert.That(Names("age_effects"), Is.SupersetOf(Added));
             Assert.That(Names("age_effect_refusals"), Is.SupersetOf(Added).And.Contain("status").And.Contain("status_detail").And.Not.Contain("fit_refused"));
             Assert.That(Names("age_effect_meta"), Does.Contain("effect_kind").And.Contain("stage_pair").And.Not.Contain("numerator"));
+            Assert.That(Required("age_effect_meta"), Does.Contain("n_studies").And.Contain("study_ids").And.Contain("n_studies_shared").And.Contain("n_datasets").And.Contain("dataset_ids"));
             Assert.That(Required("age_effects"), Does.Contain("effect_kind").And.Contain("reference_lifespan_years").And.Contain("life_course_version")
                 .And.Contain("stage_min").And.Contain("stage_max").And.Not.Contain("model_form").And.Not.Contain("age_centre_years").And.Not.Contain("stage_pair"));
             Assert.That(Required("age_effect_refusals"), Does.Contain("status").And.Not.Contain("effect_kind").And.Not.Contain("model_form"));
@@ -42,6 +43,7 @@ public class AgingLayer080Tests
             Assert.Multiple(() =>
             {
                 Assert.That(Names("age_effects").Intersect(Added), Is.Empty);
+                Assert.That(Names("age_effect_meta").Intersect(["n_studies", "study_ids", "n_studies_shared"]), Is.Empty);
                 Assert.That(Names("age_effect_refusals").Intersect([.. Added, "status", "status_detail"]), Is.Empty);
                 var refusals = Names("age_effect_refusals");
                 Assert.That(refusals[refusals.IndexOf("stratum") + 1], Is.EqualTo("fit_refused"), "where 0.7.0 had it");
@@ -71,7 +73,7 @@ public class AgingLayer080Tests
         ["dataset_id"] = "PXD999999", ["organism"] = "NCBITaxon:10116", ["effect_kind"] = "slope", ["age_centre_years"] = "1.5",
         ["feature_type"] = "protein_group", ["feature_id"] = feature, ["response"] = "abundance", ["estimator"] = "n/a",
         ["quant_basis"] = "msms_only", ["model_form"] = "linear", ["stratum"] = "all", ["beta"] = "-2", ["se"] = "0.5", ["ci_low"] = "-3",
-        ["ci_high"] = "-1", ["n_samples"] = "12", ["age_min"] = "0.25", ["age_max"] = "2", ["age_span_years"] = "1.75",
+        ["ci_high"] = "-1", ["n_samples"] = "2", ["age_min"] = "0.25", ["age_max"] = "2", ["age_span_years"] = "1.75",
         ["reference_lifespan_years"] = "3", ["life_course_version"] = "v1", ["stage_min"] = "young_adult", ["stage_max"] = "old",
         ["covariates"] = "sex", ["normalization"] = "shared_peptide_median", ["method"] = "mzLib", ["method_version"] = "diff-1.1",
         ["definition_id"] = "aging:DEF-AGE-EFFECT v4",
@@ -101,8 +103,8 @@ public class AgingLayer080Tests
         ["organism"] = "NCBITaxon:10116", ["effect_kind"] = kind, ["stage_pair"] = pair, ["feature_type"] = "protein_group", ["feature_id"] = "P12345",
         ["response"] = "abundance", ["estimator"] = "n/a", ["quant_basis"] = "msms_only", ["stratum"] = "all", ["tissue"] = "UBERON:0000948",
         ["acquisition"] = "DDA", ["method_scope"] = "label_free", ["beta_meta"] = "-2", ["se_meta"] = "0.5", ["n_datasets"] = "1",
-        ["dataset_ids"] = "PXD999999", ["n_datasets_label_free"] = "1", ["n_datasets_isobaric"] = "0",
-        ["definition_id"] = "aging:DEF-AGE-EFFECT-META v1.6",
+        ["dataset_ids"] = "PXD999999", ["n_studies"] = "1", ["study_ids"] = "study 1", ["n_studies_shared"] = "0", ["n_datasets_label_free"] = "1", ["n_datasets_isobaric"] = "0",
+        ["definition_id"] = "aging:DEF-AGE-EFFECT-META v1.7",
     };
 
     private static Dictionary<string, string> With(Dictionary<string, string> row, params (string Column, string Value)[] edits)
@@ -174,6 +176,13 @@ public class AgingLayer080Tests
         }
         yield return Case("age_effect_meta", Meta("stage_contrast"), "a `stage_contrast` has a `stage_pair`");
         yield return Case("age_effect_meta", Meta("slope", "young_adult|old"), "a `slope` has no `stage_pair`");
+        foreach (var (n, ids) in new[] { ("1", "study 1;study 2"), ("2", "study 1"), ("2", "study 1;study 1"), ("1", "study 1;study 1") })
+            yield return new TestCaseData("age_effect_meta", With(Meta(), ("n_datasets", "2"), ("n_studies", n), ("study_ids", ids)), "`n_studies` counts the `study_ids`, each named once")
+                .SetName($"age_effect_meta: n_studies {n} with {ids}");
+        yield return Case("age_effect_meta", With(Meta(), ("n_studies", "2"), ("study_ids", "study 1;study 2")), "`n_studies` is no more than `n_datasets`");
+        foreach (var shared in new[] { "-1", "2" })
+            yield return new TestCaseData("age_effect_meta", With(Meta(), ("n_studies_shared", shared)), "`n_studies_shared` is from 0 to `n_studies`")
+                .SetName($"age_effect_meta: n_studies_shared {shared} of 1");
         yield return Case("age_effect_refusals", Refusal("fitted"), "`status` is not `fitted`");
         yield return Case("age_effect_refusals", Refusal("fitted_single_peptide"), "`status` is not `fitted`");
     }
@@ -181,6 +190,17 @@ public class AgingLayer080Tests
     [TestCaseSource(nameof(BrokenRules))]
     public void ARowThatBreaksItsKindsRuleIsRefused(string table, Dictionary<string, string> row, string rule) =>
         Assert.That(() => Deliver(table, row), Throws.InstanceOf<IngestException>().With.Message.Contains(rule));
+
+    /// <summary>Two datasets of one study are one vote, so a pool can hold more datasets than studies.</summary>
+    [Test]
+    public void APoolCountsItsStudiesApartFromItsDatasets()
+    {
+        var bundle = Deliver("age_effect_meta", With(Meta(), ("n_datasets", "3"), ("dataset_ids", "PXD1-liver;PXD1-heart;PXD2"), ("n_studies", "2"),
+            ("study_ids", "PXD1;PXD2"), ("n_studies_shared", "2"), ("n_datasets_label_free", "3")));
+        var (_, rows) = ArrowTables.ReadParquet(bundle.TablePath("age_effect_meta")!);
+        Assert.That((rows.Single()["n_studies"], rows.Single()["n_studies_shared"], rows.Single()["n_datasets"]), Is.EqualTo(((object?)2L, (object?)2L, (object?)3L)));
+        Assert.That(rows.Single()["study_ids"], Is.EqualTo(new List<object?> { "PXD1", "PXD2" }));
+    }
 
     /// <summary>The statuses are QuantProject's and aging's to add to (D24): one this build never heard of is stored as written.
     /// A dataset-level refusal names no feature and no kind.</summary>
@@ -201,6 +221,7 @@ public class AgingLayer080Tests
 
     // --- the catalog ----------------------------------------------------------------------------------------------------
 
+    /// <summary>The fixture deposit, as a rat's: the rows above are.</summary>
     private BundleRef Search()
     {
         var instance = Path.Combine(_root, "instance-" + Guid.NewGuid().ToString("N")[..8]);
@@ -209,6 +230,14 @@ public class AgingLayer080Tests
             var to = Path.Combine(instance, Path.GetRelativePath(DataPaths.Instance, file));
             Directory.CreateDirectory(Path.GetDirectoryName(to)!);
             File.Copy(file, to);
+        }
+        foreach (var (path, human, rat) in new[] { ("manifest.yaml", "NCBITaxon:9606", "NCBITaxon:10116"),
+            ("work_root/run_test/PXD999999/02_fetch/metadata/PXD999999.sdrf.tsv", "Homo sapiens", "Rattus norvegicus") })
+        {
+            var file = Path.Combine(instance, path);
+            var text = File.ReadAllText(file);
+            Assert.That(text, Does.Contain(human), path);
+            File.WriteAllText(file, text.Replace(human, rat));
         }
         return BundleRef.Load(Ingester.Ingest(Path.Combine(instance, "manifest.yaml"), "PXD999999", Path.Combine(_root, "search")).BundlePath);
     }
@@ -246,6 +275,112 @@ public class AgingLayer080Tests
         var empty = Path.Combine(_root, "empty.duckdb");
         CatalogBuilder.BuildCatalog([Search()], empty);
         Assert.That(Rows(empty, "SELECT count(*) FROM age_effects_by_lifespan").Single()[0], Is.Zero, "a catalog with no delivery has it, empty");
+    }
+
+    private CatalogResult BuildWith(StudyBundleRef study) =>
+        CatalogBuilder.BuildCatalog([Search()], Path.Combine(_root, Guid.NewGuid().ToString("N")[..8] + ".duckdb"), studyBundles: [study]);
+
+    private static readonly (string Column, string Value)[] Mouse = [("organism", "NCBITaxon:10090")];
+
+    /// <summary>G166: an effect its dataset could not have given refuses the build, naming the dataset and what is wrong with it.</summary>
+    [Test]
+    public void TheBuildRefusesAnEffectItsDatasetCouldNotHaveGiven()
+    {
+        void Refused(string table, Dictionary<string, string> row, string check, string example) =>
+            Assert.That(() => BuildWith(Deliver(table, row)), Throws.InstanceOf<CatalogException>().With.Message.Contains(check).And.Message.Contains($"e.g. {example}"), check);
+        Refused("age_effects", With(Slope(), Mouse), "aging.age_effects.organism is its datasets' own", "PXD999999 NCBITaxon:10090");
+        Refused("age_effect_refusals", With(Refusal(), Mouse), "aging.age_effect_refusals.organism is its datasets' own", "PXD999999 NCBITaxon:10090");
+        Refused("age_effect_meta", With(Meta(), Mouse), "aging.age_effect_meta.organism is its datasets' own", "PXD999999 NCBITaxon:10090");
+        Refused("age_effect_meta", With(Meta(), ("n_datasets", "2"), ("dataset_ids", "PXD999999;PXD000001"), ("n_datasets_label_free", "2")),
+            "aging.age_effect_meta.organism is its datasets' own", "PXD000001 NCBITaxon:10116");
+        Refused("age_effects", With(Slope(), ("n_samples", "3")), "aging.age_effects.n_samples is at most the dataset's assays", "PXD999999 3");
+    }
+
+    /// <summary>Only a table the delivery fills is checked: a check that nothing could fail would vouch for rows nobody sent.</summary>
+    [Test]
+    public void AnEffectsChecksAreRunOnlyOnWhatWasDelivered()
+    {
+        List<string> Checks(StudyBundleRef study) => BuildWith(study).Checks.Where(c => c.Kind == "study-effect").Select(c => c.Name).ToList();
+        Assert.That(Checks(Deliver("age_effects", Slope(), Contrast())),
+            Is.EqualTo(new[] { "aging.age_effects.organism is its datasets' own", "aging.age_effects.n_samples is at most the dataset's assays" }));
+        Assert.That(Checks(Deliver("age_effect_meta", Meta())), Is.EqualTo(new[] { "aging.age_effect_meta.organism is its datasets' own" }));
+        Assert.That(Checks(Deliver("age_effect_refusals", Refusal())), Is.EqualTo(new[] { "aging.age_effect_refusals.organism is its datasets' own" }));
+    }
+
+    // --- which delivery ---------------------------------------------------------------------------------------------------
+
+    /// <summary>A copy of a delivery, as another datarepo would have left it: a later one, of another layer version.</summary>
+    private static StudyBundleRef Later(StudyBundleRef delivery, string id, string version)
+    {
+        var to = Path.Combine(Path.GetDirectoryName(delivery.Path)!, id);
+        Directory.CreateDirectory(to);
+        foreach (var file in Directory.EnumerateFiles(delivery.Path)) File.Copy(file, Path.Combine(to, Path.GetFileName(file)));
+        var json = Path.Combine(to, "study.json");
+        File.WriteAllText(json, File.ReadAllText(json).Replace(delivery.BundleId, id).Replace("\"layer_version\": \"0.8.0\"", $"\"layer_version\": \"{version}\"")
+            .Replace(delivery.WrittenUtc, "2099-01-01T00:00:00+00:00"));
+        return StudyBundleRef.Load(to);
+    }
+
+    /// <summary>G168: while an instance moves between releases its store holds both layer versions, and each program takes its own.</summary>
+    [Test]
+    public void TheNewestDeliveryIsTheNewestThisBuildCanLoad()
+    {
+        var older = Deliver("age_effects", Slope());
+        var own = Later(older, "0000000000000001", "0.8.0");
+        var newer = Later(own, "0000000000000002", "0.9.0");
+        var store = Path.Combine(_root, "store");
+        Assert.That(CatalogBuilder.DiscoverStudyBundles(store, "aging").Select(d => d.BundleId), Is.EqualTo(new[] { older.BundleId, own.BundleId, newer.BundleId }));
+        Assert.That(CatalogBuilder.SelectStudyBundles(store, latest: ["aging"]).Single().BundleId, Is.EqualTo(own.BundleId));
+        Assert.That(CatalogBuilder.SelectStudyBundles(store, new Dictionary<string, string> { ["aging"] = newer.BundleId }).Single().BundleId, Is.EqualTo(newer.BundleId),
+            "a pin is taken at its word, and the build refuses it");
+    }
+
+    /// <summary>With none it can load, it takes the newest, so that the build's own refusal says what to do.</summary>
+    [Test]
+    public void WithNoDeliveryItCanLoadTheBuildRefusesTheNewest()
+    {
+        var newer = Later(Deliver("age_effects", Slope()), "0000000000000002", "0.9.0");
+        Directory.Delete(CatalogBuilder.DiscoverStudyBundles(Path.Combine(_root, "store"), "aging")[0].Path, true);
+        var taken = CatalogBuilder.SelectStudyBundles(Path.Combine(_root, "store"), latest: ["aging"]).Single();
+        Assert.That(taken.BundleId, Is.EqualTo(newer.BundleId));
+        Assert.That(() => BuildWith(taken), Throws.InstanceOf<CatalogException>().With.Message.Contains(
+            "study bundle 0000000000000002 was written against aging 0.9.0, and this build carries 0.8.0").And.Message.Contains("re-run `datarepo study`"));
+        Assert.That(CatalogBuilder.NewestDelivery("a layer this build does not carry", [taken]), Is.SameAs(taken));
+    }
+
+    private static string Datarepo(params string[] argv)
+    {
+        var (stdout, oldOut) = (new StringWriter(), Console.Out);
+        Console.SetOut(stdout);
+        try
+        {
+            Assert.That(PXReprise.DataCli.Cli.Run(argv), Is.Zero);
+            return stdout.ToString().Replace("\r\n", "\n");
+        }
+        finally
+        {
+            Console.SetOut(oldOut);
+        }
+    }
+
+    /// <summary>A delivery passed over is said, also by a build that finds its catalog unchanged: an older fit is being served.</summary>
+    [Test]
+    public void ABuildSaysWhichNewerDeliveryItPassedOver()
+    {
+        var search = Search();
+        var own = Deliver("age_effects", Slope());
+        Later(own, "0000000000000002", "0.9.0");
+        Directory.Move(Path.Combine(_root, "store", "_study"), Path.Combine(_root, "search", "_study"));
+        var manifest = Directory.EnumerateFiles(Directory.EnumerateDirectories(_root, "instance-*").Single(), "manifest.yaml").Single();
+        string Build(params string[] options) =>
+            Datarepo(["build", manifest, search.DatasetId, "--store", Path.Combine(_root, "search"), "--out", Path.Combine(_root, "c.duckdb"), .. options]);
+
+        const string Note = "note     study layer 'aging': delivery 0000000000000002 is newer and was not loaded. It is of layer version 0.9.0, and this build carries 0.8.0\n";
+        var first = Build("--study-latest", "aging");
+        Assert.That(first, Does.StartWith(Note).And.Contain($"bundle {own.BundleId}  (0.8.0)"));
+        Assert.That(Build("--study-latest", "aging"), Does.StartWith(Note).And.Contain("unchanged:"));
+        Assert.That(Build("--study", "aging=" + own.BundleId), Does.Not.Contain("is newer"), "one pinned is not asked for its newest");
+        Assert.That(Build("--overwrite"), Does.Contain($"--study aging={own.BundleId} to include it"), "the one on offer is one it can load");
     }
 
     /// <summary>The build re-checks the key on what it loaded: two slopes alike, whose stage pair is empty, refuse it.</summary>

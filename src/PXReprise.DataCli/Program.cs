@@ -24,6 +24,7 @@ using PXReprise.Study;
 //
 //   datarepo push <s3://...> --store <dir>       copy bundles to the shared store, each written once
 //   datarepo pull <s3://...> --store <dir>       copy bundles from it
+//   datarepo prune --store <dir> --catalogs <d>  list, and with --delete remove, what no catalog needs
 //
 //   datarepo run <engine> <PXD...> --store ...   run a released engine on stored data
 //
@@ -37,7 +38,7 @@ namespace PXReprise.DataCli
     {
         private const string Prog = "datarepo";
 
-        private static readonly string[] Commands = ["ingest", "study", "manifest", "inspect", "verify", "build", "catalog", "query", "site", "publish", "push", "pull", "run", "pride", "mcp", "doctor"];
+        private static readonly string[] Commands = ["ingest", "study", "manifest", "inspect", "verify", "build", "catalog", "query", "site", "publish", "push", "pull", "prune", "run", "pride", "mcp", "doctor"];
         private static readonly string[] Pending = [];
 
         /// <summary>Each command's one line, as <c>datarepo -h</c> lists it and as its own <c>-h</c> prints it
@@ -56,6 +57,7 @@ namespace PXReprise.DataCli
             ["publish"] = "build the catalog from every ingested dataset, then write the static site",
             ["push"] = "copy bundles from this machine's store to a shared one (a folder or S3), each written once",
             ["pull"] = "copy bundles from a shared store (a folder or S3) to this machine's store",
+            ["prune"] = "list what a store holds that no catalog needs, and with --delete, delete it",
             ["run"] = "run a released engine on stored data (the instance operator's step)",
             ["pride"] = "fetch each deposit's PRIDE record into the store, beside its bundles (the instance operator's step)",
             ["mcp"] = PXReprise.Mcp.McpCommand.Summary,
@@ -119,6 +121,7 @@ namespace PXReprise.DataCli
                     "publish" => CatalogCommands.Publish(rest),
                     "push" => StoreCommands.Push(rest),
                     "pull" => StoreCommands.Pull(rest),
+                    "prune" => StoreCommands.Prune(rest, Console.Out),
                     "run" => RunCommand.Run(rest),
                     "pride" => Pride(rest, Console.Out),
                     "mcp" => PXReprise.Mcp.McpCommand.Run(rest, Console.Out, Console.Error),
