@@ -1,4 +1,4 @@
-// G37, G62, G64: the ptmqtl.* reference case, v6. Builds a small synthetic catalog slice (inputs/), then applies
+// G37, G62, G64: the ptmqtl.* reference case, v7. Builds a small synthetic catalog slice (inputs/), then applies
 // design/DEFINITIONS.md (DEF-PTM-PAIR v4, DEF-SITE-TRAIT v3) using mzLib calls only, and writes the rows the engine must
 // reproduce (expected/). Every rule the definitions state is exercised once:
 //   S2 categories in (Common Biological, UniProt, Trypsin Digested) and out (Common Variable, the exclusion list,
@@ -25,6 +25,13 @@
 //   - Sites 8 and 10-12 are never seen in a second injection, so no animal holds two of their runs: they are fitted without
 //     the replicate term (D88), each site's run-to-run variance moderated by the prior their spreads give (D94, which needs
 //     three such sites). Site 12 is measured in three runs, which leave no spread of its own, so it borrows the prior's.
+// v7 adds S9's label (D99): a doubtful modification is kept and labelled, and a pair carries the lower share of its two sites
+// that can be right. D5 and D6 are two rat whole proteomes of 12 runs, in a pool of their own, so v6's rows do not move:
+//   - T1 R23 is citrulline, doubtful in D5; D6 names it as UniProt's own site, so in the pool it is known. T6 R23 is UniProt's.
+//   - T2 K23 and T3 K23 are trimethyl-lysine, on a histone (H3c1, not doubtful) and not (Eef1a1). T3 K23 and S25 are seen on one
+//     molecule, a type P pair, which is labelled too.
+//   - T4 P23 is a hydroxyproline directly before a collagen repeat's glycine, so not doubtful. T5 P23 is one of a collagen gene
+//     that is not, so it is: the sequence decides, never the gene's name.
 // Reference cases v1 and v2 were built by this program in ptmQtl, at 1ff86a2; v3 by this program at 8fc5ae8.
 // usage: dotnet run -c Release --project tools/ptmqtl-reference -- <out_dir>
 // (moved here from ptmQtl's tools/ReferenceCase, 2026-11-23)
@@ -43,10 +50,12 @@ const string Ph = "Common Biological:Phosphorylation on S", GG = "Trypsin Digest
     Ox = "Common Variable:Oxidation on M", Sumo = "AspN Digested:DVIEVYQEQTGG (SUMO-1 Site human) on D";
 var unimod = new Dictionary<string, string> { ["Phosphorylation on S"] = "UNIMOD:21", ["Phosphoserine on S"] = "UNIMOD:21",
     ["GG (Ubiquitination Site) on K"] = "UNIMOD:121", ["N-acetylalanine on A"] = "UNIMOD:1", ["Formylation on K"] = "UNIMOD:122",
-    ["Oxidation on M"] = "UNIMOD:35" };
+    ["Oxidation on M"] = "UNIMOD:35", ["Citrullination on R"] = "UNIMOD:7", ["Citrulline on R"] = "UNIMOD:7",
+    ["Trimethylation on K"] = "UNIMOD:37", ["Hydroxylation on P"] = "UNIMOD:35" };
 string[] biologicalCategories = ["Common Biological", "UniProt", "Trypsin Digested", "AspN Digested"];
 string[] excluded = ["Common Biological:Hydroxylation on N", "Common Biological:Formylation on K"];
-var release = new Dictionary<string, string> { ["D1"] = "1.1.12", ["D2"] = "1.1.13", ["D3"] = "1.1.12", ["D4"] = "1.1.13" };
+var release = new Dictionary<string, string> { ["D1"] = "1.1.12", ["D2"] = "1.1.13", ["D3"] = "1.1.12", ["D4"] = "1.1.13", ["D5"] = "1.1.17", ["D6"] = "1.1.17" };
+string SpeciesOf(string ds) => ds is "D5" or "D6" ? "rat" : "mouse";
 
 // ---- inputs: runs (dataset, run, combine_to, replicate, age), occupancy levels per measured unit, target PSMs per run
 var runs = new List<(string ds, string run, string combineTo, string replicate, double age)>();
@@ -97,11 +106,17 @@ for (int k = 1; k <= 12; k++)
         Unit("D4", run, run, $"A{k}", ages[k % 3], 0, 0, 0, 0, 700 + 60 * ((5 * k + 3 * inj) % 11));
         sexOf[run] = k % 2 == 1 ? "F" : "M";
     }
+// D5, D6: 12 runs each, their depth unrelated to any site.
+for (int i = 0; i < 24; i++)
+{
+    string run = i < 12 ? $"U{i + 1}" : $"V{i - 11}";
+    Unit(i < 12 ? "D5" : "D6", run, run, run, double.NaN, 0, 0, 0, 0, 900 + 60 * (7 * i % 12));
+}
 
 // Peptidoform observations per raw run; fraction S1_F2 carries 40 % of the sample's signal. v3's one-form cells come
 // from forms left out (absent) or identified without an intensity (NaN), per run.
 var obs = new List<(string ds, PeptidoformObservation o)>();
-foreach (var (ds, run, _, _, _) in runs.Where(r => r.ds != "D4"))
+foreach (var (ds, run, _, _, _) in runs.Where(r => r.ds is "D1" or "D2" or "D3"))
 {
     var (a, b, c, d) = level[run];
     double T = run == "S1_F2" ? 400 : run == "S1_F1" ? 600 : 1000;
@@ -165,6 +180,41 @@ for (int r = 0; r < d4Runs.Count; r++)
     }
 }
 
+// D5's and D6's sites, one peptide each from residue 21. Their occupancies follow a level the run shares, each to its own
+// degree, so some pairs are calls. The windows (S5) are the residue and 7 on each side; the genes say which protein is a histone.
+const string Cit = "Common Biological:Citrullination on R", CitU = "UniProt:Citrulline on R", Me3 = "Common Biological:Trimethylation on K",
+    HydP = "Common Biological:Hydroxylation on P";
+var geneOf = new Dictionary<string, string> { ["T1"] = "Mbp", ["T2"] = "H3c1", ["T3"] = "Eef1a1", ["T4"] = "Col1a1", ["T5"] = "Col1a2", ["T6"] = "Vim" };
+var windowOf = new Dictionary<(string, int), string>
+{
+    [("T1", 23)] = "AAAAKLLRGEKAAAA", [("T2", 23)] = "AAAARAVKTPRAAAA", [("T3", 23)] = "AAAARGVKTSLRAAA", [("T3", 25)] = "AARGVKTSLRAAAAA",
+    [("T4", 23)] = "PAGPKGAPGAKGPAG", [("T5", 23)] = "AGPSKGEPAAKGPAG", [("T6", 23)] = "AAAAKSSRAVKAAAA",
+};
+var d5Rng = new Random(20261222);
+foreach (var (ds, run, _, _, _) in runs.Where(r => r.ds is "D5" or "D6"))
+{
+    double shared = d5Rng.NextDouble();
+    double Level(double follows) => .2 + .5 * (follows * shared + (1 - follows) * d5Rng.NextDouble());
+    void Add5(string full, string prot, double intensity) =>
+        obs.Add((ds, new PeptidoformObservation(run, full, prot, 21, 20 + MzLibUtil.ClassExtensions.GetBaseSequenceFromFullSequence(full).Length, intensity, null)));
+    void Site5(string before, string mod, string after, string prot, double f)
+    {
+        Add5($"{before}[{mod}]{after}", prot, 1000 * f);
+        Add5(before + after, prot, 1000 * (1 - f));
+    }
+    Site5("LLR", ds == "D5" ? Cit : CitU, "GEK", "T1", Level(.95));
+    double k = Level(.9), s = Level(.3);
+    Add5($"GVK[{Me3}]TS[{Ph}]LR", "T3", 1000 * k * s);
+    Add5($"GVK[{Me3}]TSLR", "T3", 1000 * k * (1 - s));
+    Add5($"GVKTS[{Ph}]LR", "T3", 1000 * (1 - k) * s);
+    Add5("GVKTSLR", "T3", 1000 * (1 - k) * (1 - s));
+    Site5("GAP", HydP, "GAK", "T4", Level(.7));
+    Site5("GEP", HydP, "AAK", "T5", Level(.85));
+    if (ds == "D6") continue;
+    Site5("AVK", Me3, "TPR", "T2", Level(.5));
+    Site5("SSR", CitU, "AVK", "T6", Level(.9));
+}
+
 // Stored occupancy (stand-in for MetaMorpheus's IntensityOccupancy_ cells): per raw run, every site, named as the
 // catalog names them (IdWithMotif, no category), fraction to 4 dp, intensities to 4 significant figures. A covered site
 // never seen modified is written only by 1.1.13 on (#2889), as covered_zero; up to 1.1.12 MetaMorpheus writes nothing.
@@ -192,7 +242,7 @@ using (var w = new StreamWriter(Path.Combine(outDir, "inputs", "observations.tsv
 using (var w = new StreamWriter(Path.Combine(outDir, "inputs", "runs.tsv")))
 {
     w.WriteLine("dataset\tspecies\trun\tcombine_to\treplicate\tage_months\tsex");
-    foreach (var r in runs) w.WriteLine($"{r.ds}\tmouse\t{r.run}\t{r.combineTo}\t{r.replicate}\t{F(r.age)}\t{sexOf.GetValueOrDefault(r.run, "")}");
+    foreach (var r in runs) w.WriteLine($"{r.ds}\t{SpeciesOf(r.ds)}\t{r.run}\t{r.combineTo}\t{r.replicate}\t{F(r.age)}\t{sexOf.GetValueOrDefault(r.run, "")}");
 }
 using (var w = new StreamWriter(Path.Combine(outDir, "inputs", "depth.tsv")))
 {
@@ -209,6 +259,16 @@ using (var w = new StreamWriter(Path.Combine(outDir, "inputs", "unimod.tsv")))
 {
     w.WriteLine("id_with_motif\tunimod");
     foreach (var (k, v) in unimod) w.WriteLine($"{k}\t{v}");
+}
+using (var w = new StreamWriter(Path.Combine(outDir, "inputs", "genes.tsv")))
+{
+    w.WriteLine("protein\tgene");
+    foreach (var (k, v) in geneOf) w.WriteLine($"{k}\t{v}");
+}
+using (var w = new StreamWriter(Path.Combine(outDir, "inputs", "windows.tsv")))
+{
+    w.WriteLine("protein\tposition\tsequence_window");
+    foreach (var ((protein, position), window) in windowOf) w.WriteLine($"{protein}\t{position}\t{window}");
 }
 
 // ---- the definitions, applied. Read the stored cells back exactly as written (4 dp fraction is the ReportedFraction).
@@ -318,16 +378,34 @@ static long Text(string s) { long h = 0; foreach (char c in s) h = unchecked(h *
     return (realCalls, nulls, share, share >= 0.10);
 }
 
+// S9 (D99): the kinds of modification that are doubtful when the search proposes them, with the share that can be right, at most.
+// UniProt's own sites are not. Hydroxyproline is not where a collagen repeat is hydroxylated, X-Hyp-Gly with a glycine at every
+// third place around it (three of them in all, this one included); trimethyl-lysine is not on a histone.
+var doubtful = new Dictionary<string, double>
+{
+    ["Butyrylation on K"] = .03, ["Crotonylation on K"] = .04, ["Glutarylation on K"] = .05, ["Hydroxybutyrylation on K"] = .06, ["Citrullination on R"] = .14,
+    ["Malonylation on K"] = .18, ["Dimethylation on R"] = .24, ["Succinylation on K"] = .29, ["Dimethylation on K"] = .30, ["Trimethylation on K"] = .41,
+    ["Hydroxylation on K"] = .48, ["Hydroxylation on P"] = .50, ["Methylation on R"] = .59,
+};
+double Share(ModificationSite s)
+{
+    if (s.Modification.StartsWith("UniProt:") || !doubtful.TryGetValue(Idm(s.Modification), out double share)) return double.NaN;
+    if (s.Modification.EndsWith("Hydroxylation on P") && windowOf.TryGetValue((s.ProteinAccession, s.Position), out var window)
+        && System.Text.RegularExpressions.Regex.IsMatch(window, "^(..G..G..G|.....G..G..G|........G..G..G)")) return double.NaN;
+    if (s.Modification.EndsWith("Trimethylation on K") && geneOf.GetValueOrDefault(s.ProteinAccession, "").StartsWith("H3c")) return double.NaN;
+    return share;
+}
+double Lower(double a, double b) => double.IsNaN(a) ? b : double.IsNaN(b) ? a : Math.Min(a, b);
 var pairRows = new List<string>();
 var traitRows = new List<string>();
 var nullRows = new List<string>();
 var pooledInput = new List<(string Scope, PtmPair Pair)>();
 var depthLike = new HashSet<string>();
-string Flags(bool overlapping, bool isA, bool like) =>
-    "[" + string.Join(",", new[] { overlapping || !isA ? "overlapping" : null, isA && like ? "depth_like" : null }.OfType<string>().Select(x => $"\"{x}\"")) + "]";
-string Row(string type, string scope, string ka, string kb, string pa, string pb, bool same, string flags, string sign, string stat,
+string Flags(bool overlapping, bool isA, bool like, double share) =>
+    "[" + string.Join(",", new[] { overlapping || !isA ? "overlapping" : null, isA && like ? "depth_like" : null, double.IsNaN(share) ? null : "doubtful_modification" }.OfType<string>().Select(x => $"\"{x}\"")) + "]";
+string Row(string type, string scope, string ka, string kb, string pa, string pb, bool same, string flags, double share, string sign, string stat,
     double value, string n, double p, double q, string family, string datasets = "", string nDatasets = "", string agreeing = "") =>
-    string.Join('\t', type, scope, ka, kb, pa, pb, same, flags, "biological x biological",
+    string.Join('\t', type, scope, ka, kb, pa, pb, same, flags, F(share), "biological x biological",
         "", "", sign, stat, F(value), n, F(p), F(q), family, "ptm_site_pair", datasets, nDatasets, agreeing, PairDefinition);
 string Family(bool same) => $"A.{(same ? "intra" : "inter")}_protein.biological x biological";
 
@@ -373,23 +451,30 @@ foreach (var ds in runs.Select(r => r.ds).Distinct())
     {
         var (ka, kb) = (Key(p.SiteA, false), Key(p.SiteB, false));
         if (string.CompareOrdinal(ka, kb) > 0) (ka, kb) = (kb, ka);
-        pairRows.Add(Row(isA ? "A" : "P", ds, ka, kb, p.SiteA.ProteinAccession, p.SiteB.ProteinAccession, p.SameProtein, Flags(p.Overlapping, isA, like),
+        double share = Lower(Share(p.SiteA), Share(p.SiteB));
+        pairRows.Add(Row(isA ? "A" : "P", ds, ka, kb, p.SiteA.ProteinAccession, p.SiteB.ProteinAccession, p.SameProtein, Flags(p.Overlapping, isA, like, share), share,
             isA && double.IsFinite(p.Statistic) ? (p.Statistic >= 0 ? "+" : "-") : "", isA ? "spearman_rho" : "median_co_occupancy", p.Statistic, p.N.ToString(inv),
             isA ? p.PValue : double.NaN, isA ? p.Q : double.NaN, isA ? Family(p.SameProtein) : ""));
         pooledInput.Add((ds, p));
     }
 }
-foreach (var g in GlobalPairEngine.Combine(pooledInput, s => Key(s, true), minScopes: 2))
-{
-    bool isA = g.ResultType == PairResultType.A;
-    pairRows.Add(Row(isA ? "A" : "P", "meta:mouse", g.SiteA, g.SiteB, g.ProteinA, g.ProteinB, g.SameProtein, Flags(false, isA, g.Scopes.Any(depthLike.Contains)),
-        isA && double.IsFinite(g.CombinedZ) ? (g.CombinedZ >= 0 ? "+" : "-") : "", isA ? "stouffer_z" : "median_co_occupancy", isA ? g.CombinedZ : g.Statistic, "",
-        isA ? g.PValue : double.NaN, isA ? g.Q : double.NaN, isA ? Family(g.SameProtein) : "",
-        "[" + string.Join(",", g.Scopes.Select(s => $"\"{s}\"")) + "]", g.Scopes.Count.ToString(inv), g.ScopesAgreeing.ToString(inv)));
-}
+// S9 in a pool: a site is doubtful only where it is in every dataset holding it; one that names it as UniProt's own makes it known.
+var pooledShare = pooledInput.SelectMany(x => new[] { x.Pair.SiteA, x.Pair.SiteB }).GroupBy(s => Key(s, true))
+    .ToDictionary(g => g.Key, g => g.Any(s => double.IsNaN(Share(s))) ? double.NaN : g.Min(Share));
+foreach (string species in runs.Select(r => SpeciesOf(r.ds)).Distinct())
+    foreach (var g in GlobalPairEngine.Combine(pooledInput.Where(x => SpeciesOf(x.Scope) == species).ToList(), s => Key(s, true), minScopes: 2))
+    {
+        bool isA = g.ResultType == PairResultType.A;
+        double share = Lower(pooledShare[g.SiteA], pooledShare[g.SiteB]);
+        pairRows.Add(Row(isA ? "A" : "P", $"meta:{species}", g.SiteA, g.SiteB, g.ProteinA, g.ProteinB, g.SameProtein,
+            Flags(false, isA, g.Scopes.Any(depthLike.Contains), share), share,
+            isA && double.IsFinite(g.CombinedZ) ? (g.CombinedZ >= 0 ? "+" : "-") : "", isA ? "stouffer_z" : "median_co_occupancy", isA ? g.CombinedZ : g.Statistic, "",
+            isA ? g.PValue : double.NaN, isA ? g.Q : double.NaN, isA ? Family(g.SameProtein) : "",
+            "[" + string.Join(",", g.Scopes.Select(s => $"\"{s}\"")) + "]", g.Scopes.Count.ToString(inv), g.ScopesAgreeing.ToString(inv)));
+    }
 
 File.WriteAllLines(Path.Combine(outDir, "expected", "ptm_pairs.tsv"),
-    new[] { "result_type\tscope\tfeature_key_a\tfeature_key_b\tprotein_accessions_a\tprotein_accessions_b\tsame_protein\tflags\tclass_pair\ttrait_id\tstratum\tsign\tstatistic\tvalue\tn\tp\tq\tfdr_family\tfeature_type\tdatasets\tn_datasets\tn_datasets_agreeing\tdefinition_id" }
+    new[] { "result_type\tscope\tfeature_key_a\tfeature_key_b\tprotein_accessions_a\tprotein_accessions_b\tsame_protein\tflags\tmax_share_right\tclass_pair\ttrait_id\tstratum\tsign\tstatistic\tvalue\tn\tp\tq\tfdr_family\tfeature_type\tdatasets\tn_datasets\tn_datasets_agreeing\tdefinition_id" }
     .Concat(pairRows));
 File.WriteAllLines(Path.Combine(outDir, "expected", "trait_effects.tsv"),
     new[] { "feature_type\tfeature_key\tfeature_key_unimod\tprotein_accessions\ttrait_id\tresponse\tscope\tbeta_detect\tse_detect\tp_detect\tbeta_int\tse_int\tp_int\tp_combined\tq\tfdr_family\tn_detected\testimable_detect\testimable_int\tmod_class\tambiguity_level\tdefinition_id\tstatus\tdf\treplicates\tmedian_fraction\treplicate_variance\tresidual_variance\tcovariates\tcovariate_effects\tresidual_variance_borrowed\tcounted_runs\treplicate_term" }

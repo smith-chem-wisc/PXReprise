@@ -34,6 +34,10 @@ public sealed record PtmQtlDataset(string DatasetId, string Species, IReadOnlyLi
     /// it has none.</summary>
     public IReadOnlyDictionary<(string, int), string?> Windows { get; init; } = new Dictionary<(string, int), string?>();
 
+    /// <summary>Each accession's gene name, as the bundle stores it; absent when it has none. It says which proteins are
+    /// histones (S9).</summary>
+    public IReadOnlyDictionary<string, string> Genes { get; init; } = new Dictionary<string, string>(StringComparer.Ordinal);
+
     /// <summary>The search's own identification filter (S7, D82), for the run record; null where the dataset was not read
     /// from a bundle, as in ptmQtl's reference case.</summary>
     public string? IdentificationFilter { get; init; }
@@ -73,7 +77,10 @@ public sealed record ExcludedSite(string Protein, int Position, char? Residue, s
 /// <summary>One site of a stored pair, with what pooling needs to rebuild the mzLib site and key it (S5).</summary>
 /// <param name="Window">The site's sequence window in its dataset (D35), or null when it has none: such a site is never
 /// pooled.</param>
-public sealed record PairSite(string Protein, int Position, char Residue, string Modification, bool ProteinNTerm, string CanonicalKey, string? Window = null)
+/// <param name="MaxShareRight">S9: for a doubtful modification, the share of its search-proposed forms that can be right, at
+/// most (<see cref="PtmQtlRules.MaxShareRight"/>); null when it is not doubtful.</param>
+public sealed record PairSite(string Protein, int Position, char Residue, string Modification, bool ProteinNTerm, string CanonicalKey, string? Window = null,
+    double? MaxShareRight = null)
 {
     public ModificationSite ToSite() => new(Protein, Position, Residue, Modification);
 }
@@ -131,7 +138,7 @@ public sealed record SiteTraitsResult(List<Row> Rows, List<Row> Fits, Dictionary
 /// <see cref="SiteTraitEffects"/>. What is here is the shared rules: which modifications (S2), which deposits (S3),
 /// runs and samples (S4), and site keys (S5). It also shapes the rows to the column contract.</para>
 /// <para>It follows ptmQtl's reference program (<c>tools/ptmqtl-reference</c>) step for step, and its output must match
-/// <c>tests/PXReprise.Data.Tests/Fixtures/ptmqtl-reference-v6/expected</c> (G37, G64).</para>
+/// <c>tests/PXReprise.Data.Tests/Fixtures/ptmqtl-reference-v7/expected</c> (G37, G64).</para>
 /// </remarks>
 public static class PtmQtlCore
 {
@@ -476,9 +483,29 @@ public static class PtmQtlCore
         return cells.Where(c => !duplicateOf.ContainsKey(c.Site)).ToList();
     }
 
-    private static PairSite Site(ModificationSite s, ISet<(string, int)> nterms, PtmQtlDataset dataset) =>
-        new(s.ProteinAccession, s.Position, s.Residue, s.Modification, nterms.Contains((s.ProteinAccession, s.Position)), Key(s, true, nterms, dataset.Unimod),
-            dataset.Windows.GetValueOrDefault((s.ProteinAccession, s.Position)));
+    private static PairSite Site(ModificationSite s, ISet<(string, int)> nterms, PtmQtlDataset dataset)
+    {
+        var window = dataset.Windows.GetValueOrDefault((s.ProteinAccession, s.Position));
+        return new(s.ProteinAccession, s.Position, s.Residue, s.Modification, nterms.Contains((s.ProteinAccession, s.Position)), Key(s, true, nterms, dataset.Unimod),
+            window, PtmQtlRules.MaxShareRight(s.Modification, window, dataset.Genes.GetValueOrDefault(s.ProteinAccession)));
+    }
+
+    /// <summary>S9: a pair's share, the lower of its two sites'; null when neither is doubtful.</summary>
+    private static double? Least(double? a, double? b) => a is null ? b : b is null ? a : Math.Min(a.Value, b.Value);
+
+    /// <summary>S9: the type A calls among <c>ptm_pairs</c> rows (not overlapping, q &lt;= <see cref="CallQ"/>), and those with
+    /// no doubtful modification, which lead every count of pairs.</summary>
+    public static (long All, long WithoutDoubtful) CallCounts(IEnumerable<Row> rows)
+    {
+        long all = 0, without = 0;
+        foreach (var r in rows)
+        {
+            if ((string)r["result_type"]! != "A" || r["q"] is not double q || q > CallQ || ((List<object?>)r["flags"]!).Contains("overlapping")) continue;
+            all++;
+            if (r["max_share_right"] is null) without++;
+        }
+        return (all, without);
+    }
 
     private static string Family(bool same) => $"A.{(same ? "intra" : "inter")}_protein.biological x biological";
 
@@ -487,13 +514,16 @@ public static class PtmQtlCore
     /// <summary>A <c>ptm_pairs</c> row, columns as <c>DEF-PTM-PAIR v4</c> gives them.</summary>
     /// <param name="depthLike">D78: a type A row of a depth-like deposit, or a pooled row with one behind it; flagged
     /// <c>depth_like</c>, never dropped.</param>
+    /// <param name="maxShareRight">S9: the lower of the two sites' shares; a pair with one is flagged
+    /// <c>doubtful_modification</c>, never dropped.</param>
     private static Row PairRow(bool isA, string scope, string keyA, string keyB, string proteinA, string proteinB, bool overlapping,
         double value, long? n, double p, double q, IReadOnlyList<string>? datasets = null, long? agreeing = null, bool meta = false,
-        bool depthLike = false)
+        bool depthLike = false, double? maxShareRight = null)
     {
         string? sign = isA && double.IsFinite(value) ? (value >= 0 ? "+" : "-") : null;
         var flags = overlapping || !isA ? new List<object?> { "overlapping" } : new List<object?>();
         if (isA && depthLike) flags.Add("depth_like");
+        if (maxShareRight is not null) flags.Add("doubtful_modification");
         return new Row
         {
             ["result_type"] = isA ? "A" : "P",
@@ -508,6 +538,7 @@ public static class PtmQtlCore
             ["protein_accessions_b"] = new List<object?> { proteinB },
             ["same_protein"] = proteinA == proteinB,
             ["flags"] = flags,
+            ["max_share_right"] = maxShareRight,
             ["class_pair"] = "biological x biological",
             ["trait_id"] = null,
             ["stratum"] = null,
@@ -570,7 +601,8 @@ public static class PtmQtlCore
             var (ka, kb) = (Key(p.SiteA, false, nterms, dataset.Unimod), Key(p.SiteB, false, nterms, dataset.Unimod));
             if (string.CompareOrdinal(ka, kb) > 0) (ka, kb) = (kb, ka);
             rows.Add(PairRow(isA, dataset.DatasetId, ka, kb, p.SiteA.ProteinAccession, p.SiteB.ProteinAccession, p.Overlapping,
-                p.Statistic, p.N, isA ? p.PValue : double.NaN, isA ? p.Q : double.NaN, depthLike: depthNull?.DepthLike == true));
+                p.Statistic, p.N, isA ? p.PValue : double.NaN, isA ? p.Q : double.NaN, depthLike: depthNull?.DepthLike == true,
+                maxShareRight: Least(a.MaxShareRight, b.MaxShareRight)));
             pairs.Add((p, a, b));
         }
         return new SitePairsResult(rows, pairs, leftOut) { DepthNull = depthNull };
@@ -695,13 +727,20 @@ public static class PtmQtlCore
         bool Joins(PairSite s) => windows[s.CanonicalKey] is { Count: 1 } w && !w.Contains(null);
         var input = all.Where(g => !HoldsTwoKeys(g) && Joins(g.A) && Joins(g.B)).Select(g => (g.Scope, g.Pair)).ToList();
         leftOut["D35 dataset pairs left out"] = all.Count - twoKeyPairs - input.Count;
+        // S9: a site is doubtful in the pool only when it is in every dataset holding it. One that names it as UniProt's own
+        // site makes it known.
+        var shares = new Dictionary<string, double?>(StringComparer.Ordinal);
+        foreach (var s in all.Where(g => !HoldsTwoKeys(g)).SelectMany(g => new[] { g.A, g.B }))
+            shares[s.CanonicalKey] = !shares.TryGetValue(s.CanonicalKey, out var known) ? s.MaxShareRight
+                : known is null || s.MaxShareRight is null ? null : Math.Min(known.Value, s.MaxShareRight.Value);
         var rows = new List<Row>();
         foreach (var g in GlobalPairEngine.Combine(input, s => keys[s], minScopes: 2))
         {
             var isA = g.ResultType == PairResultType.A;
             rows.Add(PairRow(isA, $"meta:{species}", g.SiteA, g.SiteB, g.ProteinA, g.ProteinB, false,
                 isA ? g.CombinedZ : g.Statistic, null, isA ? g.PValue : double.NaN, isA ? g.Q : double.NaN,
-                g.Scopes, g.ScopesAgreeing, meta: true, depthLike: depthLike is not null && g.Scopes.Any(depthLike.Contains)));
+                g.Scopes, g.ScopesAgreeing, meta: true, depthLike: depthLike is not null && g.Scopes.Any(depthLike.Contains),
+                maxShareRight: Least(shares[g.SiteA], shares[g.SiteB])));
         }
         return new PoolResult(rows, leftOut)
         {

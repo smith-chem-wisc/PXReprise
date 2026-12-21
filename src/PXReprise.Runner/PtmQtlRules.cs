@@ -19,7 +19,7 @@ public sealed record PtmQtlDeposit(string? CaptureClass = null, IReadOnlySet<str
     public bool Enriched => CaptureClass is "ptm_capture" or "held";
 }
 
-/// <summary>ptmQtl's site rules that are not mzLib's: S2c, S2d, S2e and S3b's sample types
+/// <summary>ptmQtl's site rules that are not mzLib's: S2c, S2d, S2e, S3b's sample types and S9's doubtful modifications
 /// (<c>ptmQtl/design/DEFINITIONS.md</c>, 2026-10-20).</summary>
 /// <remarks>
 /// <para>Where the definitions are silent, these follow ptmQtl's own implementation of them, read on 2026-10-19 and
@@ -443,4 +443,64 @@ public static class PtmQtlRules
         var residues = declared.Where(d => d.Modification == "UNIMOD:4").SelectMany(d => d.Residues).ToHashSet();
         return residues.Contains('M') && residues.Contains('K') && residues.Contains('X');
     }
+
+    // ---------------------------------------------------------------- S9: doubtful modifications, kept and labelled
+
+    /// <summary>S9 (ptmQtl D99): the kinds of modification that are often a wrong identification when the search itself
+    /// proposes them, by IdWithMotif, each with the share of its forms that can be right, at most.</summary>
+    /// <remarks>Measured by predictSpectra (their 002 and 003, 2026-12-08): where a modified peptide elutes against its
+    /// unmodified form, beside synthetic peptides of the real modification, or beside UniProt's own sites for the two
+    /// hydroxylations. It is a property of the kind of modification, not of one site, and seeing a site more often does not
+    /// raise it. Two hold only in part: <see cref="BeforeCollagenGlycine"/> and <see cref="IsHistone"/>.</remarks>
+    public static readonly IReadOnlyDictionary<string, double> DoubtfulModifications = new Dictionary<string, double>(StringComparer.Ordinal)
+    {
+        ["Butyrylation on K"] = 0.03,
+        ["Crotonylation on K"] = 0.04,
+        ["Glutarylation on K"] = 0.05,
+        ["Hydroxybutyrylation on K"] = 0.06,
+        ["Citrullination on R"] = 0.14,
+        ["Malonylation on K"] = 0.18,
+        ["Dimethylation on R"] = 0.24,
+        ["Succinylation on K"] = 0.29,
+        ["Dimethylation on K"] = 0.30,
+        [TrimethylK] = 0.41,
+        ["Hydroxylation on K"] = 0.48,
+        [HydroxyP] = 0.50,
+        ["Methylation on R"] = 0.59,
+    };
+
+    private const string TrimethylK = "Trimethylation on K", HydroxyP = "Hydroxylation on P";
+
+    /// <summary>S9: the share of a site's kind of modification that can be right, at most, or null when the kind is not
+    /// doubtful there.</summary>
+    /// <param name="modification">The <c>Category:IdWithMotif</c> name. One of the <c>UniProt</c> category is a site UniProt
+    /// annotates, so it is never doubtful.</param>
+    /// <param name="window">The site's sequence window (S5). Without one a hydroxyproline is not known to be a collagen's.</param>
+    /// <param name="gene">The protein's gene name. Without one a protein is not known to be a histone.</param>
+    public static double? MaxShareRight(string modification, string? window, string? gene)
+    {
+        if (modification.StartsWith("UniProt:", StringComparison.Ordinal)) return null;
+        var name = PtmQtlCore.IdWithMotif(modification);
+        if (!DoubtfulModifications.TryGetValue(name, out var share)) return null;
+        if ((name == HydroxyP && BeforeCollagenGlycine(window)) || (name == TrimethylK && IsHistone(gene))) return null;
+        return share;
+    }
+
+    /// <summary>Whether a site sits directly before a glycine that is one of three in G-x-x-G-x-x-G: where a collagen repeat
+    /// is hydroxylated, whatever the protein's name. The rule agingPTM-v11 selects hydroxyproline by
+    /// (<c>tools/ptm-db</c>), read from the site's window of 7 residues on each side, which holds all of it.</summary>
+    public static bool BeforeCollagenGlycine(string? window)
+    {
+        if (window is not { Length: 15 }) return false;
+        bool G(int offset) => window[7 + offset] == 'G';
+        return G(1) && ((G(-5) && G(-2)) || (G(-2) && G(4)) || (G(4) && G(7)));
+    }
+
+    /// <summary>Histones H1 to H4 and their variants by gene name, old and new (<c>H3C1</c>, <c>H3f3a</c>, <c>Hist1h4a</c>).
+    /// Mouse MHC genes (<c>H2-K1</c>) are not histones. A bundle has no protein family to read it from.</summary>
+    public static bool IsHistone(string? gene) => gene is not null && HistoneGene.IsMatch(gene);
+
+    private static readonly Regex HistoneGene = new(
+        @"^(H1-\d+P?|H1\.\d+|H1F[0-9A-Z]+|H2A[A-Z0-9]*|H2B[A-Z0-9]*|H3(-\d+[AB]?|\.\d+|C\d+|F\d+[A-Z]*\d*|Y\d)|H4(C\d+|F\d+|-16)|HIST\d?H\d[A-Z0-9]*|MACROH2A\d|CENPA)$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 }

@@ -244,7 +244,7 @@ place of the old at its publishes.
     `covariate_confounded` (which covariates, when the trait cannot be told apart from them) and `trait_depth`: the
     trait's Spearman correlation with depth over the samples fitted, shown as evidence and never used as a filter.
   - `trait_effects` keeps its columns. `definition_id` is `ptmQtl:DEF-SITE-TRAIT v3`, and so a new artefact id.
-  - **Tests.** ptmQtl's reference case v6 (`Fixtures/ptmqtl-reference-v6`) replaces v5. It adds D4, a deposit built for
+  - **Tests.** ptmQtl's reference case (now v7, `Fixtures/ptmqtl-reference-v7`) replaces v5. It adds D4, a deposit built for
     the fit (12 animals, 4 of them injected twice, 13 sites with one-form runs of every kind, age and sex crossed), and
     sex as a covariate of D1's and D4's fits. The pair rows of v5's deposits are unchanged.
   - **Cost:** with bounds the fit costs far more than without. On ptmQtl's timings (64 cores) the median deposit takes
@@ -388,6 +388,23 @@ place of the old at its publishes.
   `search\assignments\<accession>\facts.json` (what only the controller knows: profile, chemistry, probe offsets),
   `search\out\<accession>\` (its packages, schema `pxreprise search package 1`, never with raw files) and
   `status\search.json`. Control, software, database sets, library sets and the question stay shared.
+- **A pair says when it holds a modification that is often a wrong identification** (ptmQtl D99; `ptmQtl:DEF-PTM-PAIR v4`). Thirteen
+  kinds of modification are often wrong when the search itself proposes them, and seeing them again does not help. On aging's
+  catalog of 2026-12-19, 45,961 of 69,611 co-varying calls (66 %) hold one.
+  - **Kept and labelled, never dropped.** `ptm_pairs` gains the flag `doubtful_modification` and the column `max_share_right`
+    (schema 0.0.19): how many of that kind can be right, at most, the lower one where both sides are doubtful. It belongs to the
+    kind of modification, measured over other datasets by where its peptides elute (predictSpectra); it is not the chance that one
+    pair is right.
+  - **Which:** citrulline (14 %), hydroxylysine (48 %), hydroxyproline (50 %) unless directly before a collagen repeat's glycine,
+    methyl- and dimethylarginine (59 and 24 %), dimethyllysine (30 %), trimethyllysine (41 %) unless on a histone, and butyryl-,
+    crotonyl-, glutaryl-, hydroxybutyryl-, malonyl- and succinyllysine (3 to 29 %). A site UniProt annotates is never one, and in a
+    pooled pair one dataset that names it so is enough.
+  - **Lead with the pairs without it.** Each run record's `calls` gives them first, then all. The MCP server says so in every
+    answer that reads `ptm_pairs`.
+  - **To adopt it,** nothing past the rerun `DEF-PTM-PAIR v4` needs anyway (below). A row written before is not labelled, and the
+    server says those were never checked. A catalog of such rows alone still has the column.
+  - **Tests.** ptmQtl's reference case v7 (`Fixtures/ptmqtl-reference-v7`) replaces v6, which was in no release. It keeps every
+    value of v6 and adds two deposits for the label.
 - **A modification must be seen in three spectra before ptmQtl tests it** (ptmQtl D96; `ptmQtl:DEF-PTM-PAIR v4`). A site that a
   deposit's whole-proteome runs show modified in fewer than 3 spectra is left out of its co-varying pairs (type A).
   - **Why:** a modification seen once is often a wrong identification. By decoys, over 186 deposits, 25 % of modified
@@ -398,7 +415,7 @@ place of the old at its publishes.
   - **To adopt it, run `ptmqtl.site_pairs` again on every deposit it has run on, then `ptmqtl.pool_pairs`.** The batch's catch-up
     does not: it runs only deposits with no result recorded. Until then, `pool_pairs` refuses a pool that holds a v3 deposit,
     and a publish still goes on.
-  - **Tests.** ptmQtl's reference case, now v6 (above), is reproduced row for row.
+  - **Tests.** ptmQtl's reference case, now v7 (above), is reproduced row for row.
 - **Library sets for a search worker: `worker libraries` and `worker release --library-set`**
   ([decision 0115](docs/decisions/0115-a-search-worker-reads-a-frozen-library.md)). `worker libraries` freezes this
   machine's spectral library chains into the share's `libraries\<time>\`: each chain's current version, a registry of only

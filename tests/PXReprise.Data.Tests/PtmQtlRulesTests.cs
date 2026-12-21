@@ -277,4 +277,48 @@ public class PtmQtlRulesTests
         }
         finally { Directory.Delete(dir, true); }
     }
+
+    // ---------------------------------------------------------------- S9: doubtful modifications
+
+    [TestCase("Common Biological:Citrullination on R", null, null, 0.14)]
+    [TestCase("UniProt:Citrulline on R", null, null, null, TestName = "{m}(UniProt's own site)")]
+    [TestCase("Common Biological:Hydroxylation on K", null, null, 0.48)]
+    [TestCase("Common Biological:Phosphorylation on S", null, null, null)]
+    [TestCase("Common Biological:Acetylation on K", null, null, null)]
+    [TestCase("Common Biological:Trimethylation on K", null, "Eef1a1", 0.41)]
+    [TestCase("Common Biological:Trimethylation on K", null, "H3c1", null)]
+    [TestCase("Common Biological:Trimethylation on K", null, null, 0.41, TestName = "{m}(trimethyl-K, no gene)")]
+    [TestCase("Common Biological:Hydroxylation on P", "PAGPKGAPGAKGPAG", "Vim", null, TestName = "{m}(before a repeat's glycine, any protein)")]
+    [TestCase("Common Biological:Hydroxylation on P", "AGPSKGEPAAKGPAG", "Col1a1", 0.50, TestName = "{m}(a collagen gene, not before the glycine)")]
+    [TestCase("Common Biological:Hydroxylation on P", null, "Col1a1", 0.50, TestName = "{m}(hydroxy-P, no window)")]
+    public void ADoubtfulModificationHasTheShareThatCanBeRight(string modification, string? window, string? gene, double? share) =>
+        Assert.That(PtmQtlRules.MaxShareRight(modification, window, gene), Is.EqualTo(share));
+
+    /// <summary>The glycine after the site is the first, the middle or the last of three in G-x-x-G-x-x-G, never one of two.</summary>
+    [TestCase("AAAAAAAPGAAGAAG", true)]
+    [TestCase("AAAAAGAPGAAGAAA", true)]
+    [TestCase("AAGAAGAPGAAAAAA", true)]
+    [TestCase("AAAAAGAPGAAAAAG", false)]
+    [TestCase("AAGAAGAPAAAGAAG", false)]
+    [TestCase("APGAAGAAG", false)]
+    [TestCase(null, false)]
+    public void ACollagenRepeatIsReadFromTheSequence(string? window, bool before) =>
+        Assert.That(PtmQtlRules.BeforeCollagenGlycine(window), Is.EqualTo(before));
+
+    [TestCase("H3C1", true)]
+    [TestCase("H3f3a", true)]
+    [TestCase("H3-3B", true)]
+    [TestCase("Hist1h4a", true)]
+    [TestCase("H1-0", true)]
+    [TestCase("H1f0", true)]
+    [TestCase("H2AZ1", true)]
+    [TestCase("H2bc4", true)]
+    [TestCase("H4C1", true)]
+    [TestCase("MACROH2A1", true)]
+    [TestCase("H2-K1", false)]
+    [TestCase("H2-Ab1", false)]
+    [TestCase("H6PD", false)]
+    [TestCase("HDAC1", false)]
+    [TestCase(null, false)]
+    public void AHistoneIsReadFromItsGeneName(string? gene, bool histone) => Assert.That(PtmQtlRules.IsHistone(gene), Is.EqualTo(histone));
 }

@@ -185,8 +185,8 @@ public static class PtmQtlEngine
     private static readonly string[] PairSiteColumns =
     [
         "result_type", "overlapping", "statistic", "p_value", "n", "statistic_n",
-        "a_protein", "a_position", "a_residue", "a_modification", "a_protein_n_term", "a_canonical_key", "a_window",
-        "b_protein", "b_position", "b_residue", "b_modification", "b_protein_n_term", "b_canonical_key", "b_window",
+        "a_protein", "a_position", "a_residue", "a_modification", "a_protein_n_term", "a_canonical_key", "a_window", "a_max_share_right",
+        "b_protein", "b_position", "b_residue", "b_modification", "b_protein_n_term", "b_canonical_key", "b_window", "b_max_share_right",
     ];
 
     /// <summary>Each pair, its mzLib fields and both sites, as <see cref="PairSitesFile"/>. Numbers are written
@@ -206,8 +206,8 @@ public static class PtmQtlEngine
                 foreach (var s in new[] { a.Modification, b.Modification, a.CanonicalKey, b.CanonicalKey })
                     if (s.Contains('\t') || s.Contains('\n')) throw new RunnerException($"a site name holds a tab or a newline: {s}");
                 w.Write(string.Join('\t', p.ResultType, p.Overlapping, R(p.Statistic), R(p.PValue), p.N.ToString(Inv), p.StatisticN.ToString(Inv),
-                    a.Protein, a.Position.ToString(Inv), a.Residue, a.Modification, a.ProteinNTerm, a.CanonicalKey, a.Window ?? "",
-                    b.Protein, b.Position.ToString(Inv), b.Residue, b.Modification, b.ProteinNTerm, b.CanonicalKey, b.Window ?? "") + "\n");
+                    a.Protein, a.Position.ToString(Inv), a.Residue, a.Modification, a.ProteinNTerm, a.CanonicalKey, a.Window ?? "", a.MaxShareRight?.ToString("R", Inv) ?? "",
+                    b.Protein, b.Position.ToString(Inv), b.Residue, b.Modification, b.ProteinNTerm, b.CanonicalKey, b.Window ?? "", b.MaxShareRight?.ToString("R", Inv) ?? "") + "\n");
             }
         }
         catch
@@ -241,6 +241,13 @@ public static class PtmQtlEngine
         ["depth_like"] = n.DepthLike,
     };
 
+    /// <summary>S9 in a run record: the type A calls with no doubtful modification, which lead, and all of them.</summary>
+    internal static Dictionary<string, object?> CallsRecord(IEnumerable<Row> rows)
+    {
+        var (all, without) = PtmQtlCore.CallCounts(rows);
+        return new() { ["call_q"] = PtmQtlCore.CallQ, ["without_doubtful_modification"] = without, ["all"] = all };
+    }
+
     /// <summary>DEF-SITE-TRAIT v3's evidence for the run record: the trait's Spearman correlation with depth over the
     /// samples fitted. Shown, never a filter. A value that cannot be computed is null.</summary>
     internal static Dictionary<string, object?>? TraitDepthRecord(StatisticalModels.SpearmanResult? r) => r is null ? null : new Dictionary<string, object?>
@@ -260,9 +267,9 @@ public static class PtmQtlEngine
         ReadTsv(path, PairSiteColumns, PairSitesFile).Select(r =>
         {
             var a = new PairSite(r["a_protein"], int.Parse(r["a_position"], Inv), r["a_residue"][0], r["a_modification"], bool.Parse(r["a_protein_n_term"]), r["a_canonical_key"],
-                r["a_window"].Length == 0 ? null : r["a_window"]);
+                r["a_window"].Length == 0 ? null : r["a_window"], r["a_max_share_right"].Length == 0 ? null : D(r["a_max_share_right"]));
             var b = new PairSite(r["b_protein"], int.Parse(r["b_position"], Inv), r["b_residue"][0], r["b_modification"], bool.Parse(r["b_protein_n_term"]), r["b_canonical_key"],
-                r["b_window"].Length == 0 ? null : r["b_window"]);
+                r["b_window"].Length == 0 ? null : r["b_window"], r["b_max_share_right"].Length == 0 ? null : D(r["b_max_share_right"]));
             var pair = new PtmPair
             {
                 ResultType = Enum.Parse<PairResultType>(r["result_type"]),
@@ -359,6 +366,7 @@ public static class PtmQtlEngine
                         ["rules"] = rules,
                         ["rows_p"] = (long)pairs.Rows.Count(r => (string)r["result_type"]! == "P"),
                         ["rows_a"] = (long)pairs.Rows.Count(r => (string)r["result_type"]! == "A"),
+                        ["calls"] = CallsRecord(pairs.Rows),
                         ["search_gate"] = Gate(bundle),
                         ["identification_filter"] = dataset.IdentificationFilter,
                         ["target_psms"] = dataset.TargetPsms.OrderBy(kv => kv.Key, StringComparer.Ordinal).ToDictionary(kv => kv.Key, kv => (object?)kv.Value),
@@ -459,6 +467,7 @@ public static class PtmQtlEngine
                     ["datasets"] = (long)members.Count,
                     ["rows_p"] = (long)rows.Count(r => (string)r["result_type"]! == "P"),
                     ["rows_a"] = (long)rows.Count(r => (string)r["result_type"]! == "A"),
+                    ["calls"] = CallsRecord(rows),
                     ["left_out"] = Counts(pooled.LeftOut),
                     ["two_key_sites"] = TwoKeySitesRecord(pooled.TwoKeySites),
                     ["not_pooled_s3b"] = notPooled,

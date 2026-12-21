@@ -132,15 +132,14 @@ public static partial class CatalogBuilder
                     .Where(p => p.Path is not null)
                     .Select(p => Select(p.Artefact, p.Path!))
                     .ToList();
-                if (parts.Count == 0)
-                {
-                    var columns = DatasetProvenance
-                        .Concat(SchemaContract.Columns(Tables.ByName[table]).Where(c => c.Name != "dataset_id").Select(c => (c.Name, SqlType(c))))
-                        .Append(("artefact_id", "VARCHAR"));
-                    Exec(con, $"CREATE VIEW \"{table}\" AS SELECT {string.Join(", ", columns.Select(c => $"CAST(NULL AS {c.Item2}) AS \"{c.Item1}\""))} WHERE false");
-                    continue;
-                }
-                Exec(con, $"CREATE VIEW \"{table}\" AS\n{string.Join("\nUNION ALL BY NAME\n", parts)}");
+                // The schema's columns first, typed and with no row: an artefact written before a column was added has no such
+                // column, and the view must still have it.
+                var columns = DatasetProvenance
+                    .Concat(SchemaContract.Columns(Tables.ByName[table]).Where(c => c.Name != "dataset_id").Select(c => (c.Name, SqlType(c))))
+                    .Append(("artefact_id", "VARCHAR"));
+                var none = $"SELECT {string.Join(", ", columns.Select(c => $"CAST(NULL AS {c.Item2}) AS \"{c.Item1}\""))} WHERE false";
+                Exec(con, $"CREATE VIEW \"{table}\" AS\n{string.Join("\nUNION ALL BY NAME\n", parts.Prepend(none))}");
+                if (parts.Count == 0) continue;
                 counts[table] = Count(con, $"SELECT count(*) FROM \"{table}\"");
             }
             return counts;

@@ -7,15 +7,15 @@ using Quantification.PtmQtl;
 namespace PXReprise.Data.Tests;
 
 /// <summary>The ptmqtl.* engines (ptmQtl 025-030; our 026, 031): ptmQtl's reference case, reproduced.</summary>
-/// <remarks>Fixtures/ptmqtl-reference-v6 is ptmQtl's own `results/reference_case_v6` (DEF-PTM-PAIR v4: bounds, depth, D96,
-/// D78's null; DEF-SITE-TRAIT v3: log2 odds, bounds as counts, covariates, D96; see its PROVENANCE.md). The inputs are parsed
+/// <remarks>Fixtures/ptmqtl-reference-v7 is ptmQtl's own `results/reference_case_v7` (DEF-PTM-PAIR v4: bounds, depth, D96,
+/// D78's null, S9's label; DEF-SITE-TRAIT v3: log2 odds, bounds as counts, covariates, D96; see its PROVENANCE.md). The inputs are parsed
 /// as `tools/ptmqtl-reference` reads them; the engine core then has to give `expected/`: numbers to 1e-12 relative (1e-8 for a
 /// site-trait row with counted runs, an optimizer's output), text exactly.</remarks>
 public class PtmQtlEngineTests
 {
     private static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
 
-    private static string Dir => Path.Combine(TestContext.CurrentContext.TestDirectory, "Fixtures", "ptmqtl-reference-v6");
+    private static string Dir => Path.Combine(TestContext.CurrentContext.TestDirectory, "Fixtures", "ptmqtl-reference-v7");
 
     private sealed record Pool(string Id, IReadOnlySet<string> Members);
 
@@ -54,7 +54,7 @@ public class PtmQtlEngineTests
     private static double D(string v) => v.Length == 0 ? double.NaN : double.Parse(v, Inv);
 
     /// <summary>The reference inputs, one <see cref="PtmQtlDataset"/> per dataset.</summary>
-    /// <remarks>The reference case predates the sequence window (D35; ptmQtl 038 item 4), so every site is given one
+    /// <remarks>The reference case gives a window only where S9 reads one (D35; ptmQtl 038 item 4), so every other site is given one
     /// window, the same in every dataset, and v2's pooled rows stand as written.</remarks>
     private static List<PtmQtlDataset> Datasets()
     {
@@ -66,6 +66,8 @@ public class PtmQtlEngineTests
         // Each dataset's MetaMorpheus release and each run's target PSMs (D40).
         var release = Tsv("inputs/datasets.tsv").ToDictionary(r => r["dataset"], r => r["search_engine_version"]);
         var depth = Tsv("inputs/depth.tsv");
+        var genes = Tsv("inputs/genes.tsv").ToDictionary(r => r["protein"], r => r["gene"], StringComparer.Ordinal);
+        var windows = Tsv("inputs/windows.tsv").ToDictionary(r => (r["protein"], int.Parse(r["position"], Inv)), r => r["sequence_window"]);
         return runs.Select(r => r["dataset"]).Distinct().Select(ds => new PtmQtlDataset(
             ds,
             runs.First(r => r["dataset"] == ds)["species"],
@@ -79,16 +81,17 @@ public class PtmQtlEngineTests
             unimod,
             enriched.Contains(ds))
         {
-            Windows = new OneWindowEach(),
+            Windows = new OneWindowEach(windows),
+            Genes = genes,
             SearchEngineVersion = release.GetValueOrDefault(ds),
             TargetPsms = depth.Where(r => r["dataset"] == ds).ToDictionary(r => r["run"], r => long.Parse(r["target_psms"], Inv), StringComparer.Ordinal),
         }).ToList();
     }
 
-    /// <summary>A window for every (accession, position), the same in every dataset.</summary>
-    private sealed class OneWindowEach : IReadOnlyDictionary<(string, int), string?>
+    /// <summary>A window for every (accession, position), the same in every dataset: the case's own, else a made-up one.</summary>
+    private sealed class OneWindowEach(IReadOnlyDictionary<(string, int), string> given) : IReadOnlyDictionary<(string, int), string?>
     {
-        public string? this[(string, int) key] => $"window of {key.Item1} {key.Item2}";
+        public string? this[(string, int) key] => given.GetValueOrDefault(key) ?? $"window of {key.Item1} {key.Item2}";
         public bool TryGetValue((string, int) key, out string? value) { value = this[key]; return true; }
         public bool ContainsKey((string, int) key) => true;
         public IEnumerable<(string, int)> Keys => [];
@@ -149,7 +152,8 @@ public class PtmQtlEngineTests
             pooled.AddRange(result.Pairs.Select(p => (ds.DatasetId, p.Pair, p.A, p.B)));
             if (result.DepthNull?.DepthLike == true) depthLike.Add(ds.DatasetId);
         }
-        produced.AddRange(PtmQtlCore.Pool("mouse", pooled, depthLike).Rows);
+        foreach (var species in Datasets().GroupBy(d => d.Species))
+            produced.AddRange(PtmQtlCore.Pool(species.Key, pooled.Where(p => species.Any(d => d.DatasetId == p.Item1)), depthLike).Rows);
 
         var expected = Tsv("expected/ptm_pairs.tsv");
         string Key(Func<string, string> get) => string.Join("|", get("result_type"), get("scope"), get("feature_key_a"), get("feature_key_b"));
@@ -178,6 +182,39 @@ public class PtmQtlEngineTests
             });
         }
         Assert.That(expected.Select(e => e["depth_like"]).Distinct().Order(), Is.EqualTo(new[] { "False", "True" }), "the case holds a labelled deposit and one not");
+    }
+
+    /// <summary>S9 (ptmQtl D99): a pair with a doubtful modification is kept, flagged and given the lower share of its two sites
+    /// that can be right; the calls without one are counted apart. In a pool a site is doubtful only where it is in every
+    /// dataset: T1 R23, citrulline in D5, is UniProt's own site in D6.</summary>
+    [Test]
+    public void APairWithADoubtfulModificationIsKeptAndLabelled()
+    {
+        var all = Datasets().Where(d => d.Species == "rat").ToList();
+        var results = all.ToDictionary(d => d.DatasetId, PtmQtlCore.SitePairs);
+        static double? Share(IEnumerable<Row> rows, string a, string b, string type = "A") => (double?)rows.Single(r => (string)r["result_type"]! == type
+            && ((string)r["feature_key_a"]!).StartsWith(a, StringComparison.Ordinal) && ((string)r["feature_key_b"]!).StartsWith(b, StringComparison.Ordinal))["max_share_right"];
+        var pool = PtmQtlCore.Pool("rat", all.SelectMany(d => results[d.DatasetId].Pairs.Select(p => (d.DatasetId, p.Pair, p.A, p.B)))).Rows;
+        var d5 = results["D5"].Rows;
+        Assert.Multiple(() =>
+        {
+            Assert.That(Share(d5, "T1:R23", "T3:K23"), Is.EqualTo(0.14), "citrulline and trimethyl-lysine: the lower");
+            Assert.That(Share(d5, "T2:K23", "T4:P23"), Is.Null, "a histone's trimethyl-lysine, and a hydroxyproline of a collagen repeat");
+            Assert.That(Share(d5, "T4:P23", "T5:P23"), Is.EqualTo(0.50), "a collagen gene's, away from the repeat's glycine");
+            Assert.That(Share(d5, "T3:K23", "T3:S25", "P"), Is.EqualTo(0.41), "type P is labelled too");
+            Assert.That(Share(results["D6"].Rows, "T1:R23", "T4:P23"), Is.Null, "UniProt's own citrulline");
+            Assert.That((Share(pool, "T1:R23", "T4:P23"), Share(pool, "T1:R23", "T3:K23")), Is.EqualTo(((double?)null, (double?)0.41)), "known in one dataset is known");
+            foreach (var r in d5.Concat(pool))
+                Assert.That(((List<object?>)r["flags"]!).Contains("doubtful_modification"), Is.EqualTo(r["max_share_right"] is not null));
+        });
+        var (calls, without) = PtmQtlCore.CallCounts(d5);
+        var record = PtmQtlEngine.CallsRecord(d5);
+        Assert.Multiple(() =>
+        {
+            Assert.That(calls, Is.EqualTo(results["D5"].DepthNull!.RealCalls), "the calls the depth null counts");
+            Assert.That(without, Is.EqualTo(3), "T2, T4 and T6 with one another");
+            Assert.That((record["all"], record["without_doubtful_modification"]), Is.EqualTo(((object?)calls, (object?)without)));
+        });
     }
 
     /// <summary>D1 is MetaMorpheus 1.1.12, so its covered-zeros are the engine's; D2 is 1.1.13, so they are its own and
@@ -986,6 +1023,16 @@ public class PtmQtlEngineTests
                 Assert.That(Scalar("SELECT count(*) FROM catalog_checks WHERE kind = 'row_count' AND name LIKE 'ptmqtl.%' AND ok"), Is.EqualTo(2));
             }
 
+            // An artefact written before a column was added has no such column (max_share_right, schema 0.0.19), and the view still has it.
+            foreach (var old in new[] { artefact, pool })
+            {
+                using var con = new DuckDB.NET.Data.DuckDBConnection("DataSource=:memory:");
+                con.Open();
+                using var c = con.CreateCommand();
+                var file = old.TablePath("ptm_pairs")!;
+                c.CommandText = $"CREATE TABLE t AS SELECT * EXCLUDE (max_share_right) FROM read_parquet('{file}'); COPY t TO '{file}' (FORMAT parquet)";
+                c.ExecuteNonQuery();
+            }
             // A folder build (1.3.5's layout) serves the same rows through views over the artefacts' Parquet, with the
             // copied table's columns in its order, and checks them from the files' footers.
             var folder = PXReprise.Catalog.CatalogBuilder.BuildCatalog(bundles, Path.Combine(root, "catalogs"), instance: manifest.Instance, artefacts: artefacts, engineChecks: checks);
