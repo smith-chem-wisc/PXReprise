@@ -268,6 +268,13 @@ place of the old at its publishes.
     on every cell's counts. Type A reads them only on count-only cells, so its rows do not change. A one-form cell the
     engine does not see has no count, and is counted in `left_out`. So is a cell whose counts show another form, such as
     a ceiling (modified only) the engine counted as 0 of N: those counts are not taken (ptmQtl G68).
+  - **Peptides several proteins share give a cell its counts where it has none** (ptmQtl D101). The engine counts peptides of one
+    protein only, and MetaMorpheus's cell reads shared ones too, so 7 % of one-form cells were left out of the fit for want of
+    counts. A form that is clear in everything but the protein (level 1 or 2D) is now placed in each protein it is listed under, by
+    the sequence windows of that protein's stored sites. A cell with no counts of its own, or with counts of another form, takes the
+    counts with these in, where they keep its form. No other cell changes, and type A does not read them. In the eight aging
+    deposits with the most such cells, 34,065 without counts become 5,393; what is left is mostly ambiguous in its form, so it is
+    unknown, not zero. The run record's `left_out` counts both.
   - **Covariates.** Every column of `--input traits` past `dataset`, `run`, `replicate`, `trait_id` and `value` is a
     categorical covariate named by its header (for example `sex`, `acquisition_batch`). The engine codes it as
     indicators against the level that sorts first, and names each term `<column>=<level>`. Every run needs a value, and

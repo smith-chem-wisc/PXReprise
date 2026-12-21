@@ -352,4 +352,33 @@ public class PtmQtlRulesTests
     [TestCase("HDAC1", false)]
     [TestCase(null, false)]
     public void AHistoneIsReadFromItsGeneName(string? gene, bool histone) => Assert.That(PtmQtlRules.IsHistone(gene), Is.EqualTo(histone));
+
+    // ---------------------------------------------------------------- S1: peptides several proteins share
+
+    /// <summary>D101: a shared peptide is placed by the windows of each protein's sites. One that disagrees with a window, covers no
+    /// site, or fits at two starts gives nothing there; a peptide from residue 2 says whether the initiator Met was removed.</summary>
+    [TestCase("PEPTSK", "P1", 11)]                                           // the site is S15
+    [TestCase("PEPTS[Common Biological:Phosphorylation on S]K", "P1", 11)]
+    [TestCase("SKAAAAAAAR", "P1", 15)]                                       // from the site itself, past the window's end
+    [TestCase("AAAPEPTS", "P1", 8)]                                          // to the site itself
+    [TestCase("PEPTTK", "P1", null)]                                         // another sequence there
+    [TestCase("PEPTSK", "P9", null)]                                         // no site of that protein is stored
+    [TestCase("GAGAGAG", "P2", null)]                                        // a repeat, at more than one start
+    [TestCase("[UniProt:N-acetylalanine on A]AGVKR", "P3", 2)]
+    public void ASharedPeptideIsPlacedByTheWindowsOfTheSitesItCovers(string sequence, string protein, int? start)
+    {
+        var windows = new Dictionary<(string, int), string?>
+        {
+            [("P1", 15)] = "AAAPEPTSKAAAAAA", [("P1", 40)] = null, [("P2", 20)] = "GAGAGAGAGAGAGAG", [("P3", 2)] = "______MAGVKRLLL",
+        };
+        var placed = PtmQtlRules.LocateShared([("r", sequence, protein)], windows, new HashSet<(string, int)> { ("P3", 2) });
+        Assert.That(placed.Select(o => (int?)o.StartResidue), Is.EqualTo(start is null ? Array.Empty<int?>() : new[] { start }));
+        if (placed.Count == 0) return;
+        Assert.Multiple(() =>
+        {
+            Assert.That((placed[0].Run, placed[0].FullSequence, placed[0].ProteinAccession), Is.EqualTo(("r", sequence, protein)));
+            Assert.That(double.IsNaN(placed[0].Intensity), "counted, never measured");
+            Assert.That(placed[0].PreviousResidue, Is.EqualTo(start == 2 ? 'M' : null));
+        });
+    }
 }

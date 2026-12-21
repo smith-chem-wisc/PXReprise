@@ -353,6 +353,58 @@ public class PtmQtlEngineTests
         });
     }
 
+    /// <summary>ptmQtl D101: where the engine has no counts for a cell, a site-trait fit takes them from peptides that several
+    /// proteins share. D4 with every peptide of R2 and R7 shared in half of its runs is fitted exactly as D4 is; without the shared
+    /// peptides those cells have no counts. Type A never reads them.</summary>
+    [Test]
+    public void ACellWithNoCountsTakesThemFromPeptidesSeveralProteinsShareInASiteTraitFitOnly()
+    {
+        var d4 = Datasets().Single(d => d.DatasetId == "D4");
+        var runs = Tsv("inputs/runs.tsv").Where(r => r["dataset"] == "D4").ToList();
+        var half = runs.Where((_, i) => i % 2 == 0).Select(r => r["run"]).ToHashSet(StringComparer.Ordinal);
+        bool Shared(PeptidoformObservation o) => half.Contains(o.Run) && (o.ProteinAccession is "R2" or "R7");
+        var without = d4 with { Observations = d4.Observations.Where(o => !Shared(o)).ToList() };
+        var moved = without with { SharedObservations = d4.Observations.Where(Shared).Select(o => o with { Intensity = double.NaN }).ToList() };
+        const string Given = "ptmQtl D101 cells given counts by peptides several proteins share (site-trait fits)";
+        const string None = "v3 bounds: one-form stored cells with no peptidoform counts (left out of site-trait fits)";
+        List<SiteRunOccupancy> Cells(PtmQtlDataset d, bool shared, out Dictionary<string, long> left) =>
+            PtmQtlCore.Occupancy(d, d.Categories(), left = new Dictionary<string, long>(StringComparer.Ordinal), bounds: true, PtmQtlCore.MinModifiedPsms, shared);
+        static List<string> Counts(IEnumerable<SiteRunOccupancy> cells) => cells.Select(c => $"{c.Site.Key} {c.Run} {c.ModifiedPeptidoforms}/{c.CoveringPeptidoforms}").ToList();
+
+        var original = Cells(d4, true, out var leftOriginal);
+        var given = Cells(moved, true, out var leftGiven);
+        var typeA = Cells(moved, false, out var leftTypeA);
+        Assert.Multiple(() =>
+        {
+            Assert.That(Counts(given), Is.EqualTo(Counts(original)));
+            Assert.That((leftOriginal[Given], leftOriginal[None]), Is.EqualTo((0L, 0L)), "a cell with counts of its own is not touched");
+            Assert.That((leftGiven[Given] > 0, leftGiven[None]), Is.EqualTo((true, 0L)));
+            Assert.That(leftTypeA[None], Is.GreaterThan(0), "type A does not read them");
+            Assert.That(leftTypeA, Does.Not.ContainKey(Given));
+            Assert.That(Counts(typeA), Is.EqualTo(Counts(Cells(without, false, out _))));
+        });
+        var trait = runs.ToDictionary(r => r["combine_to"], r => D(r["age_months"]), StringComparer.Ordinal);
+        var replicate = runs.ToDictionary(r => r["combine_to"], r => r["replicate"], StringComparer.Ordinal);
+        var (want, got) = (PtmQtlCore.SiteTraits(d4, "age_months", trait, replicate), PtmQtlCore.SiteTraits(moved, "age_months", trait, replicate));
+        Assert.That(got.Rows.Select(r => string.Join('|', r.Values.Select(Cell))), Is.EqualTo(want.Rows.Select(r => string.Join('|', r.Values.Select(Cell)))));
+        Assert.That(got.LeftOut[Given], Is.EqualTo(leftGiven[Given]), "the run record says how many");
+    }
+
+    /// <summary>D101: counts with shared peptides in are taken only where they keep the cell's form (G68), as its own are.</summary>
+    [TestCase("PEPTS[Common Biological:Phosphorylation on S]K", true)]
+    [TestCase("PEPTSK", false)]
+    public void SharedCountsOfAnotherFormAreNotTaken(string seen, bool taken)
+    {
+        var site = new ModificationSite("P1", 15, 'S', "Common Biological:Phosphorylation on S");
+        var dataset = new PtmQtlDataset("T", "mouse", [], [], new Dictionary<string, string> { ["r"] = "r" }, new Dictionary<string, string>(), false)
+        {
+            SearchEngineVersion = "1.1.16", SharedObservations = [new PeptidoformObservation("r", seen, "P1", 11, 16, double.NaN)],
+        };
+        var ceiling = new SiteRunOccupancy(site, "r", OccupancyState.Quantified, 1e6, 1e6, false);
+        var cell = PtmQtlCore.WithEngineBounds(dataset, [ceiling], new HashSet<(string, int, string, string)>(), new Dictionary<string, long>(), sharedCounts: true).Single();
+        Assert.That((cell.ModifiedPeptidoforms, cell.CoveringPeptidoforms), Is.EqualTo(taken ? ((int?)1, (int?)1) : (null, null)));
+    }
+
     /// <summary>D78 in the run records: <c>site_pairs</c> stores the null's counts, and <c>pool_pairs</c> reads the label
     /// back to flag a depth-like dataset's pooled rows. A deposit with no real call stores no share.</summary>
     [Test]

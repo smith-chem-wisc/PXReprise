@@ -289,6 +289,8 @@ public class SdrfChoiceTests
             Assert.That(dataset.Occupancy.Select(c => c.Run).Distinct(), Is.EqualTo(new[] { sample }));
             Assert.That(dataset.Occupancy, Has.Count.EqualTo(eligible).And.Count.GreaterThan(0));
             Assert.That(dataset.IdentificationFilter, Is.EqualTo("QValueAndNotch"));
+            // D101: a level-2D PSM names two proteins and one clear form; the fixture has them, and each is placed or left.
+            Assert.That(counts["shared-peptide observations (D101, site-trait counts only)"], Is.EqualTo(dataset.SharedObservations.Count).And.EqualTo(2));
             Assert.That(dataset.TargetPsms, Is.EquivalentTo(kept));
             Assert.That(kept.Keys, Is.EquivalentTo(new[] { $"{Accession}:{RunA}", $"{Accession}:{RunB}" }), "both files have kept PSMs");
             Assert.That(PXReprise.Runner.PtmQtlCore.Depth(dataset), Is.EquivalentTo(new Dictionary<string, double>

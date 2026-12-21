@@ -65,6 +65,12 @@ public sealed record PtmQtlDataset(string DatasetId, string Species, IReadOnlyLi
     /// peptidoforms); null means <see cref="Observations"/>.</summary>
     public IReadOnlyList<PeptidoformObservation>? PhysicalObservations { get; init; }
 
+    /// <summary>S1 (ptmQtl D101): the clear forms on peptides that several proteins share, each placed in the proteins it is
+    /// listed under (<see cref="PtmQtlRules.LocateShared"/>). MetaMorpheus's occupancy reads them and
+    /// <see cref="Observations"/> do not. They give a site-trait fit the counts of a cell that has none of its own, and nothing
+    /// else.</summary>
+    public IReadOnlyList<PeptidoformObservation> SharedObservations { get; init; } = [];
+
     /// <summary>Whether this dataset's rows may be pooled: every run a whole proteome (S3b).</summary>
     public bool Poolable { get; init; } = true;
 }
@@ -282,8 +288,10 @@ public static class PtmQtlCore
     /// <param name="minModifiedPsms">ptmQtl D96: a site whose cells show the modification in fewer spectra than this, over the
     /// deposit's whole-proteome runs, is left out and counted. A site with a cell whose spectra are not known is kept. 0
     /// leaves none out.</param>
+    /// <param name="sharedCounts">Site-trait fits (D101): a cell the engine has no counts for takes them from peptides that
+    /// several proteins share (<see cref="WithEngineBounds"/>).</param>
     public static List<SiteRunOccupancy> Occupancy(PtmQtlDataset dataset, Dictionary<string, string> categories, Dictionary<string, long> leftOut,
-        bool bounds = false, int minModifiedPsms = 0)
+        bool bounds = false, int minModifiedPsms = 0, bool sharedCounts = false)
     {
         var anyModification = dataset.Excluded.Where(e => e.Modification is null).Select(e => (e.Protein, e.Position)).ToHashSet();
         var oneModification = dataset.Excluded.Where(e => e.Modification is not null).Select(e => (e.Protein, e.Position, e.Modification!)).ToHashSet();
@@ -344,7 +352,7 @@ public static class PtmQtlCore
         }
         if (minModifiedPsms > 0) leftOut[$"ptmQtl D96 sites left out: seen modified in fewer than {minModifiedPsms} spectra"] = seldomSeenSites.Count;
         cells = MergeDuplicateSites(cells, leftOut);
-        if (bounds) cells = WithEngineBounds(dataset, cells, unassigned, leftOut);
+        if (bounds) cells = WithEngineBounds(dataset, cells, unassigned, leftOut, sharedCounts);
         return SiteOccupancyCalculator.CombineRuns(cells, dataset.RunToSample).ToList();
     }
 
@@ -370,13 +378,17 @@ public static class PtmQtlCore
     /// for that reason is counted. MetaMorpheus's cell and the engine read the same search under different rules (the
     /// engine takes unambiguous peptidoforms of one protein), so they can see different forms; a ceiling whose engine
     /// counts are 0 of N would enter the fit as the opposite bound.</item>
+    /// <item><b>With <paramref name="sharedCounts"/></b> (site-trait fits; ptmQtl D101), a cell with no such counts, or with
+    /// counts of another form, takes the engine's counts with <see cref="PtmQtlDataset.SharedObservations"/> in, where those keep
+    /// the cell's form. MetaMorpheus's cell reads shared peptides, so the evidence is there. No cell with counts of its own
+    /// changes, and type A never asks for this.</item>
     /// <item>An engine cell that saw the modified form where nothing is stored is counted, never added.</item>
     /// </list>
     /// </remarks>
     /// <exception cref="RunnerException">The search's MetaMorpheus release is unknown, or a search up to 1.1.12 stores
     /// covered-zero cells.</exception>
     public static List<SiteRunOccupancy> WithEngineBounds(PtmQtlDataset dataset, List<SiteRunOccupancy> cells,
-        IReadOnlySet<(string Protein, int Position, string IdWithMotif, string Run)> unassigned, Dictionary<string, long> leftOut)
+        IReadOnlySet<(string Protein, int Position, string IdWithMotif, string Run)> unassigned, Dictionary<string, long> leftOut, bool sharedCounts = false)
     {
         if (!Version.TryParse(dataset.SearchEngineVersion, out var release))
             throw new RunnerException($"{dataset.DatasetId}: type A's bounds need the search's MetaMorpheus release, to know whether it wrote "
@@ -390,7 +402,8 @@ public static class PtmQtlCore
         var storedKeys = cells.Select(c => c.Run).ToHashSet(StringComparer.Ordinal);
         var pooled = dataset.RunToSample.Where(kv => kv.Key != kv.Value && storedKeys.Contains(kv.Value)).Select(kv => kv.Value).ToHashSet(StringComparer.Ordinal);
         var engineKey = dataset.RunToSample.ToDictionary(kv => kv.Key, kv => pooled.Contains(kv.Value) ? kv.Value : kv.Key, StringComparer.Ordinal);
-        var observations = dataset.Observations.Where(o => (dataset.OccupancyRuns is not { } runs || runs.Contains(o.Run)) && engineKey.ContainsKey(o.Run));
+        bool Read(PeptidoformObservation o) => (dataset.OccupancyRuns is not { } runs || runs.Contains(o.Run)) && engineKey.ContainsKey(o.Run);
+        var observations = dataset.Observations.Where(Read).ToList();
         var engine = SiteOccupancyCalculator.Calculate(observations, engineKey, IsBiological);
 
         var byName = cells.Select(c => c.Site).Distinct().GroupBy(s => (s.ProteinAccession, s.Position, IdWithMotif(s.Modification))).ToList();
@@ -408,15 +421,27 @@ public static class PtmQtlCore
             if (e.State != OccupancyState.NotDetected) modifiedNotStored++;
             else if (engineCoveredZeros) added.Add(e with { Site = site });
         }
+        var sharedCountsOf = new Dictionary<(ModificationSite, string), (int Covering, int Modified)>();
+        if (sharedCounts && dataset.SharedObservations.Count > 0)
+            foreach (var e in SiteOccupancyCalculator.Calculate(observations.Concat(dataset.SharedObservations.Where(Read)), engineKey, IsBiological))
+                if (siteOf.TryGetValue((e.Site.ProteinAccession, e.Site.Position, IdWithMotif(e.Site.Modification)), out var site))
+                    sharedCountsOf[(site, e.Run)] = (e.CoveringPeptidoforms!.Value, e.ModifiedPeptidoforms!.Value);
         // A count-only cell takes the counts by which type A ranks it. Every other stored cell takes the engine's counts
         // too, which type A never reads: under DEF-SITE-TRAIT v3 a one-form cell enters as its count, and the detection
         // link is fitted on the counts of every cell, measured ones included. Counts of another form are not taken (G68).
         var result = new List<SiteRunOccupancy>(cells.Count + added.Count);
-        long countOnly = 0, others = 0, noCounts = 0, otherForm = 0, measuredMissingForm = 0;
+        long countOnly = 0, others = 0, noCounts = 0, otherForm = 0, measuredMissingForm = 0, fromShared = 0;
         foreach (var c in cells)
         {
             var measured = c.State == OccupancyState.Quantified && c.UnmodifiedQuantified;
-            if (!engineCounts.TryGetValue((c.Site, c.Run), out var k))
+            var counted = engineCounts.TryGetValue((c.Site, c.Run), out var k);
+            if (!(counted && CountsKeepForm(c, k.Covering, k.Modified)) && sharedCountsOf.TryGetValue((c.Site, c.Run), out var shared)
+                && CountsKeepForm(c, shared.Covering, shared.Modified))
+            {
+                fromShared++;
+                result.Add(c with { CoveringPeptidoforms = shared.Covering, ModifiedPeptidoforms = shared.Modified });
+            }
+            else if (!counted)
             {
                 if (!measured) noCounts++;
                 result.Add(c);
@@ -440,6 +465,7 @@ public static class PtmQtlCore
         leftOut["v3 bounds: one-form stored cells with no peptidoform counts (left out of site-trait fits)"] = noCounts;
         leftOut["v3 bounds: one-form stored cells whose peptidoform counts show another form (left out of site-trait fits)"] = otherForm;
         leftOut["v3 bounds: measured cells whose peptidoform counts miss a form (left out of the detection link)"] = measuredMissingForm;
+        if (sharedCounts) leftOut["ptmQtl D101 cells given counts by peptides several proteins share (site-trait fits)"] = fromShared;
         leftOut["v3 bounds: engine saw the modified form, nothing stored (not added)"] = modifiedNotStored;
         leftOut["v3 bounds: site names two stored sites share (gain nothing)"] = byName.Count(g => g.Count() > 1);
         return result;
@@ -832,7 +858,7 @@ public static class PtmQtlCore
             throw new RunnerException($"{dataset.DatasetId} has no whole-proteome run (ptmQtl S3b): no site-trait fit is computed on it.");
         var leftOut = new Dictionary<string, long>(StringComparer.Ordinal);
         var nterms = ProteinNTerms(dataset);
-        var occupancy = Occupancy(dataset, dataset.Categories(), leftOut, bounds: true, MinModifiedPsms);
+        var occupancy = Occupancy(dataset, dataset.Categories(), leftOut, bounds: true, MinModifiedPsms, sharedCounts: true);
         var depth = Depth(dataset);
         var samples = trait.Keys.Where(depth.ContainsKey).Order(StringComparer.Ordinal).ToList();
         leftOut["D40 samples with the trait and no depth (left out of the fit)"] = trait.Count - samples.Count;
