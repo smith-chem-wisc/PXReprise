@@ -1,6 +1,6 @@
-# tmt-dda/9 (2026-12-15; MetaMorpheus 1.1.17 released 2026-12-21): tmt-dda/8 on MetaMorpheus 1.1.17; nothing else changes (the guard test checks it line by line).
-# See label-free-dda/19's header for what the release moves; this profile runs no GPTMD, so neither GPTMD filter applies to
-# it. The databases stay agingPTM-v10.
+# tmt-dda/9 (2026-12-15; MetaMorpheus 1.1.17 released 2026-12-21): tmt-dda/8 on MetaMorpheus 1.1.17 and agingPTM-v11; nothing else changes (the guard test checks it line by line).
+# See label-free-dda/19's header for what the release moves and for agingPTM-v11 (D131, decision 0134); this profile runs
+# no GPTMD, so neither GPTMD filter applies to it.
 #
 # tmt-dda/8 (2026-11-25; the filter 2026-11-26): tmt-dda/7 on MetaMorpheus 1.1.16 and the PEP q-value filter; nothing
 # else changes (the guard test checks it line by line). See label-free-dda/17's header for what 1.1.16 moves (#2983: the
@@ -54,7 +54,7 @@
 # Every other setting is /4's. Needs PXReprise v0.4.41 or later, as /4 does, and a machine file naming MetaMorpheus "1.1.14".
 id = "tmt-dda"
 version = 9
-description = "Isobaric-labelled DDA (TMT, iTRAQ), MS2 or SPS-MS3 reporters; the kit read from the spectra; MetaMorpheus 1.1.17 Calibrate/Search (no GPTMD) with cleavage-blocking modifications respected and a deposit's enriched PTM classes (phospho, acetyl-K, succinyl-K, GG) variable in every task with up to 3 modifications a peptide, reporter-ion quantification on a TmtDesign.txt, ±20 ppm precursors, LowCID for ion-trap MS2, CID or HCD; a spectral library per kit and fragmentation type, ion-trap ones read by the search and built from its PSMs; UniProt 2026_04 canonical proteomes, their own PTM sites kept only where non-enriched data see them, with agingPTM-v10 sites, cumulative; the PEP q-value at 1% in every task; the curated SDRF passed to the search"
+description = "Isobaric-labelled DDA (TMT, iTRAQ), MS2 or SPS-MS3 reporters; the kit read from the spectra; MetaMorpheus 1.1.17 Calibrate/Search (no GPTMD) with cleavage-blocking modifications respected and a deposit's enriched PTM classes (phospho, acetyl-K, succinyl-K, GG) variable in every task with up to 3 modifications a peptide, reporter-ion quantification on a TmtDesign.txt, ±20 ppm precursors, LowCID for ion-trap MS2, CID or HCD; a spectral library per kit and fragmentation type, ion-trap ones read by the search and built from its PSMs; UniProt 2026_04 canonical proteomes, their own PTM sites kept only where non-enriched data see them, with agingPTM-v11 sites, cumulative; the PEP q-value at 1% in every task; the curated SDRF passed to the search"
 
 [accepts]
 acquisition = ["dda"]
@@ -79,15 +79,15 @@ ion_trap_hcd = true          # accept MS2 fragmented by HCD and read in the ion 
 ion_trap_hcd_lowcid = true   # and search it as LowCID, in the probe and the search
 
 [databases.human]
-proteome = "UP000005640_all_genecentric_2026_04_agingPTM-v10.xml"
+proteome = "UP000005640_all_genecentric_2026_04_agingPTM-v11.xml"
 taxon = 9606
 
 [databases.mouse]
-proteome = "UP000000589_all_genecentric_2026_04_agingPTM-v10.xml"
+proteome = "UP000000589_all_genecentric_2026_04_agingPTM-v11.xml"
 taxon = 10090
 
 [databases.rat]
-proteome = "UP000002494_all_genecentric_2026_04_agingPTM-v10.xml"
+proteome = "UP000002494_all_genecentric_2026_04_agingPTM-v11.xml"
 taxon = 10116
 
 [contaminants]

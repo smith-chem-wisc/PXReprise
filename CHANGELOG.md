@@ -28,6 +28,9 @@ to 0.8.0.
 `search_quiet_hours` and `search_assignment_hours` (below). Nothing to change: by default temporary files go to a `temp`
 folder under `work_root`, a worker probes, and no whole searches are assigned.
 
+**Databases:** `label-free-dda@19` and `tmt-dda@9` need the agingPTM-v11 files in the machine's `database_dir` (UniProt
+2026_04; their record is `data/ptm-db/agingPTM-v11`). `label-free-dda-lowres@13` reads agingPTM-v3, as before.
+
 **Safe mid-batch?** Yes: swap the pin and its datarepo together, as usual. A question that splits by `cohort` loads only
 on this release and ingests only with its datarepo: write such a block once both are live, since a question the running
 pin cannot read stops the driver.
@@ -79,7 +82,14 @@ place of the old at its publishes.
   - **An AI reader is warned about every TMT row made before `diff-1.2`,** not only those of the peptide model
     (`p_values_too_small`).
 - **Three profile versions on MetaMorpheus 1.1.17: `label-free-dda@19`, `label-free-dda-lowres@13` and `tmt-dda@9`.** Each
-  changes only the release, which came out on 2026-12-21. What 1.1.17 moves in their searches:
+  changes the release, which came out on 2026-12-21, and `@19` and `tmt-dda@9` also read the agingPTM-v11 PTM databases:
+  - **agingPTM-v11** is cumulative, as v10, on the same UniProt release. It takes no GPTMD dimethyl-K, dimethyl-R or five
+    lysine acylations, trimethyl-K only on histones, and hydroxyproline only before a collagen repeat's glycine (#120). A site
+    on an acetyl-, GG- or trimethyl-lysine no longer counts a peptide cut at that lysine, which trypsin cannot do (285 sites;
+    [decision 0134](docs/decisions/0134-a-site-on-a-blocked-lysine-does-not-count-a-peptide-cut-at-it.md)). Sites: human
+    6,252, mouse 10,300, rat 1,663 (v10: 7,890, 13,186, 2,147).
+
+  What 1.1.17 moves in their searches:
   - **the PEP q-value holds up on low-resolution data** (MetaMorpheus #3065): on PXD057544, nine mouse ion-trap files, 1.1.16
     keeps 105 target peptides at 1% and 1.1.17 keeps 4,718, where the q-value keeps 2,623. So `label-free-dda-lowres@13`
     keeps the PEP q-value filter;
