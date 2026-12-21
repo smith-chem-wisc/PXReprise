@@ -310,24 +310,28 @@ public class ConfigTests
     }
 
     /// <summary>
-    /// label-free-dda@19, label-free-dda-lowres@13 and tmt-dda@9 are @18, @12 and @8 on MetaMorpheus 1.1.17 and nothing
-    /// else: GPTMD keeps the ImprovedScore filter alone (D122, decision 0122). Lines, not parsed fields. The release must be
+    /// label-free-dda@19, label-free-dda-lowres@13 and tmt-dda@9 are @18, @12 and @8 on MetaMorpheus 1.1.17, and @19 and
+    /// tmt-dda@9 also on the agingPTM-v11 proteomes (D131, decision 0134), and nothing else: GPTMD keeps the ImprovedScore
+    /// filter alone (D122, decision 0122), and lowres@13 stays on agingPTM-v3. Lines, not parsed fields. The release must be
     /// in releases.tsv, with its zip's sha256.
     /// </summary>
-    [TestCase("label-free-dda", 19)]
-    [TestCase("label-free-dda-lowres", 13)]
-    [TestCase("tmt-dda", 9)]
-    public void TheMetaMorpheus1117VersionsChangeOnlyTheRelease(string id, int version)
+    [TestCase("label-free-dda", 19, true)]
+    [TestCase("label-free-dda-lowres", 13, false)]
+    [TestCase("tmt-dda", 9, true)]
+    public void TheMetaMorpheus1117VersionsChangeOnlyTheReleaseAndTheirPtmDatabases(string id, int version, bool agingPtmV11)
     {
         static List<string> Settings(string name) => File.ReadAllLines(Path.Combine(TestSupport.ProfilesDir, name))
             .Select(l => System.Text.RegularExpressions.Regex.Replace(l, @"\s+#.*$", "").TrimEnd())
             .Where(l => l.Length > 0 && !l.StartsWith('#'))
             .Where(l => !System.Text.RegularExpressions.Regex.IsMatch(l, @"^(id|version|description) = "))
             .ToList();
-        static string Moved(string l) => l == "metamorpheus = \"1.1.16\"" ? "metamorpheus = \"1.1.17\"" : l;
+        string Moved(string l) => l == "metamorpheus = \"1.1.16\"" ? "metamorpheus = \"1.1.17\""
+            : agingPtmV11 && l.StartsWith("proteome = ", StringComparison.Ordinal)
+                ? l.Replace("_all_genecentric_2026_04_agingPTM-v10.xml\"", "_all_genecentric_2026_04_agingPTM-v11.xml\"")
+                : l;
         var previous = Settings($"{id}-{version - 1}.toml");
         Assert.That(Settings($"{id}-{version}.toml"), Is.EqualTo(previous.Select(Moved)), "nothing else differs");
-        Assert.That(previous.Count(l => Moved(l) != l), Is.EqualTo(1));
+        Assert.That(previous.Count(l => Moved(l) != l), Is.EqualTo(agingPtmV11 ? 4 : 1), "the release, and each organism's proteome where it moves");
 
         var releases = File.ReadAllLines(Path.Combine(LibraryFromPsmsTests.RepoRoot(), "tests", "metamorpheus-output", "releases.tsv"))
             .Skip(1).Select(l => l.Split('\t')).ToDictionary(c => c[0], c => c);

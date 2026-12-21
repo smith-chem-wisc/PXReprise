@@ -58,6 +58,10 @@ protein, so that a site or a match on a partner is false by construction. Identi
 
 A guard test holds `label-free-dda@19` to `@18` line by line, its release apart.
 
+**Amended 2026-12-21:** `label-free-dda@19` and `tmt-dda@9`, both unreleased, also read the agingPTM-v11 PTM databases
+(decision 0134). The guard test now allows the release line and each organism's proteome line, and nothing else.
+`label-free-dda-lowres@13` changes only its release, as before. GPTMD's filters are as decided here.
+
 ## More Information
 
 A Flanking filter that applies only to named modifications, hydroxylation first, would take the gain without most of the
