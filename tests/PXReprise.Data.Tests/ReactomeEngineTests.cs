@@ -17,8 +17,8 @@ namespace PXReprise.Data.Tests;
 /// <para>The fixture dataset is PXD999999 (<c>tests/datarepo-instance</c>), ingested here with the current rules. Its
 /// searched database names no organism and carries no Reactome, so each test works on a scratch copy of the fixture tree
 /// whose <c>test_human.xml</c> gives eight entries the human taxon and seven of them Reactome and KEGG references
-/// (<see cref="References"/>), with the search provenance's sha256 for that file updated to match. 12 of the 13 Reactome
-/// references are HSA, so the file reads human's code and drops the one MMU id; one id is absent from the release. The
+/// (<see cref="References"/>), with the search provenance's sha256 for that file updated to match. 12 of the 14 Reactome
+/// references are HSA, so the file reads human's code and drops the two MMU ids; one id is absent from the release. The
 /// release is mzLib's trimmed release 96 (<c>Fixtures/reactome/PROVENANCE.md</c>), passed as a release of the tests' own.</para>
 /// <para>The definition ids are <see cref="FakeDefinition"/>s: the engines refuse a call without one, and the CLI passes
 /// kegg's.</para>
@@ -35,10 +35,12 @@ public class ReactomeEngineTests
     private const string Drift = "R-HSA-9999999";
 
     /// <summary>Reactome and KEGG references added to the scratch database, by accession; each listed entry also gets the
-    /// human taxon. Q71U36 has none, so it reads <c>no_reference</c>; O75390's R-MMU-77289 is dropped; <see cref="Drift"/>
+    /// human taxon. Q71U36 has none, so it reads <c>no_reference</c>; O75390's R-MMU-77289 is dropped, and so is P04844's,
+    /// its only reference, so P04844 is an entry the species check left with none of its own (mzLib #1667); <see cref="Drift"/>
     /// is in no release.</summary>
     private static readonly Dictionary<string, string[]> References = new()
     {
+        ["P04844"] = ["R-MMU-77289"],
         ["P68363"] = ["R-HSA-77289", "R-HSA-354192", "KEGG:hsa:10376"],
         ["P05141"] = ["R-HSA-5602358", Drift, "KEGG:hsa:292"],
         ["Q71U36"] = [],
@@ -170,11 +172,21 @@ public class ReactomeEngineTests
             var rows = Rows(membership, "reactome_membership");
             Assert.That(RecordedFiles(membership), Is.EqualTo(new[] { "kegg_gene_links.tsv 2 dropped", $"reactome_membership.tsv {rows.Count} dropped" }));
             Assert.That(membership.Inputs, Is.EquivalentTo(new Dictionary<string, string> { ["annotation_database"] = human.Sha256 }));
-            Assert.That(Summary(membership)["dropped_foreign_references"], Is.EqualTo(1L), "R-MMU-77289 on a human entry");
+            Assert.That(Summary(membership)["dropped_foreign_references"], Is.EqualTo(2L), "R-MMU-77289 on two human entries");
+            Assert.That(Summary(membership)["dropped_foreign_references_by_organism"], Is.EqualTo(new Dictionary<string, object?> { ["NCBITaxon:9606"] = 2L }),
+                "per organism, as the catalog's code check reads it (mzLib #1667)");
+            Assert.That(Summary(membership)["accessions_with_all_references_dropped"], Is.EqualTo(new object?[] { "P04844" }),
+                "P04844 had a reference of its own and kept none (mzLib #1667)");
+            Assert.That(Summary(membership)["entries_by_status"], Is.EqualTo(new Dictionary<string, object?>
+            {
+                ["annotated"] = 6L, ["no_reference"] = 2L, ["species_not_covered"] = 50L, ["shuffled_entrapment"] = 0L,
+            }), "all four of T1's statuses, each counted (kegg 013); the 50 taxon-less entries carry no reference");
+            Assert.That(ReactomeEngines.StatusNames, Is.EqualTo(new[] { "annotated", "no_reference", "species_not_covered", "shuffled_entrapment" }));
             Assert.That(Summary(membership)["mzlib_release"], Is.EqualTo(ReactomeEngines.Release()["mzlib"]), "a released mzLib wrote the files");
             Assert.That(Summary(membership)["definition"], Is.EqualTo(ReactomeEngines.DefinitionId));
             Assert.That(Rows(membership, "reactome_species").Select(r => $"{r["organism"]} {r["species_code"]} {r["unvalidated_references"] ?? "NULL"}"),
-                Is.EqualTo(new[] { "NCBITaxon:9606 HSA NULL" }), "12 of 13 references HSA: the code is read; taxon-less entries have none");
+                Is.EqualTo(new[] { "NCBITaxon:9606 HSA NULL" }), "12 of 14 references HSA: the code is read; taxon-less entries have none");
+            Assert.That(rows.Single(r => Equals(r["accession"], "P04844"))["status"], Is.EqualTo("no_reference"), "its only reference was dropped");
             Assert.That(rows.Select(r => r["accession"]).Distinct().Count(), Is.EqualTo(Summary(membership)["entries"]), "every entry has a row");
             Assert.That(rows.Where(r => Equals(r["accession"], "P68363")).Select(r => $"{r["pathway_id"]} {r["pathway_species"]} {r["status"]} {r["inherited"]}"),
                 Is.EqualTo(new[] { "R-HSA-354192 HSA annotated False", "R-HSA-77289 HSA annotated False" }));
@@ -188,7 +200,32 @@ public class ReactomeEngineTests
             Assert.That(ReactomeEngines.PathwaySpecies("not-an-id"), Is.Null);
             Assert.That(ReactomeEngines.DefinitionId, Is.EqualTo($"{ReactomeAccessionAnnotation.DefinitionId} v{ReactomeAccessionAnnotation.DefinitionVersion}"),
                 "kegg's id, as mzLib writes it");
+
+            // What `datarepo run` prints of each (RunCommand's report, given the artefacts).
+            var printed = new StringWriter();
+            RunCommand.ReportReactomeRelease(new RunResult { Written = { release } }, printed);
+            RunCommand.ReportReactomeMembership(Summary(membership), printed);
+            var lines = printed.ToString().Replace("\r\n", "\n").TrimEnd('\n').Split('\n');
+            Assert.That(lines, Has.Length.EqualTo(5));
+            Assert.That(lines[0], Is.EqualTo($"written  kegg.reactome_release artefact {release.ArtefactId}  {release.Path}"));
+            Assert.That(lines[2], Is.EqualTo("  release  Reactome 96  roots 7"));
+            Assert.That(lines[3], Does.StartWith("  database test_human.xml  entries {").And.Contain("'shuffled_entrapment': 0"));
+            Assert.That(lines[4], Does.EndWith("foreign references dropped {'NCBITaxon:9606': 2}; entries left with none ['P04844']"));
         });
+    }
+
+    /// <summary>A release mzLib's reader refuses is refused before anything is written, its reason named: here an edge whose
+    /// child is no pathway of the release.</summary>
+    [Test]
+    public void AReleaseMzLibRefusesWritesNothing()
+    {
+        Directory.CreateDirectory(_root);
+        var relation = Path.Combine(_root, "relation-with-a-stray-edge.txt");
+        File.WriteAllText(relation, File.ReadAllText(RelationFile).Replace("\r\n", "\n") + "R-GGA-353377\tR-GGA-0000000\n", new UTF8Encoding(false));
+        IReadOnlyList<ReactomeReleaseFiles> releases = [new("96", BundleWriter.Sha256File(PathwaysFile), BundleWriter.Sha256File(relation), "a damaged copy")];
+        Assert.That(() => ReactomeEngines.ReleaseRun(Store, new Dictionary<string, string> { ["pathways"] = PathwaysFile, ["relation"] = relation }, FakeDefinition, releases, StandInInstall),
+            Throws.TypeOf<RunnerException>().With.Message.Contains("mzLib refused Reactome release 96").And.Message.Contains("R-GGA-0000000 is not a pathway"));
+        Assert.That(Directory.Exists(Path.Combine(Store, PXReprise.Catalog.Runner.EngineDir)), Is.False, "nothing was written");
     }
 
     [Test]
@@ -206,18 +243,38 @@ public class ReactomeEngineTests
             Assert.That(() => ReactomeEngines.ReleaseRun(Store, ReleaseInputs, FakeDefinition, null, StandInInstall),
                 Throws.TypeOf<RunnerException>().With.Message.Contains("not a Reactome release this runner reads").And.Message.Contains("release 96"),
                 "the trimmed files are not release 96's own");
+            Assert.That(() => ReactomeEngines.ReleaseRun(Store, new Dictionary<string, string> { ["pathways"] = PathwaysFile, ["relation"] = RelationFile + ".missing" }, FakeDefinition,
+                    FixtureReleases, StandInInstall),
+                Throws.TypeOf<RunnerException>().With.Message.Contains("no such file"));
         });
         Assert.That(Directory.Exists(Path.Combine(Store, PXReprise.Catalog.Runner.EngineDir)), Is.False, "nothing was written");
 
         var bundle = IngestWithReactome();
         var first = RunAll(bundle);
-        Assert.That(ReactomeEngines.ReleaseRun(Store, ReleaseInputs, FakeDefinition, FixtureReleases, StandInInstall).AlreadyDone.Single().ArtefactId,
-            Is.EqualTo(first.Release.ArtefactId));
+        var again = ReactomeEngines.ReleaseRun(Store, ReleaseInputs, FakeDefinition, FixtureReleases, StandInInstall);
+        Assert.That(again.AlreadyDone.Single().ArtefactId, Is.EqualTo(first.Release.ArtefactId));
+        var printed = new StringWriter();
+        RunCommand.ReportReactomeRelease(again, printed);
+        Assert.That(printed.ToString().TrimEnd(), Is.EqualTo($"done     kegg.reactome_release artefact {first.Release.ArtefactId} already exists; nothing re-run"));
         Assert.That(ReactomeEngines.MembershipRun(Store, [bundle], NoInputs, FakeDefinition, StandInInstall).AlreadyDone.Single().ArtefactId,
             Is.EqualTo(first.Membership.ArtefactId));
-        File.AppendAllText(CatalogBuilder.GoInputsOf(bundle).Targets.Single().Path, "\n");
+        var database = CatalogBuilder.GoInputsOf(bundle).Targets.Single().Path;
+        File.AppendAllText(database, "\n");
         Assert.That(() => ReactomeEngines.MembershipRun(Store, [bundle], NoInputs, FakeDefinition + " v2", StandInInstall),
             Throws.TypeOf<RunnerException>().With.Message.Contains("now hashes to").And.Message.Contains("test_human.xml"));
+        File.Delete(database);
+        Assert.That(() => ReactomeEngines.MembershipRun(Store, [bundle], NoInputs, FakeDefinition + " v2", StandInInstall),
+            Throws.TypeOf<RunnerException>().With.Message.Contains("is not on disk").And.Message.Contains("fetches nothing"));
+    }
+
+    /// <summary>A database whose entries mzLib cannot write (an accession holding a tab) is refused with mzLib's reason.</summary>
+    [Test]
+    public void ADatabaseMzLibCannotWriteIsRefused()
+    {
+        Directory.CreateDirectory(_root);
+        var protein = new Protein("PEPTIDEK", "P00001\tX", databaseReferences: [new("NCBI Taxonomy", "9606", new List<Tuple<string, string>>())]);
+        Assert.That(() => ReactomeEngines.AnnotateFile([protein], new string('a', 64), _root, "bad.xml"),
+            Throws.TypeOf<RunnerException>().With.Message.Contains("bad.xml: mzLib could not write the database's tables"));
     }
 
     [Test]
@@ -391,5 +448,27 @@ public class ReactomeEngineTests
         ReactomeEngines.ReleaseRun(Store, ReleaseInputs, FakeDefinition + " v2", FixtureReleases, StandInInstall);
         Assert.That(() => CatalogBuilder.SelectArtefacts(Store, Bundles()),
             Throws.TypeOf<CatalogException>().With.Message.Contains("2 artefacts").And.Message.Contains("A catalog serves one"));
+        // Handed to the build some other way, both are refused there too.
+        Assert.That(() => BuildWith(PXReprise.Catalog.Runner.DiscoverArtefacts(Store)),
+            Throws.TypeOf<CatalogException>().With.Message.Contains("2 artefacts given. A catalog serves one Reactome release"));
     }
+
+    /// <summary>Two membership artefacts for one database file (here under two definitions) are refused, never one picked,
+    /// by the selection and by the build.</summary>
+    [Test]
+    public void TwoMembershipsOfOneFileAreRefusedNotPicked()
+    {
+        var bundle = IngestWithReactome();
+        var (_, first, _) = RunAll(bundle);
+        var second = ReactomeEngines.MembershipRun(Store, [bundle], NoInputs, FakeDefinition + " v2", StandInInstall).Written.Single();
+        Assert.That(() => CatalogBuilder.SelectArtefacts(Store, Bundles()),
+            Throws.TypeOf<CatalogException>().With.Message.Contains("2 artefacts").And.Message.Contains("annotate the database")
+                .And.Message.Contains(first.ArtefactId).And.Message.Contains(second.ArtefactId));
+        Assert.That(() => BuildWith(PXReprise.Catalog.Runner.DiscoverArtefacts(Store)),
+            Throws.TypeOf<CatalogException>().With.Message.Contains("two artefacts given for one database"));
+    }
+
+    /// <summary>A catalog built from these artefacts, as a caller other than <c>SelectArtefacts</c> would hand them over.</summary>
+    private CatalogResult BuildWith(IReadOnlyList<ArtefactRef> artefacts) =>
+        CatalogBuilder.BuildCatalog(Bundles(), Path.Combine(_root, "handed.duckdb"), instance: Manifest.Load(ManifestPath).Instance, artefacts: artefacts);
 }

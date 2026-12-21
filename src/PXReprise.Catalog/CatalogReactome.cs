@@ -259,12 +259,8 @@ public static partial class CatalogBuilder
         foreach (var b in bundles.OrderBy(b => b.DatasetId, SourcesPy.CodePointOrder))
         {
             var search = searches[b.BundleId];
+            // Two member artefacts for one bundle never reach here: SelectGo, which runs first, refuses them.
             var matched = members.Where(r => GoMembersMatch(r, search)).ToList();
-            if (matched.Count > 1)
-                throw new CatalogException(
-                    $"{Runner.GoResolveMembers}: {matched.Count} artefacts ({string.Join(", ", matched.Select(r => r.ArtefactId))}) resolve the "
-                    + $"members of {b.DatasetId} bundle {b.BundleId}. A catalog serves one. Move the ones it should not serve out of "
-                    + $"{Dir(Runner.GoResolveMembers)}.");
             var lacking = search.Targets.Where(t => !memberships.ContainsKey(t.Sha256)).Select(t => t.Name).ToList();
             string? why =
                 search.ProteinGroupsSha256 is null ? (IsDiaBundle(b)
@@ -740,7 +736,7 @@ public static partial class CatalogBuilder
             missing == 0, missing, 0, missing == 0 ? null
                 : $"e.g. {PyStr(missingExample)}: the member resolution and the membership were built from different databases"));
 
-        // KEGG-D6 over the codes the build read too, and the two exactness conditions, one served search at a time.
+        // KEGG-D6 over the codes the build read too, and the exactness condition, one served search at a time.
         var codesByOrganism = new SortedDictionary<string, SortedSet<string>>(StringComparer.Ordinal);
         var inexact = new List<string>();
         var droppedByFile = plan.Memberships.ToDictionary(kv => kv.Key, kv => DroppedByOrganismOf(kv.Value), StringComparer.Ordinal);

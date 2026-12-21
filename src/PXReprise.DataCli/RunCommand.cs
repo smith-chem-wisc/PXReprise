@@ -48,6 +48,32 @@ internal static class RunCommand
             output.WriteLine($"done     {reference.Engine} artefact {reference.ArtefactId} already exists; nothing re-run");
     }
 
+    /// <summary>What <c>kegg.reactome_release</c> prints: each artefact written, its rows, the release and its roots; then
+    /// each that was already done.</summary>
+    internal static void ReportReactomeRelease(RunResult released, TextWriter output)
+    {
+        foreach (var reference in released.Written)
+        {
+            var summary = reference.Record.GetValueOrDefault("engine_summary") as IReadOnlyDictionary<string, object?>;
+            output.WriteLine($"written  {reference.Engine} artefact {reference.ArtefactId}  {reference.Path}");
+            output.WriteLine($"  rows     {PyFormat.Repr(reference.RowCounts.ToDictionary(kv => kv.Key, kv => (object?)kv.Value))}");
+            output.WriteLine($"  release  Reactome {summary?.GetValueOrDefault("reactome_release")}  roots {summary?.GetValueOrDefault("roots")}");
+        }
+        foreach (var reference in released.AlreadyDone)
+            output.WriteLine($"done     {reference.Engine} artefact {reference.ArtefactId} already exists; nothing re-run");
+    }
+
+    /// <summary>What <c>kegg.reactome_membership</c> prints of one artefact written, after its rows: its database's entries
+    /// by status, and what the file's species check read and dropped (mzLib #1667: per organism, and the entries left with
+    /// none of their own).</summary>
+    internal static void ReportReactomeMembership(IReadOnlyDictionary<string, object?>? summary, TextWriter output)
+    {
+        output.WriteLine($"  database {summary?.GetValueOrDefault("database")}  entries {PyFormat.Repr(summary?.GetValueOrDefault("entries_by_status"))}");
+        output.WriteLine($"  species  {PyFormat.Repr(summary?.GetValueOrDefault("species_codes"))}; unvalidated {PyFormat.Repr(summary?.GetValueOrDefault("unvalidated_organisms"))}; "
+            + $"foreign references dropped {PyFormat.Repr(summary?.GetValueOrDefault("dropped_foreign_references_by_organism"))}; "
+            + $"entries left with none {PyFormat.Repr(summary?.GetValueOrDefault("accessions_with_all_references_dropped"))}");
+    }
+
     private const string Usage = "usage: datarepo run [-h] --store STORE [--input ROLE=PATH] [--bundle PXD=ID] [--latest] [--replace] engine [accession ...]";
 
     public static int Run(string[] argv)
@@ -134,16 +160,7 @@ internal static class RunCommand
             // A release belongs to no dataset: one artefact per release serves every catalog built here.
             if (accessions.Count > 0)
                 throw new RunnerException($"{engine} reads one Reactome release for the whole store and takes no accession (given {string.Join(", ", accessions)}).");
-            var released = ReactomeEngines.ReleaseRun(store, inputs, ReactomeEngines.DefinitionId);
-            foreach (var reference in released.Written)
-            {
-                var summary = reference.Record.GetValueOrDefault("engine_summary") as IReadOnlyDictionary<string, object?>;
-                Console.WriteLine($"written  {reference.Engine} artefact {reference.ArtefactId}  {reference.Path}");
-                Console.WriteLine($"  rows     {PyFormat.Repr(reference.RowCounts.ToDictionary(kv => kv.Key, kv => (object?)kv.Value))}");
-                Console.WriteLine($"  release  Reactome {summary?.GetValueOrDefault("reactome_release")}  roots {summary?.GetValueOrDefault("roots")}");
-            }
-            foreach (var reference in released.AlreadyDone)
-                Console.WriteLine($"done     {reference.Engine} artefact {reference.ArtefactId} already exists; nothing re-run");
+            ReportReactomeRelease(ReactomeEngines.ReleaseRun(store, inputs, ReactomeEngines.DefinitionId), Console.Out);
             return 0;
         }
         if (accessions.Count == 0)
@@ -202,9 +219,7 @@ internal static class RunCommand
             }
             if (engine == ReactomeEngines.Membership)
             {
-                Console.WriteLine($"  database {summary?.GetValueOrDefault("database")}  entries {PyFormat.Repr(summary?.GetValueOrDefault("entries_by_status"))}");
-                Console.WriteLine($"  species  {PyFormat.Repr(summary?.GetValueOrDefault("species_codes"))}; unvalidated {PyFormat.Repr(summary?.GetValueOrDefault("unvalidated_organisms"))}; "
-                    + $"foreign references dropped {summary?.GetValueOrDefault("dropped_foreign_references")}");
+                ReportReactomeMembership(summary, Console.Out);
                 continue;
             }
             Console.WriteLine($"  outcomes {PyFormat.Repr(summary?.GetValueOrDefault("outcome_counts"))}");
