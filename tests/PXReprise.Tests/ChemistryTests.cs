@@ -272,6 +272,34 @@ public class ChemistryTests
             "a profile that keeps its own chemistry is given none");
     }
 
+    // aging PXR-A294 (job 004, 2026-12-21): PXD035171's reagent probe found 79.4% of 717 cysteines unmodified, while its protocol
+    // names chloroacetamide. The batch searches such a deposit unalkylated only under the question's [exceptions]
+    // alkylation = "none", which a search run by hand cannot read: --alkylation none says it there, and outranks the SDRF.
+    [Test]
+    public void ASearchOutsideTheBatchTakesNoAlkylationFromThePersonRunningIt()
+    {
+        var profiles = PXReprise.Config.ProfileLoader.LoadDirectory(TestSupport.ProfilesDir);
+        var p14 = profiles["label-free-dda@14"];
+        string spectra = TestSupport.TempDir();
+        foreach (var f in Files) TestSupport.WriteFile(spectra, f, "");
+        string sdrf = TestSupport.WriteFile(TestSupport.TempDir(), "PXD035171.sdrf.tsv",
+            "source name\tcomment[data file]\tcomment[cleavage agent details]\tcomment[modification parameters]\tcomment[label]\n"
+            + "s1\ta.raw\tNT=Lys-C;AC=MS:1001309\tNT=Carbamidomethyl;AC=UNIMOD:4;TA=C;MT=Fixed\tlabel free sample\n"
+            + "s2\tb.raw\tNT=Lys-C;AC=MS:1001309\tNT=Carbamidomethyl;AC=UNIMOD:4;TA=C;MT=Fixed\tlabel free sample\n");
+
+        var said = Search.SearchStage.ChemistryOutsideTheBatch(p14, spectra, sdrf, "none")!;
+        Assert.That((said.Alkylation.Value, said.Alkylation.Source, said.Alkylation.Evidence),
+            Is.EqualTo(("none", ChemistrySource.QuestionException, Search.SearchStage.SaidUnalkylated)), "it outranks the SDRF's carbamidomethyl");
+        Assert.That(said.CysMods, Is.Empty, "no cysteine modification is searched");
+        Assert.That((said.Protease.Value, said.Protease.Source), Is.EqualTo(("Lys-C|P", ChemistrySource.CuratedSdrf)), "the rest of the SDRF's chemistry stands");
+        Assert.That(Search.SearchStage.ChemistryOutsideTheBatch(p14, spectra, null, "none")!.CysMods, Is.Empty, "over the default carbamidomethyl too");
+
+        Assert.That(Assert.Throws<Cli.UsageException>(() => Search.SearchStage.ChemistryOutsideTheBatch(p14, spectra, sdrf, "iodoacetamide"))!.Message,
+            Does.Contain("its only value is none"));
+        Assert.That(Assert.Throws<Cli.UsageException>(() => Search.SearchStage.ChemistryOutsideTheBatch(profiles["label-free-dda@2"], spectra, sdrf, "none"))!.Message,
+            Does.Contain("label-free-dda@2 keeps its own"), "a profile that keeps its own chemistry cannot be told");
+    }
+
     // v0.4.25 (PXD022954, PXD022956): a community-annotated SDRF says "NT=isotope labeling;AC=PRIDE:0000310" on every row,
     // while PRIDE's record says label-free. v0.4.24 took the cell as the label and parked the deposit under a status made of
     // its text, with no decisions row.

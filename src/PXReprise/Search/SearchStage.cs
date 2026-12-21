@@ -51,15 +51,34 @@ public static class SearchStage
     /// hosted at MassIVE, of which PRIDE has no record. A profile that reads each deposit's chemistry (G19) takes it from the
     /// SDRF given with <c>--design</c> (PXReprise writes every deposit's, D65), and with none from the defaults; each fact's
     /// source goes to provenance as in the batch. PRIDE is never asked. Null for a profile that keeps its own chemistry.
+    /// <para>
+    /// <paramref name="alkylation"/> is <c>--alkylation none</c>: the cysteines were never alkylated, whatever the SDRF or the
+    /// defaults say. The batch reads that from the question's <c>[exceptions]</c> <c>alkylation = "none"</c> and applies it last
+    /// (<see cref="Discovery.DepositChemistry.Unalkylated"/>), and a search run by hand cannot read a question, so the person
+    /// running it says it here. It carries the exception's source, since a person said it. An SDRF can name a reagent but has
+    /// no way to say there was none, so "none" is the only value.
+    /// </para>
     /// </summary>
-    public static Discovery.DepositChemistry? ChemistryOutsideTheBatch(Profile p, string spectraDir, string? sdrf)
+    public static Discovery.DepositChemistry? ChemistryOutsideTheBatch(Profile p, string spectraDir, string? sdrf, string? alkylation = null)
     {
-        if (p.Chemistry != "deposit") return null;
+        if (alkylation is not null && alkylation != "none")
+            throw new Cli.UsageException($"--alkylation {alkylation}: its only value is none (the cysteines were never alkylated); a reagent is named in the --design SDRF");
+        if (p.Chemistry != "deposit")
+        {
+            if (alkylation is not null)
+                throw new Cli.UsageException($"--alkylation needs a profile that reads each deposit's chemistry (engine.chemistry = \"deposit\"); {p.Key} keeps its own");
+            return null;
+        }
         var raws = Directory.Exists(spectraDir)
             ? Directory.EnumerateFiles(spectraDir, "*.raw").Select(f => Path.GetFileName(f)).Order(StringComparer.Ordinal).ToList()
             : new List<string>();
-        return Discovery.ChemistryDetector.Detect(null, sdrf is null ? null : new Readers.SdrfDocument(sdrf), null, raws, p.ThiolReagents);
+        var read = Discovery.ChemistryDetector.Detect(null, sdrf is null ? null : new Readers.SdrfDocument(sdrf), null, raws, p.ThiolReagents);
+        return alkylation is null ? read : read.Unalkylated(SaidUnalkylated);
     }
+
+    /// <summary>The evidence <c>--alkylation none</c> records for the cysteines' chemistry.</summary>
+    public const string SaidUnalkylated =
+        "pxreprise search --alkylation none: the person running the search says the cysteines were never alkylated, as a question's [exceptions] alkylation = \"none\" says it in the batch";
 
     /// <summary>
     /// The precursor and FlashLFQ window, in ppm, under <c>[engine] precursor_window = "probe"</c>: wide enough for the
