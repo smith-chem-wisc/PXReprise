@@ -348,6 +348,10 @@ public static class PtmQtlBundle
             windows[key] = windows.TryGetValue(key, out var known) && known != (string)r[2]! ? null : (string)r[2]!;
         }
 
+        // S9: which proteins are histones.
+        var genes = Query(con, $"SELECT protein_accession, any_value(gene) FROM {Table(bundle, "proteins")} WHERE gene IS NOT NULL GROUP BY 1")
+            .ToDictionary(r => (string)r[0]!, r => (string)r[1]!, StringComparer.Ordinal);
+
         var unknownRuns = observations.Select(o => o.Run).Concat(occupancy.Select(c => c.Run)).Where(run => !runToSample.ContainsKey(run))
             .Distinct().Order(StringComparer.Ordinal).ToList();
         if (unknownRuns.Count > 0)
@@ -481,6 +485,7 @@ public static class PtmQtlBundle
         return (new PtmQtlDataset(bundle.DatasetId, species[0], observations, occupancy, runToSample, unimod, deposit.Enriched, categoryNames)
         {
             Windows = windows,
+            Genes = genes,
             IdentificationFilter = filter.ToString(),
             TargetPsms = targetPsms,
             SearchEngineVersion = engineVersion,

@@ -1,0 +1,1108 @@
+dataset	run	full_sequence	protein	start	end	intensity	previous_residue
+D1	S1_F1	PEPS[Common Biological:Phosphorylation on S]KAAK[Trypsin Digested:GG (Ubiquitination Site) on K]LR	P1	10	19	84.00000000000001	
+D1	S1_F1	PEPS[Common Biological:Phosphorylation on S]KAAKLR	P1	10	19	84.00000000000001	
+D1	S1_F1	PEPSKAAK[Trypsin Digested:GG (Ubiquitination Site) on K]LR	P1	10	19	216	
+D1	S1_F1	PEPSKAAKLR	P1	10	19	216	
+D1	S1_F1	MTK[Common Biological:Formylation on K]R	P1	30	33	60	
+D1	S1_F1	M[Common Variable:Oxidation on M]TKR	P1	30	33	30	
+D1	S1_F1	MTKR	P1	30	33	510	
+D1	S1_F1	LLS[UniProt:Phosphoserine on S]GEK	P2	3	8	79.20000000000002	
+D1	S1_F1	LLSGEK	P2	3	8	220.79999999999998	
+D1	S1_F1	[UniProt:N-acetylalanine on A]AGVKR	P3	2	6	247.2	M
+D1	S1_F1	AGVKR	P3	2	6	52.80000000000001	M
+D1	S1_F1	AD[AspN Digested:DVIEVYQEQTGG (SUMO-1 Site human) on D]K	P4	7	9	30	
+D1	S1_F1	ADK	P4	7	9	570	
+D1	S1_F1	GGSAAK	P5	21	26	600	
+D1	S1_F1	TTSVVK	P6	31	36	600	
+D1	S1_F2	PEPS[Common Biological:Phosphorylation on S]KAAK[Trypsin Digested:GG (Ubiquitination Site) on K]LR	P1	10	19	56.00000000000001	
+D1	S1_F2	PEPS[Common Biological:Phosphorylation on S]KAAKLR	P1	10	19	56.00000000000001	
+D1	S1_F2	PEPSKAAK[Trypsin Digested:GG (Ubiquitination Site) on K]LR	P1	10	19	144	
+D1	S1_F2	PEPSKAAKLR	P1	10	19	144	
+D1	S1_F2	MTK[Common Biological:Formylation on K]R	P1	30	33	40	
+D1	S1_F2	M[Common Variable:Oxidation on M]TKR	P1	30	33	20	
+D1	S1_F2	MTKR	P1	30	33	340	
+D1	S1_F2	LLS[UniProt:Phosphoserine on S]GEK	P2	3	8	52.80000000000001	
+D1	S1_F2	LLSGEK	P2	3	8	147.2	
+D1	S1_F2	[UniProt:N-acetylalanine on A]AGVKR	P3	2	6	164.79999999999998	M
+D1	S1_F2	AGVKR	P3	2	6	35.20000000000001	M
+D1	S1_F2	AD[AspN Digested:DVIEVYQEQTGG (SUMO-1 Site human) on D]K	P4	7	9	20	
+D1	S1_F2	ADK	P4	7	9	380	
+D1	S1_F2	GGSAAK	P5	21	26	400	
+D1	S1_F2	TTSVVK	P6	31	36	400	
+D1	S2	PEPS[Common Biological:Phosphorylation on S]KAAK[Trypsin Digested:GG (Ubiquitination Site) on K]LR	P1	10	19	62	
+D1	S2	PEPS[Common Biological:Phosphorylation on S]KAAKLR	P1	10	19	248	
+D1	S2	PEPSKAAK[Trypsin Digested:GG (Ubiquitination Site) on K]LR	P1	10	19	138	
+D1	S2	PEPSKAAKLR	P1	10	19	552	
+D1	S2	MTK[Common Biological:Formylation on K]R	P1	30	33	100	
+D1	S2	M[Common Variable:Oxidation on M]TKR	P1	30	33	50	
+D1	S2	MTKR	P1	30	33	850	
+D1	S2	LLS[UniProt:Phosphoserine on S]GEK	P2	3	8	130.5	
+D1	S2	LLSGEK	P2	3	8	369.5	
+D1	S2	[UniProt:N-acetylalanine on A]AGVKR	P3	2	6	407	M
+D1	S2	AGVKR	P3	2	6	93.00000000000003	M
+D1	S2	AD[AspN Digested:DVIEVYQEQTGG (SUMO-1 Site human) on D]K	P4	7	9	50	
+D1	S2	ADK	P4	7	9	950	
+D1	S2	GGS[Common Biological:Phosphorylation on S]AAK	P5	21	26	100	
+D1	S2	GGSAAK	P5	21	26	900	
+D1	S2	TTS[Common Biological:Phosphorylation on S]VVK	P6	31	36	100	
+D1	S2	TTSVVK	P6	31	36	900	
+D1	S3	PEPS[Common Biological:Phosphorylation on S]KAAK[Trypsin Digested:GG (Ubiquitination Site) on K]LR	P1	10	19	203.99999999999997	
+D1	S3	PEPS[Common Biological:Phosphorylation on S]KAAKLR	P1	10	19	135.99999999999997	
+D1	S3	PEPSKAAK[Trypsin Digested:GG (Ubiquitination Site) on K]LR	P1	10	19	396	
+D1	S3	PEPSKAAKLR	P1	10	19	264	
+D1	S3	MTK[Common Biological:Formylation on K]R	P1	30	33	100	
+D1	S3	M[Common Variable:Oxidation on M]TKR	P1	30	33	50	
+D1	S3	MTKR	P1	30	33	850	
+D1	S3	LLSGEK	P2	3	8	343.5	
+D1	S3	[UniProt:N-acetylalanine on A]AGVKR	P3	2	6	395.75	M
+D1	S3	AGVKR	P3	2	6	104.25000000000001	M
+D1	S3	AD[AspN Digested:DVIEVYQEQTGG (SUMO-1 Site human) on D]K	P4	7	9	50	
+D1	S3	ADK	P4	7	9	950	
+D1	S3	GGSAAK	P5	21	26	1000	
+D1	S3	TTSVVK	P6	31	36	1000	
+D1	S4	PEPS[Common Biological:Phosphorylation on S]KAAK[Trypsin Digested:GG (Ubiquitination Site) on K]LR	P1	10	19	111	
+D1	S4	PEPS[Common Biological:Phosphorylation on S]KAAKLR	P1	10	19	259	
+D1	S4	PEPSKAAK[Trypsin Digested:GG (Ubiquitination Site) on K]LR	P1	10	19	189	
+D1	S4	PEPSKAAKLR	P1	10	19	441	
+D1	S4	MTK[Common Biological:Formylation on K]R	P1	30	33	100	
+D1	S4	M[Common Variable:Oxidation on M]TKR	P1	30	33	50	
+D1	S4	MTKR	P1	30	33	850	
+D1	S4	LLS[UniProt:Phosphoserine on S]GEK	P2	3	8	174.00000000000003	
+D1	S4	LLSGEK	P2	3	8	325.99999999999994	
+D1	S4	[UniProt:N-acetylalanine on A]AGVKR	P3	2	6	381	M
+D1	S4	AD[AspN Digested:DVIEVYQEQTGG (SUMO-1 Site human) on D]K	P4	7	9	50	
+D1	S4	ADK	P4	7	9	950	
+D1	S4	GGSAAK	P5	21	26	1000	
+D1	S4	TTSVVK	P6	31	36	1000	
+D1	S5	PEPS[Common Biological:Phosphorylation on S]KAAK[Trypsin Digested:GG (Ubiquitination Site) on K]LR	P1	10	19		
+D1	S5	PEPS[Common Biological:Phosphorylation on S]KAAKLR	P1	10	19		
+D1	S5	PEPSKAAK[Trypsin Digested:GG (Ubiquitination Site) on K]LR	P1	10	19	420	
+D1	S5	PEPSKAAKLR	P1	10	19	180.00000000000003	
+D1	S5	MTK[Common Biological:Formylation on K]R	P1	30	33	100	
+D1	S5	M[Common Variable:Oxidation on M]TKR	P1	30	33	50	
+D1	S5	MTKR	P1	30	33	850	
+D1	S5	LLS[UniProt:Phosphoserine on S]GEK	P2	3	8	175.50000000000003	
+D1	S5	LLSGEK	P2	3	8	324.5	
+D1	S5	[UniProt:N-acetylalanine on A]AGVKR	P3	2	6	377.75	M
+D1	S5	AGVKR	P3	2	6	122.25000000000003	M
+D1	S5	AD[AspN Digested:DVIEVYQEQTGG (SUMO-1 Site human) on D]K	P4	7	9	50	
+D1	S5	ADK	P4	7	9	950	
+D1	S5	GGSAAK	P5	21	26	1000	
+D1	S5	TTSVVK	P6	31	36	1000	
+D1	S6	PEPS[Common Biological:Phosphorylation on S]KAAK[Trypsin Digested:GG (Ubiquitination Site) on K]LR	P1	10	19	172	
+D1	S6	PEPS[Common Biological:Phosphorylation on S]KAAKLR	P1	10	19	258	
+D1	S6	PEPSKAAK[Trypsin Digested:GG (Ubiquitination Site) on K]LR	P1	10	19	228.00000000000006	
+D1	S6	PEPSKAAKLR	P1	10	19	342.00000000000006	
+D1	S6	MTK[Common Biological:Formylation on K]R	P1	30	33	100	
+D1	S6	M[Common Variable:Oxidation on M]TKR	P1	30	33	50	
+D1	S6	MTKR	P1	30	33	850	
+D1	S6	LLS[UniProt:Phosphoserine on S]GEK	P2	3	8		
+D1	S6	LLSGEK	P2	3	8		
+D1	S6	[UniProt:N-acetylalanine on A]AGVKR	P3	2	6	364	M
+D1	S6	AGVKR	P3	2	6	136	M
+D1	S6	AD[AspN Digested:DVIEVYQEQTGG (SUMO-1 Site human) on D]K	P4	7	9	50	
+D1	S6	ADK	P4	7	9	950	
+D1	S6	GGSAAK	P5	21	26	1000	
+D1	S6	TTS[Common Biological:Phosphorylation on S]VVK	P6	31	36	100	
+D1	S6	TTSVVK	P6	31	36	900	
+D1	S7	PEPS[Common Biological:Phosphorylation on S]KAAK[Trypsin Digested:GG (Ubiquitination Site) on K]LR	P1	10	19	253	
+D1	S7	PEPS[Common Biological:Phosphorylation on S]KAAKLR	P1	10	19	206.99999999999994	
+D1	S7	PEPSKAAK[Trypsin Digested:GG (Ubiquitination Site) on K]LR	P1	10	19	297	
+D1	S7	PEPSKAAKLR	P1	10	19	242.99999999999997	
+D1	S7	MTK[Common Biological:Formylation on K]R	P1	30	33	100	
+D1	S7	M[Common Variable:Oxidation on M]TKR	P1	30	33	50	
+D1	S7	MTKR	P1	30	33	850	
+D1	S7	LLS[UniProt:Phosphoserine on S]GEK	P2	3	8		
+D1	S7	[UniProt:N-acetylalanine on A]AGVKR	P3	2	6	359.74999999999994	M
+D1	S7	AGVKR	P3	2	6	140.25000000000003	M
+D1	S7	AD[AspN Digested:DVIEVYQEQTGG (SUMO-1 Site human) on D]K	P4	7	9	50	
+D1	S7	ADK	P4	7	9	950	
+D1	S7	GGSAAK	P5	21	26	1000	
+D1	S7	TTSVVK	P6	31	36	1000	
+D1	S8	PEPS[Common Biological:Phosphorylation on S]KAAK[Trypsin Digested:GG (Ubiquitination Site) on K]LR	P1	10	19	122.5	
+D1	S8	PEPS[Common Biological:Phosphorylation on S]KAAKLR	P1	10	19	367.5	
+D1	S8	PEPSKAAK[Trypsin Digested:GG (Ubiquitination Site) on K]LR	P1	10	19	127.5	
+D1	S8	PEPSKAAKLR	P1	10	19	382.5	
+D1	S8	MTK[Common Biological:Formylation on K]R	P1	30	33	100	
+D1	S8	M[Common Variable:Oxidation on M]TKR	P1	30	33	50	
+D1	S8	MTKR	P1	30	33	850	
+D1	S8	LLS[UniProt:Phosphoserine on S]GEK	P2	3	8	218.5	
+D1	S8	LLSGEK	P2	3	8	281.5	
+D1	S8	[UniProt:N-acetylalanine on A]AGVKR	P3	2	6	341.49999999999994	M
+D1	S8	AGVKR	P3	2	6	158.50000000000003	M
+D1	S8	AD[AspN Digested:DVIEVYQEQTGG (SUMO-1 Site human) on D]K	P4	7	9	50	
+D1	S8	ADK	P4	7	9	950	
+D1	S8	GGSAAK	P5	21	26	1000	
+D1	S8	TTSVVK	P6	31	36	1000	
+D1	S9	PEPS[Common Biological:Phosphorylation on S]KAAK[Trypsin Digested:GG (Ubiquitination Site) on K]LR	P1	10	19	338	
+D1	S9	PEPS[Common Biological:Phosphorylation on S]KAAKLR	P1	10	19	182	
+D1	S9	PEPSKAAK[Trypsin Digested:GG (Ubiquitination Site) on K]LR	P1	10	19	312	
+D1	S9	PEPSKAAKLR	P1	10	19	168	
+D1	S9	MTK[Common Biological:Formylation on K]R	P1	30	33	100	
+D1	S9	M[Common Variable:Oxidation on M]TKR	P1	30	33	50	
+D1	S9	MTKR	P1	30	33	850	
+D1	S9	LLS[UniProt:Phosphoserine on S]GEK	P2	3	8	239.50000000000003	
+D1	S9	LLSGEK	P2	3	8	260.49999999999994	
+D1	S9	[UniProt:N-acetylalanine on A]AGVKR	P3	2	6	332.75	M
+D1	S9	AGVKR	P3	2	6	167.25	M
+D1	S9	AD[AspN Digested:DVIEVYQEQTGG (SUMO-1 Site human) on D]K	P4	7	9	50	
+D1	S9	ADK	P4	7	9	950	
+D1	S9	GGS[Common Biological:Phosphorylation on S]AAK	P5	21	26	100	
+D1	S9	GGSAAK	P5	21	26	900	
+D1	S9	TTSVVK	P6	31	36	1000	
+D1	S10	PEPS[Common Biological:Phosphorylation on S]KAAK[Trypsin Digested:GG (Ubiquitination Site) on K]LR	P1	10	19	192.5	
+D1	S10	PEPS[Common Biological:Phosphorylation on S]KAAKLR	P1	10	19	357.5	
+D1	S10	PEPSKAAK[Trypsin Digested:GG (Ubiquitination Site) on K]LR	P1	10	19	157.49999999999997	
+D1	S10	PEPSKAAKLR	P1	10	19	292.5	
+D1	S10	MTK[Common Biological:Formylation on K]R	P1	30	33	100	
+D1	S10	M[Common Variable:Oxidation on M]TKR	P1	30	33	50	
+D1	S10	MTKR	P1	30	33	850	
+D1	S10	LLS[UniProt:Phosphoserine on S]GEK	P2	3	8	239.50000000000003	
+D1	S10	LLSGEK	P2	3	8	260.49999999999994	
+D1	S10	[UniProt:N-acetylalanine on A]AGVKR	P3	2	6	328.74999999999994	M
+D1	S10	AGVKR	P3	2	6	171.25000000000006	M
+D1	S10	AD[AspN Digested:DVIEVYQEQTGG (SUMO-1 Site human) on D]K	P4	7	9	50	
+D1	S10	ADK	P4	7	9	950	
+D1	S10	GGSAAK	P5	21	26	1000	
+D1	S10	TTS[Common Biological:Phosphorylation on S]VVK	P6	31	36	100	
+D1	S10	TTSVVK	P6	31	36	900	
+D1	S11	PEPS[Common Biological:Phosphorylation on S]KAAK[Trypsin Digested:GG (Ubiquitination Site) on K]LR	P1	10	19	261	
+D1	S11	PEPS[Common Biological:Phosphorylation on S]KAAKLR	P1	10	19	319	
+D1	S11	PEPSKAAK[Trypsin Digested:GG (Ubiquitination Site) on K]LR	P1	10	19	189.00000000000003	
+D1	S11	PEPSKAAKLR	P1	10	19	231.00000000000006	
+D1	S11	MTK[Common Biological:Formylation on K]R	P1	30	33	100	
+D1	S11	M[Common Variable:Oxidation on M]TKR	P1	30	33	50	
+D1	S11	MTKR	P1	30	33	850	
+D1	S11	LLS[UniProt:Phosphoserine on S]GEK	P2	3	8	262.5	
+D1	S11	LLSGEK	P2	3	8	237.5	
+D1	S11	[UniProt:N-acetylalanine on A]AGVKR	P3	2	6	316.75	M
+D1	S11	AGVKR	P3	2	6	183.25000000000003	M
+D1	S11	AD[AspN Digested:DVIEVYQEQTGG (SUMO-1 Site human) on D]K	P4	7	9	50	
+D1	S11	ADK	P4	7	9	950	
+D1	S11	GGSAAK	P5	21	26	1000	
+D1	S11	TTSVVK	P6	31	36	1000	
+D1	S12	PEPS[Common Biological:Phosphorylation on S]KAAK[Trypsin Digested:GG (Ubiquitination Site) on K]LR	P1	10	19	91.5	
+D1	S12	PEPS[Common Biological:Phosphorylation on S]KAAKLR	P1	10	19	518.5	
+D1	S12	PEPSKAAK[Trypsin Digested:GG (Ubiquitination Site) on K]LR	P1	10	19	58.5	
+D1	S12	PEPSKAAKLR	P1	10	19	331.5	
+D1	S12	MTK[Common Biological:Formylation on K]R	P1	30	33	100	
+D1	S12	M[Common Variable:Oxidation on M]TKR	P1	30	33	50	
+D1	S12	MTKR	P1	30	33	850	
+D1	S12	LLS[UniProt:Phosphoserine on S]GEK	P2	3	8	278.5	
+D1	S12	LLSGEK	P2	3	8	221.49999999999997	
+D1	S12	[UniProt:N-acetylalanine on A]AGVKR	P3	2	6	300.5	M
+D1	S12	AGVKR	P3	2	6	199.5	M
+D1	S12	AD[AspN Digested:DVIEVYQEQTGG (SUMO-1 Site human) on D]K	P4	7	9	50	
+D1	S12	ADK	P4	7	9	950	
+D1	S12	GGSAAK	P5	21	26	1000	
+D1	S12	TTSVVK	P6	31	36	1000	
+D1	S13	PEPS[Common Biological:Phosphorylation on S]KAAK[Trypsin Digested:GG (Ubiquitination Site) on K]LR	P1	10	19	320	
+D1	S13	PEPS[Common Biological:Phosphorylation on S]KAAKLR	P1	10	19	320	
+D1	S13	PEPSKAAK[Trypsin Digested:GG (Ubiquitination Site) on K]LR	P1	10	19	180	
+D1	S13	PEPSKAAKLR	P1	10	19	180	
+D1	S13	MTK[Common Biological:Formylation on K]R	P1	30	33	100	
+D1	S13	M[Common Variable:Oxidation on M]TKR	P1	30	33	50	
+D1	S13	MTKR	P1	30	33	850	
+D1	S13	LLS[UniProt:Phosphoserine on S]GEK	P2	3	8	282	
+D1	S13	LLSGEK	P2	3	8	217.99999999999997	
+D1	S13	[UniProt:N-acetylalanine on A]AGVKR	P3	2	6	298	M
+D1	S13	AGVKR	P3	2	6	202	M
+D1	S13	AD[AspN Digested:DVIEVYQEQTGG (SUMO-1 Site human) on D]K	P4	7	9	50	
+D1	S13	ADK	P4	7	9	950	
+D1	S13	GGSAAK	P5	21	26	1000	
+D1	S13	TTSVVK	P6	31	36	1000	
+D1	S14_1	PEPS[Common Biological:Phosphorylation on S]KAAK[Trypsin Digested:GG (Ubiquitination Site) on K]LR	P1	10	19	45	
+D1	S14_1	PEPS[Common Biological:Phosphorylation on S]KAAKLR	P1	10	19	255	
+D1	S14_1	PEPSKAAK[Trypsin Digested:GG (Ubiquitination Site) on K]LR	P1	10	19	105	
+D1	S14_1	PEPSKAAKLR	P1	10	19	595	
+D1	S14_1	MTK[Common Biological:Formylation on K]R	P1	30	33	100	
+D1	S14_1	M[Common Variable:Oxidation on M]TKR	P1	30	33	50	
+D1	S14_1	MTKR	P1	30	33	850	
+D1	S14_1	LLS[UniProt:Phosphoserine on S]GEK	P2	3	8	140	
+D1	S14_1	LLSGEK	P2	3	8	360	
+D1	S14_1	[UniProt:N-acetylalanine on A]AGVKR	P3	2	6	440	M
+D1	S14_1	AGVKR	P3	2	6	60	M
+D1	S14_1	AD[AspN Digested:DVIEVYQEQTGG (SUMO-1 Site human) on D]K	P4	7	9	50	
+D1	S14_1	ADK	P4	7	9	950	
+D1	S14_1	GGSAAK	P5	21	26	1000	
+D1	S14_1	TTSVVK	P6	31	36	1000	
+D1	S14_2	PEPS[Common Biological:Phosphorylation on S]KAAK[Trypsin Digested:GG (Ubiquitination Site) on K]LR	P1	10	19	38.4	
+D1	S14_2	PEPS[Common Biological:Phosphorylation on S]KAAKLR	P1	10	19	281.6	
+D1	S14_2	PEPSKAAK[Trypsin Digested:GG (Ubiquitination Site) on K]LR	P1	10	19	81.59999999999998	
+D1	S14_2	PEPSKAAKLR	P1	10	19	598.3999999999999	
+D1	S14_2	MTK[Common Biological:Formylation on K]R	P1	30	33	100	
+D1	S14_2	M[Common Variable:Oxidation on M]TKR	P1	30	33	50	
+D1	S14_2	MTKR	P1	30	33	850	
+D1	S14_2	LLS[UniProt:Phosphoserine on S]GEK	P2	3	8	150	
+D1	S14_2	LLSGEK	P2	3	8	350	
+D1	S14_2	[UniProt:N-acetylalanine on A]AGVKR	P3	2	6	430	M
+D1	S14_2	AGVKR	P3	2	6	70	M
+D1	S14_2	AD[AspN Digested:DVIEVYQEQTGG (SUMO-1 Site human) on D]K	P4	7	9	50	
+D1	S14_2	ADK	P4	7	9	950	
+D1	S14_2	GGSAAK	P5	21	26	1000	
+D1	S14_2	TTSVVK	P6	31	36	1000	
+D2	R1	PEPS[Common Biological:Phosphorylation on S]KAAK[Trypsin Digested:GG (Ubiquitination Site) on K]LR	P1	10	19	242.40000000000006	
+D2	R1	PEPS[Common Biological:Phosphorylation on S]KAAKLR	P1	10	19	363.6000000000001	
+D2	R1	PEPSKAAK[Trypsin Digested:GG (Ubiquitination Site) on K]LR	P1	10	19	157.59999999999997	
+D2	R1	PEPSKAAKLR	P1	10	19	236.39999999999992	
+D2	R1	MTK[Common Biological:Formylation on K]R	P1	30	33	100	
+D2	R1	M[Common Variable:Oxidation on M]TKR	P1	30	33	50	
+D2	R1	MTKR	P1	30	33	850	
+D2	R1	LLS[UniProt:Phosphoserine on S]GEK	P2	3	8	248	
+D2	R1	LLSGEK	P2	3	8	252	
+D2	R1	[UniProt:N-acetylalanine on A]AGVKR	P3	2	6	400	M
+D2	R1	AGVKR	P3	2	6	99.99999999999997	M
+D2	R1	AD[AspN Digested:DVIEVYQEQTGG (SUMO-1 Site human) on D]K	P4	7	9	50	
+D2	R1	ADK	P4	7	9	950	
+D2	R1	GGSAAK	P5	21	26	1000	
+D2	R2	PEPS[Common Biological:Phosphorylation on S]KAAK[Trypsin Digested:GG (Ubiquitination Site) on K]LR	P1	10	19	45.87685950413223	
+D2	R2	PEPS[Common Biological:Phosphorylation on S]KAAKLR	P1	10	19	412.8917355371901	
+D2	R2	PEPSKAAK[Trypsin Digested:GG (Ubiquitination Site) on K]LR	P1	10	19	54.12314049586777	
+D2	R2	PEPSKAAKLR	P1	10	19	487.1082644628099	
+D2	R2	MTK[Common Biological:Formylation on K]R	P1	30	33	100	
+D2	R2	M[Common Variable:Oxidation on M]TKR	P1	30	33	50	
+D2	R2	MTKR	P1	30	33	850	
+D2	R2	LLS[UniProt:Phosphoserine on S]GEK	P2	3	8	191.39876033057848	
+D2	R2	LLSGEK	P2	3	8	308.60123966942155	
+D2	R2	[UniProt:N-acetylalanine on A]AGVKR	P3	2	6	400	M
+D2	R2	AGVKR	P3	2	6	99.99999999999997	M
+D2	R2	AD[AspN Digested:DVIEVYQEQTGG (SUMO-1 Site human) on D]K	P4	7	9	50	
+D2	R2	ADK	P4	7	9	950	
+D2	R2	GGS[Common Biological:Phosphorylation on S]AAK	P5	21	26	100	
+D2	R2	GGSAAK	P5	21	26	900	
+D2	R3	PEPS[Common Biological:Phosphorylation on S]KAAK[Trypsin Digested:GG (Ubiquitination Site) on K]LR	P1	10	19	182.7417355371901	
+D2	R3	PEPS[Common Biological:Phosphorylation on S]KAAKLR	P1	10	19	182.7417355371901	
+D2	R3	PEPSKAAK[Trypsin Digested:GG (Ubiquitination Site) on K]LR	P1	10	19	317.2582644628099	
+D2	R3	PEPSKAAKLR	P1	10	19	317.2582644628099	
+D2	R3	MTK[Common Biological:Formylation on K]R	P1	30	33	100	
+D2	R3	M[Common Variable:Oxidation on M]TKR	P1	30	33	50	
+D2	R3	MTKR	P1	30	33	850	
+D2	R3	LLSGEK	P2	3	8	350.1322314049587	
+D2	R3	[UniProt:N-acetylalanine on A]AGVKR	P3	2	6	400	M
+D2	R3	AGVKR	P3	2	6	99.99999999999997	M
+D2	R3	AD[AspN Digested:DVIEVYQEQTGG (SUMO-1 Site human) on D]K	P4	7	9	50	
+D2	R3	ADK	P4	7	9	950	
+D2	R3	GGSAAK	P5	21	26	1000	
+D2	R4	PEPS[Common Biological:Phosphorylation on S]KAAK[Trypsin Digested:GG (Ubiquitination Site) on K]LR	P1	10	19	58.02892561983472	
+D2	R4	PEPS[Common Biological:Phosphorylation on S]KAAKLR	P1	10	19	232.1157024793389	
+D2	R4	PEPSKAAK[Trypsin Digested:GG (Ubiquitination Site) on K]LR	P1	10	19	141.9710743801653	
+D2	R4	PEPSKAAKLR	P1	10	19	567.8842975206612	
+D2	R4	MTK[Common Biological:Formylation on K]R	P1	30	33	100	
+D2	R4	M[Common Variable:Oxidation on M]TKR	P1	30	33	50	
+D2	R4	MTKR	P1	30	33	850	
+D2	R4	LLS[UniProt:Phosphoserine on S]GEK	P2	3	8	108.40702479338843	
+D2	R4	LLSGEK	P2	3	8	391.5929752066116	
+D2	R4	[UniProt:N-acetylalanine on A]AGVKR	P3	2	6	400	M
+D2	R4	AGVKR	P3	2	6	99.99999999999997	M
+D2	R4	AD[AspN Digested:DVIEVYQEQTGG (SUMO-1 Site human) on D]K	P4	7	9	50	
+D2	R4	ADK	P4	7	9	950	
+D2	R4	GGSAAK	P5	21	26	1000	
+D2	R5	PEPS[Common Biological:Phosphorylation on S]KAAK[Trypsin Digested:GG (Ubiquitination Site) on K]LR	P1	10	19	135.15123966942147	
+D2	R5	PEPS[Common Biological:Phosphorylation on S]KAAKLR	P1	10	19	90.10082644628099	
+D2	R5	PEPSKAAK[Trypsin Digested:GG (Ubiquitination Site) on K]LR	P1	10	19	464.84876033057844	
+D2	R5	PEPSKAAKLR	P1	10	19	309.89917355371904	
+D2	R5	MTK[Common Biological:Formylation on K]R	P1	30	33	100	
+D2	R5	M[Common Variable:Oxidation on M]TKR	P1	30	33	50	
+D2	R5	MTKR	P1	30	33	850	
+D2	R5	LLS[UniProt:Phosphoserine on S]GEK	P2	3	8	89.01652892561982	
+D2	R5	LLSGEK	P2	3	8	410.98347107438013	
+D2	R5	[UniProt:N-acetylalanine on A]AGVKR	P3	2	6	400	M
+D2	R5	AD[AspN Digested:DVIEVYQEQTGG (SUMO-1 Site human) on D]K	P4	7	9	50	
+D2	R5	ADK	P4	7	9	950	
+D2	R5	GGSAAK	P5	21	26	1000	
+D2	R6	PEPS[Common Biological:Phosphorylation on S]KAAK[Trypsin Digested:GG (Ubiquitination Site) on K]LR	P1	10	19	58.89173553719009	
+D2	R6	PEPS[Common Biological:Phosphorylation on S]KAAKLR	P1	10	19	137.41404958677685	
+D2	R6	PEPSKAAK[Trypsin Digested:GG (Ubiquitination Site) on K]LR	P1	10	19	241.10826446280993	
+D2	R6	PEPSKAAKLR	P1	10	19	562.5859504132231	
+D2	R6	MTK[Common Biological:Formylation on K]R	P1	30	33	100	
+D2	R6	M[Common Variable:Oxidation on M]TKR	P1	30	33	50	
+D2	R6	MTKR	P1	30	33	850	
+D2	R6	LLS[UniProt:Phosphoserine on S]GEK	P2	3	8	71.69628099173553	
+D2	R6	LLSGEK	P2	3	8	428.30371900826447	
+D2	R6	[UniProt:N-acetylalanine on A]AGVKR	P3	2	6	400	M
+D2	R6	AGVKR	P3	2	6	99.99999999999997	M
+D2	R6	AD[AspN Digested:DVIEVYQEQTGG (SUMO-1 Site human) on D]K	P4	7	9	50	
+D2	R6	ADK	P4	7	9	950	
+D2	R6	GGS[Common Biological:Phosphorylation on S]AAK	P5	21	26	100	
+D2	R6	GGSAAK	P5	21	26	900	
+D2	R7	PEPS[Common Biological:Phosphorylation on S]KAAK[Trypsin Digested:GG (Ubiquitination Site) on K]LR	P1	10	19	148.96404958677687	
+D2	R7	PEPS[Common Biological:Phosphorylation on S]KAAKLR	P1	10	19	63.8417355371901	
+D2	R7	PEPSKAAK[Trypsin Digested:GG (Ubiquitination Site) on K]LR	P1	10	19	551.0359504132231	
+D2	R7	PEPSKAAKLR	P1	10	19	236.15826446280994	
+D2	R7	MTK[Common Biological:Formylation on K]R	P1	30	33	100	
+D2	R7	M[Common Variable:Oxidation on M]TKR	P1	30	33	50	
+D2	R7	MTKR	P1	30	33	850	
+D2	R7	LLS[UniProt:Phosphoserine on S]GEK	P2	3	8	79.94628099173553	
+D2	R7	LLSGEK	P2	3	8	420.05371900826447	
+D2	R7	[UniProt:N-acetylalanine on A]AGVKR	P3	2	6	400	M
+D2	R7	AGVKR	P3	2	6	99.99999999999997	M
+D2	R7	AD[AspN Digested:DVIEVYQEQTGG (SUMO-1 Site human) on D]K	P4	7	9	50	
+D2	R7	ADK	P4	7	9	950	
+D2	R7	GGSAAK	P5	21	26	1000	
+D2	R8	PEPS[Common Biological:Phosphorylation on S]KAAK[Trypsin Digested:GG (Ubiquitination Site) on K]LR	P1	10	19	56.93801652892562	
+D2	R8	PEPS[Common Biological:Phosphorylation on S]KAAKLR	P1	10	19	170.81404958677686	
+D2	R8	PEPSKAAK[Trypsin Digested:GG (Ubiquitination Site) on K]LR	P1	10	19	193.0619834710744	
+D2	R8	PEPSKAAKLR	P1	10	19	579.1859504132232	
+D2	R8	MTK[Common Biological:Formylation on K]R	P1	30	33	100	
+D2	R8	M[Common Variable:Oxidation on M]TKR	P1	30	33	50	
+D2	R8	MTKR	P1	30	33	850	
+D2	R8	LLS[UniProt:Phosphoserine on S]GEK	P2	3	8	90.26652892561982	
+D2	R8	LLSGEK	P2	3	8	409.7334710743802	
+D2	R8	[UniProt:N-acetylalanine on A]AGVKR	P3	2	6	400	M
+D2	R8	AGVKR	P3	2	6	99.99999999999997	M
+D2	R8	AD[AspN Digested:DVIEVYQEQTGG (SUMO-1 Site human) on D]K	P4	7	9	50	
+D2	R8	ADK	P4	7	9	950	
+D2	R8	GGSAAK	P5	21	26	1000	
+D2	R9	PEPS[Common Biological:Phosphorylation on S]KAAK[Trypsin Digested:GG (Ubiquitination Site) on K]LR	P1	10	19	129.66508264462811	
+D2	R9	PEPS[Common Biological:Phosphorylation on S]KAAKLR	P1	10	19	158.47954545454547	
+D2	R9	PEPSKAAK[Trypsin Digested:GG (Ubiquitination Site) on K]LR	P1	10	19	320.33491735537194	
+D2	R9	PEPSKAAKLR	P1	10	19	391.52045454545464	
+D2	R9	MTK[Common Biological:Formylation on K]R	P1	30	33	100	
+D2	R9	M[Common Variable:Oxidation on M]TKR	P1	30	33	50	
+D2	R9	MTKR	P1	30	33	850	
+D2	R9	LLS[UniProt:Phosphoserine on S]GEK	P2	3	8	107.40702479338843	
+D2	R9	LLSGEK	P2	3	8	392.5929752066116	
+D2	R9	[UniProt:N-acetylalanine on A]AGVKR	P3	2	6	400	M
+D2	R9	AGVKR	P3	2	6	99.99999999999997	M
+D2	R9	AD[AspN Digested:DVIEVYQEQTGG (SUMO-1 Site human) on D]K	P4	7	9	50	
+D2	R9	ADK	P4	7	9	950	
+D2	R9	GGSAAK	P5	21	26	1000	
+D2	R10	PEPS[Common Biological:Phosphorylation on S]KAAK[Trypsin Digested:GG (Ubiquitination Site) on K]LR	P1	10	19	53.09752066115703	
+D2	R10	PEPS[Common Biological:Phosphorylation on S]KAAKLR	P1	10	19	300.88595041322316	
+D2	R10	PEPSKAAK[Trypsin Digested:GG (Ubiquitination Site) on K]LR	P1	10	19	96.90247933884297	
+D2	R10	PEPSKAAKLR	P1	10	19	549.1140495867768	
+D2	R10	MTK[Common Biological:Formylation on K]R	P1	30	33	100	
+D2	R10	M[Common Variable:Oxidation on M]TKR	P1	30	33	50	
+D2	R10	MTKR	P1	30	33	850	
+D2	R10	LLS[UniProt:Phosphoserine on S]GEK	P2	3	8	144.11776859504135	
+D2	R10	LLSGEK	P2	3	8	355.88223140495865	
+D2	R10	[UniProt:N-acetylalanine on A]AGVKR	P3	2	6	400	M
+D2	R10	AGVKR	P3	2	6	99.99999999999997	M
+D2	R10	AD[AspN Digested:DVIEVYQEQTGG (SUMO-1 Site human) on D]K	P4	7	9	50	
+D2	R10	ADK	P4	7	9	950	
+D2	R10	GGS[Common Biological:Phosphorylation on S]AAK	P5	21	26	100	
+D2	R10	GGSAAK	P5	21	26	900	
+D2	R11	PEPS[Common Biological:Phosphorylation on S]KAAK[Trypsin Digested:GG (Ubiquitination Site) on K]LR	P1	10	19	258.0977272727273	
+D2	R11	PEPS[Common Biological:Phosphorylation on S]KAAKLR	P1	10	19	211.170867768595	
+D2	R11	PEPSKAAK[Trypsin Digested:GG (Ubiquitination Site) on K]LR	P1	10	19	291.9022727272728	
+D2	R11	PEPSKAAKLR	P1	10	19	238.82913223140497	
+D2	R11	MTK[Common Biological:Formylation on K]R	P1	30	33	100	
+D2	R11	M[Common Variable:Oxidation on M]TKR	P1	30	33	50	
+D2	R11	MTKR	P1	30	33	850	
+D2	R11	LLS[UniProt:Phosphoserine on S]GEK	P2	3	8	196.64876033057848	
+D2	R11	LLSGEK	P2	3	8	303.3512396694215	
+D2	R11	[UniProt:N-acetylalanine on A]AGVKR	P3	2	6	400	M
+D2	R11	AGVKR	P3	2	6	99.99999999999997	M
+D2	R11	AD[AspN Digested:DVIEVYQEQTGG (SUMO-1 Site human) on D]K	P4	7	9	50	
+D2	R11	ADK	P4	7	9	950	
+D2	R11	GGSAAK	P5	21	26	1000	
+D2	R12	PEPS[Common Biological:Phosphorylation on S]KAAK[Trypsin Digested:GG (Ubiquitination Site) on K]LR	P1	10	19	211.40000000000003	
+D2	R12	PEPS[Common Biological:Phosphorylation on S]KAAKLR	P1	10	19	392.6000000000001	
+D2	R12	PEPSKAAK[Trypsin Digested:GG (Ubiquitination Site) on K]LR	P1	10	19	138.59999999999994	
+D2	R12	PEPSKAAKLR	P1	10	19	257.3999999999999	
+D2	R12	MTK[Common Biological:Formylation on K]R	P1	30	33	100	
+D2	R12	M[Common Variable:Oxidation on M]TKR	P1	30	33	50	
+D2	R12	MTKR	P1	30	33	850	
+D2	R12	LLS[UniProt:Phosphoserine on S]GEK	P2	3	8	247	
+D2	R12	LLSGEK	P2	3	8	253	
+D2	R12	[UniProt:N-acetylalanine on A]AGVKR	P3	2	6	400	M
+D2	R12	AGVKR	P3	2	6	99.99999999999997	M
+D2	R12	AD[AspN Digested:DVIEVYQEQTGG (SUMO-1 Site human) on D]K	P4	7	9	50	
+D2	R12	ADK	P4	7	9	950	
+D2	R12	GGSAAK	P5	21	26	1000	
+D3	Q1	PEPS[Common Biological:Phosphorylation on S]KAAK[Trypsin Digested:GG (Ubiquitination Site) on K]LR	P1	10	19	150	
+D3	Q1	PEPS[Common Biological:Phosphorylation on S]KAAKLR	P1	10	19	350	
+D3	Q1	PEPSKAAK[Trypsin Digested:GG (Ubiquitination Site) on K]LR	P1	10	19	150	
+D3	Q1	PEPSKAAKLR	P1	10	19	350	
+D3	Q1	MTK[Common Biological:Formylation on K]R	P1	30	33	100	
+D3	Q1	M[Common Variable:Oxidation on M]TKR	P1	30	33	50	
+D3	Q1	MTKR	P1	30	33	850	
+D3	Q1	LLS[UniProt:Phosphoserine on S]GEK	P2	3	8	200	
+D3	Q1	LLSGEK	P2	3	8	300	
+D3	Q1	[UniProt:N-acetylalanine on A]AGVKR	P3	2	6	400	M
+D3	Q1	AGVKR	P3	2	6	99.99999999999997	M
+D3	Q1	AD[AspN Digested:DVIEVYQEQTGG (SUMO-1 Site human) on D]K	P4	7	9	50	
+D3	Q1	ADK	P4	7	9	950	
+D3	Q2	PEPS[Common Biological:Phosphorylation on S]KAAK[Trypsin Digested:GG (Ubiquitination Site) on K]LR	P1	10	19	180	
+D3	Q2	PEPS[Common Biological:Phosphorylation on S]KAAKLR	P1	10	19	420	
+D3	Q2	PEPSKAAK[Trypsin Digested:GG (Ubiquitination Site) on K]LR	P1	10	19	120	
+D3	Q2	PEPSKAAKLR	P1	10	19	280	
+D3	Q2	MTK[Common Biological:Formylation on K]R	P1	30	33	100	
+D3	Q2	M[Common Variable:Oxidation on M]TKR	P1	30	33	50	
+D3	Q2	MTKR	P1	30	33	850	
+D3	Q2	LLS[UniProt:Phosphoserine on S]GEK	P2	3	8	200	
+D3	Q2	LLSGEK	P2	3	8	300	
+D3	Q2	[UniProt:N-acetylalanine on A]AGVKR	P3	2	6	400	M
+D3	Q2	AGVKR	P3	2	6	99.99999999999997	M
+D3	Q2	AD[AspN Digested:DVIEVYQEQTGG (SUMO-1 Site human) on D]K	P4	7	9	50	
+D3	Q2	ADK	P4	7	9	950	
+D3	Q3	PEPS[Common Biological:Phosphorylation on S]KAAK[Trypsin Digested:GG (Ubiquitination Site) on K]LR	P1	10	19	210	
+D3	Q3	PEPS[Common Biological:Phosphorylation on S]KAAKLR	P1	10	19	489.99999999999994	
+D3	Q3	PEPSKAAK[Trypsin Digested:GG (Ubiquitination Site) on K]LR	P1	10	19	90.00000000000001	
+D3	Q3	PEPSKAAKLR	P1	10	19	210.00000000000003	
+D3	Q3	MTK[Common Biological:Formylation on K]R	P1	30	33	100	
+D3	Q3	M[Common Variable:Oxidation on M]TKR	P1	30	33	50	
+D3	Q3	MTKR	P1	30	33	850	
+D3	Q3	LLS[UniProt:Phosphoserine on S]GEK	P2	3	8	200	
+D3	Q3	LLSGEK	P2	3	8	300	
+D3	Q3	[UniProt:N-acetylalanine on A]AGVKR	P3	2	6	400	M
+D3	Q3	AGVKR	P3	2	6	99.99999999999997	M
+D3	Q3	AD[AspN Digested:DVIEVYQEQTGG (SUMO-1 Site human) on D]K	P4	7	9	50	
+D3	Q3	ADK	P4	7	9	950	
+D3	Q4	PEPS[Common Biological:Phosphorylation on S]KAAK[Trypsin Digested:GG (Ubiquitination Site) on K]LR	P1	10	19	240	
+D3	Q4	PEPS[Common Biological:Phosphorylation on S]KAAKLR	P1	10	19	560	
+D3	Q4	PEPSKAAK[Trypsin Digested:GG (Ubiquitination Site) on K]LR	P1	10	19	59.99999999999998	
+D3	Q4	PEPSKAAKLR	P1	10	19	139.99999999999994	
+D3	Q4	MTK[Common Biological:Formylation on K]R	P1	30	33	100	
+D3	Q4	M[Common Variable:Oxidation on M]TKR	P1	30	33	50	
+D3	Q4	MTKR	P1	30	33	850	
+D3	Q4	LLS[UniProt:Phosphoserine on S]GEK	P2	3	8	200	
+D3	Q4	LLSGEK	P2	3	8	300	
+D3	Q4	[UniProt:N-acetylalanine on A]AGVKR	P3	2	6	400	M
+D3	Q4	AGVKR	P3	2	6	99.99999999999997	M
+D3	Q4	AD[AspN Digested:DVIEVYQEQTGG (SUMO-1 Site human) on D]K	P4	7	9	50	
+D3	Q4	ADK	P4	7	9	950	
+D4	A1_1	LGS[Common Biological:Phosphorylation on S]AR	R1	10	14	228.17334450699857	
+D4	A1_1	LGSAR	R1	10	14	771.8266554930015	
+D4	A1_1	LGS[Common Biological:Phosphorylation on S]DR	R1	30	34	278.8400998669553	
+D4	A1_1	LGSDR	R1	30	34	721.1599001330446	
+D4	A1_1	LGSER	R2	10	14	641.6870323764043	
+D4	A1_1	LGS[Common Biological:Phosphorylation on S]FR	R2	30	34	374.2142943613161	
+D4	A1_1	LGSFR	R2	30	34	625.785705638684	
+D4	A1_1	LGS[Common Biological:Phosphorylation on S]GR	R3	10	14	453.78783182746565	
+D4	A1_1	LGSGR	R3	10	14	546.2121681725343	
+D4	A1_1	LGS[Common Biological:Phosphorylation on S]HR	R3	30	34		
+D4	A1_1	LGSHR	R3	30	34	402.55286265118315	
+D4	A1_1	LGS[Common Biological:Phosphorylation on S]IR	R4	10	14	559.6105542463229	
+D4	A1_1	LGSIR	R4	10	14	440.38944575367714	
+D4	A1_1	LGS[Common Biological:Phosphorylation on S]LR	R4	30	34	684.1896962633391	
+D4	A1_1	LGSLR	R4	30	34	315.81030373666084	
+D4	A1_1	LGS[Common Biological:Phosphorylation on S]NR	R5	10	14	675.1935283187199	
+D4	A1_1	LGSNR	R5	10	14	324.8064716812801	
+D4	A1_1	LGS[Common Biological:Phosphorylation on S]QR	R5	30	34		
+D4	A1_1	LGSQR	R5	30	34		
+D4	A1_1	LGS[Common Biological:Phosphorylation on S]TR	R6	10	14	289.58339655971776	
+D4	A1_1	LGSTR	R6	10	14	710.4166034402822	
+D4	A1_1	LGSVR	R6	30	34	700.4712732607686	
+D4	A1_1	LGS[Common Biological:Phosphorylation on S]WR	R7	10	14		
+D4	A1_1	LGSWR	R7	10	14	688.3648430475511	
+D4	A1_2	LGS[Common Biological:Phosphorylation on S]AR	R1	10	14	261.83084574743214	
+D4	A1_2	LGSAR	R1	10	14	738.1691542525679	
+D4	A1_2	LGS[Common Biological:Phosphorylation on S]DR	R1	30	34		
+D4	A1_2	LGSDR	R1	30	34		
+D4	A1_2	LGS[Common Biological:Phosphorylation on S]ER	R2	10	14		
+D4	A1_2	LGSER	R2	10	14	690.2405254464762	
+D4	A1_2	LGS[Common Biological:Phosphorylation on S]FR	R2	30	34	380.80022957804636	
+D4	A1_2	LGSFR	R2	30	34	619.1997704219536	
+D4	A1_2	LGS[Common Biological:Phosphorylation on S]GR	R3	10	14	470.75279753230654	
+D4	A1_2	LGSGR	R3	10	14	529.2472024676936	
+D4	A1_2	LGS[Common Biological:Phosphorylation on S]HR	R3	30	34	559.7358720566733	
+D4	A1_2	LGSHR	R3	30	34	440.2641279433267	
+D4	A1_2	LGS[Common Biological:Phosphorylation on S]IR	R4	10	14	612.0628139830305	
+D4	A1_2	LGSIR	R4	10	14	387.93718601696946	
+D4	A1_2	LGS[Common Biological:Phosphorylation on S]LR	R4	30	34	696.838926270164	
+D4	A1_2	LGSLR	R4	30	34	303.1610737298359	
+D4	A1_2	LGS[Common Biological:Phosphorylation on S]QR	R5	30	34	777.2524920464949	
+D4	A2_1	LGS[Common Biological:Phosphorylation on S]AR	R1	10	14	456.95228171856576	
+D4	A2_1	LGSAR	R1	10	14	543.0477182814342	
+D4	A2_1	LGS[Common Biological:Phosphorylation on S]DR	R1	30	34	570.7451504259534	
+D4	A2_1	LGS[Common Biological:Phosphorylation on S]ER	R2	10	14	609.6541770160421	
+D4	A2_1	LGSER	R2	10	14	390.34582298395793	
+D4	A2_1	LGS[Common Biological:Phosphorylation on S]FR	R2	30	34	464.75544441754386	
+D4	A2_1	LGSFR	R2	30	34	535.2445555824561	
+D4	A2_1	LGS[Common Biological:Phosphorylation on S]GR	R3	10	14	604.3038769910002	
+D4	A2_1	LGSGR	R3	10	14	395.6961230089998	
+D4	A2_1	LGS[Common Biological:Phosphorylation on S]HR	R3	30	34	660.349561408965	
+D4	A2_1	LGSHR	R3	30	34	339.650438591035	
+D4	A2_1	LGS[Common Biological:Phosphorylation on S]IR	R4	10	14		
+D4	A2_1	LGSIR	R4	10	14		
+D4	A2_1	LGS[Common Biological:Phosphorylation on S]LR	R4	30	34	630.2648733664189	
+D4	A2_1	LGSLR	R4	30	34	369.7351266335811	
+D4	A2_1	LGS[Common Biological:Phosphorylation on S]NR	R5	10	14	765.1682921367261	
+D4	A2_1	LGS[Common Biological:Phosphorylation on S]QR	R5	30	34	806.9101494417692	
+D4	A2_1	LGSQR	R5	30	34	193.0898505582308	
+D4	A2_1	LGSTR	R6	10	14	699.4696270961234	
+D4	A2_1	LGS[Common Biological:Phosphorylation on S]VR	R6	30	34	461.2449663144666	
+D4	A2_1	LGSVR	R6	30	34	538.7550336855334	
+D4	A2_1	LGS[Common Biological:Phosphorylation on S]WR	R7	10	14		
+D4	A2_1	LGSWR	R7	10	14	594.8184076687222	
+D4	A2_2	LGS[Common Biological:Phosphorylation on S]AR	R1	10	14	495.46183906954315	
+D4	A2_2	LGSAR	R1	10	14	504.5381609304569	
+D4	A2_2	LGS[Common Biological:Phosphorylation on S]DR	R1	30	34	572.4850945888029	
+D4	A2_2	LGSDR	R1	30	34	427.5149054111971	
+D4	A2_2	LGS[Common Biological:Phosphorylation on S]ER	R2	10	14	663.8760494129069	
+D4	A2_2	LGSER	R2	10	14	336.1239505870931	
+D4	A2_2	LGS[Common Biological:Phosphorylation on S]FR	R2	30	34	495.65010760620544	
+D4	A2_2	LGSFR	R2	30	34	504.34989239379456	
+D4	A2_2	LGS[Common Biological:Phosphorylation on S]GR	R3	10	14	533.5394901391538	
+D4	A2_2	LGSGR	R3	10	14	466.4605098608462	
+D4	A2_2	LGS[Common Biological:Phosphorylation on S]HR	R3	30	34	680.6991036597236	
+D4	A2_2	LGSHR	R3	30	34	319.3008963402764	
+D4	A2_2	LGS[Common Biological:Phosphorylation on S]IR	R4	10	14	607.8703624841783	
+D4	A2_2	LGSIR	R4	10	14	392.12963751582174	
+D4	A2_2	LGS[Common Biological:Phosphorylation on S]LR	R4	30	34	639.058356375372	
+D4	A2_2	LGS[Common Biological:Phosphorylation on S]QR	R5	30	34	770.789986926245	
+D4	A3_1	LGSAR	R1	10	14	864.6726058951482	
+D4	A3_1	LGS[Common Biological:Phosphorylation on S]DR	R1	30	34	135.03462127212492	
+D4	A3_1	LGSDR	R1	30	34	864.9653787278751	
+D4	A3_1	LGS[Common Biological:Phosphorylation on S]ER	R2	10	14	160.79066741095502	
+D4	A3_1	LGSER	R2	10	14	839.209332589045	
+D4	A3_1	LGS[Common Biological:Phosphorylation on S]FR	R2	30	34		
+D4	A3_1	LGSFR	R2	30	34		
+D4	A3_1	LGS[Common Biological:Phosphorylation on S]GR	R3	10	14		
+D4	A3_1	LGSGR	R3	10	14	585.6261553320941	
+D4	A3_1	LGS[Common Biological:Phosphorylation on S]HR	R3	30	34	561.1493159397512	
+D4	A3_1	LGSHR	R3	30	34	438.85068406024885	
+D4	A3_1	LGS[Common Biological:Phosphorylation on S]IR	R4	10	14	627.2724237160226	
+D4	A3_1	LGS[Common Biological:Phosphorylation on S]LR	R4	30	34	569.5658592814174	
+D4	A3_1	LGSLR	R4	30	34	430.4341407185827	
+D4	A3_1	LGS[Common Biological:Phosphorylation on S]NR	R5	10	14	725.6935545741463	
+D4	A3_1	LGSNR	R5	10	14	274.30644542585367	
+D4	A3_1	LGS[Common Biological:Phosphorylation on S]QR	R5	30	34	670.0655621202224	
+D4	A3_1	LGSQR	R5	30	34	329.9344378797776	
+D4	A3_1	LGS[Common Biological:Phosphorylation on S]TR	R6	10	14	237.63006091744498	
+D4	A3_1	LGSTR	R6	10	14	762.369939082555	
+D4	A3_1	LGS[Common Biological:Phosphorylation on S]VR	R6	30	34	253.53256760723602	
+D4	A3_1	LGSVR	R6	30	34	746.4674323927641	
+D4	A3_1	LGS[Common Biological:Phosphorylation on S]WR	R7	10	14		
+D4	A3_1	LGSWR	R7	10	14	693.6706108028555	
+D4	A3_2	LGS[Common Biological:Phosphorylation on S]AR	R1	10	14	138.1470650570227	
+D4	A3_2	LGSAR	R1	10	14	861.8529349429773	
+D4	A3_2	LGS[Common Biological:Phosphorylation on S]DR	R1	30	34		
+D4	A3_2	LGSDR	R1	30	34	878.6389448630915	
+D4	A3_2	LGS[Common Biological:Phosphorylation on S]ER	R2	10	14	165.613839919701	
+D4	A3_2	LGSER	R2	10	14	834.386160080299	
+D4	A3_2	LGS[Common Biological:Phosphorylation on S]FR	R2	30	34	307.7921523002157	
+D4	A3_2	LGSFR	R2	30	34	692.2078476997842	
+D4	A3_2	LGSGR	R3	10	14	589.1217568260594	
+D4	A3_2	LGS[Common Biological:Phosphorylation on S]HR	R3	30	34	522.6439828313219	
+D4	A3_2	LGS[Common Biological:Phosphorylation on S]IR	R4	10	14	624.1925426597844	
+D4	A3_2	LGSIR	R4	10	14	375.8074573402156	
+D4	A3_2	LGS[Common Biological:Phosphorylation on S]LR	R4	30	34	586.3732548465183	
+D4	A3_2	LGSLR	R4	30	34	413.62674515348175	
+D4	A3_2	LGS[Common Biological:Phosphorylation on S]QR	R5	30	34	656.2674660040302	
+D4	A4_1	LGS[Common Biological:Phosphorylation on S]AR	R1	10	14		
+D4	A4_1	LGSAR	R1	10	14		
+D4	A4_1	LGS[Common Biological:Phosphorylation on S]DR	R1	30	34	337.686056690631	
+D4	A4_1	LGSDR	R1	30	34	662.3139433093689	
+D4	A4_1	LGS[Common Biological:Phosphorylation on S]ER	R2	10	14	429.3919576810559	
+D4	A4_1	LGSER	R2	10	14	570.6080423189442	
+D4	A4_1	LGS[Common Biological:Phosphorylation on S]FR	R2	30	34	401.3480239620573	
+D4	A4_1	LGSFR	R2	30	34	598.6519760379427	
+D4	A4_1	LGS[Common Biological:Phosphorylation on S]GR	R3	10	14	557.4260081340362	
+D4	A4_1	LGS[Common Biological:Phosphorylation on S]HR	R3	30	34	630.8980194014277	
+D4	A4_1	LGSHR	R3	30	34	369.10198059857225	
+D4	A4_1	LGS[Common Biological:Phosphorylation on S]IR	R4	10	14	635.6271962246688	
+D4	A4_1	LGSIR	R4	10	14	364.3728037753312	
+D4	A4_1	LGS[Common Biological:Phosphorylation on S]LR	R4	30	34	654.6127384155608	
+D4	A4_1	LGSLR	R4	30	34	345.3872615844392	
+D4	A4_1	LGS[Common Biological:Phosphorylation on S]NR	R5	10	14	752.1303817451856	
+D4	A4_1	LGSNR	R5	10	14	247.86961825481447	
+D4	A4_1	LGS[Common Biological:Phosphorylation on S]QR	R5	30	34		
+D4	A4_1	LGSQR	R5	30	34	195.10574250252378	
+D4	A4_1	LGS[Common Biological:Phosphorylation on S]TR	R6	10	14	304.4412048232091	
+D4	A4_1	LGSTR	R6	10	14	695.558795176791	
+D4	A4_1	LGS[Common Biological:Phosphorylation on S]VR	R6	30	34	359.28930041973285	
+D4	A4_1	LGSVR	R6	30	34	640.7106995802671	
+D4	A4_1	LGS[Common Biological:Phosphorylation on S]WR	R7	10	14		
+D4	A4_1	LGSWR	R7	10	14	546.7840393484253	
+D4	A4_2	LGS[Common Biological:Phosphorylation on S]AR	R1	10	14	210.8906906596797	
+D4	A4_2	LGSAR	R1	10	14	789.1093093403204	
+D4	A4_2	LGS[Common Biological:Phosphorylation on S]DR	R1	30	34	311.0662037514147	
+D4	A4_2	LGSDR	R1	30	34	688.9337962485853	
+D4	A4_2	LGS[Common Biological:Phosphorylation on S]ER	R2	10	14	475.71178628460865	
+D4	A4_2	LGSER	R2	10	14	524.2882137153914	
+D4	A4_2	LGSFR	R2	30	34	570.0816499658446	
+D4	A4_2	LGS[Common Biological:Phosphorylation on S]GR	R3	10	14	558.142611369587	
+D4	A4_2	LGSGR	R3	10	14	441.857388630413	
+D4	A4_2	LGS[Common Biological:Phosphorylation on S]HR	R3	30	34		
+D4	A4_2	LGSHR	R3	30	34		
+D4	A4_2	LGS[Common Biological:Phosphorylation on S]IR	R4	10	14		
+D4	A4_2	LGSIR	R4	10	14	355.14244441331635	
+D4	A4_2	LGS[Common Biological:Phosphorylation on S]LR	R4	30	34	680.744793457389	
+D4	A4_2	LGSLR	R4	30	34	319.25520654261095	
+D4	A4_2	LGS[Common Biological:Phosphorylation on S]QR	R5	30	34	764.2527844767125	
+D4	A5	LGS[Common Biological:Phosphorylation on S]AR	R1	10	14	397.7686474482543	
+D4	A5	LGSAR	R1	10	14	602.2313525517458	
+D4	A5	LGS[Common Biological:Phosphorylation on S]DR	R1	30	34	559.5304677972811	
+D4	A5	LGSDR	R1	30	34	440.4695322027189	
+D4	A5	LGS[Common Biological:Phosphorylation on S]ER	R2	10	14	580.3031507901388	
+D4	A5	LGS[Common Biological:Phosphorylation on S]FR	R2	30	34		
+D4	A5	LGSFR	R2	30	34	562.2194785079513	
+D4	A5	LGS[Common Biological:Phosphorylation on S]GR	R3	10	14	431.70997886650883	
+D4	A5	LGSGR	R3	10	14	568.2900211334911	
+D4	A5	LGS[Common Biological:Phosphorylation on S]HR	R3	30	34	582.4595226774178	
+D4	A5	LGSHR	R3	30	34	417.54047732258226	
+D4	A5	LGS[Common Biological:Phosphorylation on S]IR	R4	10	14	600.9739785831101	
+D4	A5	LGSIR	R4	10	14	399.02602141688993	
+D4	A5	LGS[Common Biological:Phosphorylation on S]LR	R4	30	34	608.7661522373918	
+D4	A5	LGSLR	R4	30	34	391.23384776260815	
+D4	A5	LGS[Common Biological:Phosphorylation on S]NR	R5	10	14	719.8797252184131	
+D4	A5	LGSNR	R5	10	14	280.12027478158683	
+D4	A5	LGS[Common Biological:Phosphorylation on S]QR	R5	30	34	742.697167069122	
+D4	A5	LGS[Common Biological:Phosphorylation on S]TR	R6	10	14		
+D4	A5	LGSTR	R6	10	14		
+D4	A5	LGS[Common Biological:Phosphorylation on S]VR	R6	30	34	355.8627437175482	
+D4	A5	LGSVR	R6	30	34	644.1372562824517	
+D4	A5	LGS[Common Biological:Phosphorylation on S]WR	R7	10	14	297.8510038553709	
+D4	A5	LGSWR	R7	10	14	702.1489961446291	
+D4	A6	LGS[Common Biological:Phosphorylation on S]AR	R1	10	14		
+D4	A6	LGSAR	R1	10	14	798.958250752632	
+D4	A6	LGS[Common Biological:Phosphorylation on S]DR	R1	30	34	220.69342796280927	
+D4	A6	LGSDR	R1	30	34	779.3065720371908	
+D4	A6	LGSER	R2	10	14	792.5179337452364	
+D4	A6	LGS[Common Biological:Phosphorylation on S]FR	R2	30	34	425.5157619013856	
+D4	A6	LGSFR	R2	30	34	574.4842380986144	
+D4	A6	LGS[Common Biological:Phosphorylation on S]GR	R3	10	14	551.0397745485867	
+D4	A6	LGSGR	R3	10	14	448.96022545141335	
+D4	A6	LGS[Common Biological:Phosphorylation on S]HR	R3	30	34	590.7693775726061	
+D4	A6	LGSHR	R3	30	34	409.2306224273938	
+D4	A6	LGS[Common Biological:Phosphorylation on S]IR	R4	10	14	601.7173147115104	
+D4	A6	LGSIR	R4	10	14	398.2826852884895	
+D4	A6	LGS[Common Biological:Phosphorylation on S]LR	R4	30	34	709.9112420157243	
+D4	A6	LGSLR	R4	30	34	290.0887579842757	
+D4	A6	LGS[Common Biological:Phosphorylation on S]NR	R5	10	14	669.8772915758983	
+D4	A6	LGS[Common Biological:Phosphorylation on S]QR	R5	30	34	808.7003848060325	
+D4	A6	LGSQR	R5	30	34	191.29961519396755	
+D4	A6	LGS[Common Biological:Phosphorylation on S]TR	R6	10	14	315.51160473885744	
+D4	A6	LGSTR	R6	10	14	684.4883952611426	
+D4	A6	LGSVR	R6	30	34	754.4939420810692	
+D4	A6	LGS[Common Biological:Phosphorylation on S]WR	R7	10	14	347.9968205232757	
+D4	A6	LGSWR	R7	10	14	652.0031794767243	
+D4	A7	LGS[Common Biological:Phosphorylation on S]AR	R1	10	14	174.21504205238793	
+D4	A7	LGSAR	R1	10	14	825.784957947612	
+D4	A7	LGS[Common Biological:Phosphorylation on S]DR	R1	30	34	242.4224194293754	
+D4	A7	LGSDR	R1	30	34	757.5775805706246	
+D4	A7	LGS[Common Biological:Phosphorylation on S]ER	R2	10	14	270.3823301370922	
+D4	A7	LGSER	R2	10	14	729.6176698629077	
+D4	A7	LGS[Common Biological:Phosphorylation on S]FR	R2	30	34	351.8608904512632	
+D4	A7	LGSFR	R2	30	34	648.1391095487368	
+D4	A7	LGS[Common Biological:Phosphorylation on S]GR	R3	10	14	475.8029668177929	
+D4	A7	LGSGR	R3	10	14	524.1970331822071	
+D4	A7	LGS[Common Biological:Phosphorylation on S]HR	R3	30	34	498.7949869520419	
+D4	A7	LGSHR	R3	30	34	501.2050130479582	
+D4	A7	LGS[Common Biological:Phosphorylation on S]IR	R4	10	14	573.9360566869698	
+D4	A7	LGSIR	R4	10	14	426.0639433130302	
+D4	A7	LGS[Common Biological:Phosphorylation on S]LR	R4	30	34	627.5008896399904	
+D4	A7	LGS[Common Biological:Phosphorylation on S]NR	R5	10	14		
+D4	A7	LGSNR	R5	10	14	306.74002758091257	
+D4	A7	LGS[Common Biological:Phosphorylation on S]QR	R5	30	34	717.1506550217739	
+D4	A7	LGSQR	R5	30	34	282.8493449782261	
+D4	A7	LGS[Common Biological:Phosphorylation on S]TR	R6	10	14	291.82577393285084	
+D4	A7	LGSTR	R6	10	14	708.1742260671491	
+D4	A7	LGS[Common Biological:Phosphorylation on S]VR	R6	30	34	326.62774452569585	
+D4	A7	LGSVR	R6	30	34	673.3722554743042	
+D4	A7	LGS[Common Biological:Phosphorylation on S]WR	R7	10	14	271.1487216224965	
+D4	A7	LGSWR	R7	10	14	728.8512783775034	
+D4	A8	LGS[Common Biological:Phosphorylation on S]AR	R1	10	14	507.5180513329207	
+D4	A8	LGSAR	R1	10	14	492.4819486670793	
+D4	A8	LGS[Common Biological:Phosphorylation on S]DR	R1	30	34	529.8307448890624	
+D4	A8	LGSDR	R1	30	34	470.16925511093757	
+D4	A8	LGS[Common Biological:Phosphorylation on S]ER	R2	10	14	634.3640245528876	
+D4	A8	LGSER	R2	10	14	365.63597544711234	
+D4	A8	LGS[Common Biological:Phosphorylation on S]FR	R2	30	34	403.04061031147444	
+D4	A8	LGSFR	R2	30	34	596.9593896885256	
+D4	A8	LGS[Common Biological:Phosphorylation on S]GR	R3	10	14	483.7692280215163	
+D4	A8	LGSGR	R3	10	14	516.2307719784836	
+D4	A8	LGS[Common Biological:Phosphorylation on S]HR	R3	30	34		
+D4	A8	LGSHR	R3	30	34	414.7739361112086	
+D4	A8	LGS[Common Biological:Phosphorylation on S]IR	R4	10	14	627.8510285653228	
+D4	A8	LGS[Common Biological:Phosphorylation on S]LR	R4	30	34	716.040238613983	
+D4	A8	LGSLR	R4	30	34	283.95976138601696	
+D4	A8	LGS[Common Biological:Phosphorylation on S]NR	R5	10	14	793.7211462050814	
+D4	A8	LGSNR	R5	10	14	206.2788537949186	
+D4	A8	LGS[Common Biological:Phosphorylation on S]QR	R5	30	34	802.9671771719039	
+D4	A8	LGSQR	R5	30	34	197.0328228280961	
+D4	A8	LGSTR	R6	10	14	759.3289925739638	
+D4	A8	LGS[Common Biological:Phosphorylation on S]VR	R6	30	34	349.5308442070534	
+D4	A8	LGSVR	R6	30	34	650.4691557929466	
+D4	A8	LGS[Common Biological:Phosphorylation on S]WR	R7	10	14		
+D4	A8	LGSWR	R7	10	14	547.1050803931074	
+D4	A9	LGS[Common Biological:Phosphorylation on S]AR	R1	10	14	106.09044632153505	
+D4	A9	LGSAR	R1	10	14	893.9095536784649	
+D4	A9	LGS[Common Biological:Phosphorylation on S]DR	R1	30	34	163.33148396109792	
+D4	A9	LGSDR	R1	30	34	836.668516038902	
+D4	A9	LGS[Common Biological:Phosphorylation on S]ER	R2	10	14		
+D4	A9	LGSER	R2	10	14	821.2346861611719	
+D4	A9	LGS[Common Biological:Phosphorylation on S]FR	R2	30	34	367.68411796052976	
+D4	A9	LGSFR	R2	30	34	632.3158820394704	
+D4	A9	LGS[Common Biological:Phosphorylation on S]GR	R3	10	14		
+D4	A9	LGSGR	R3	10	14		
+D4	A9	LGSHR	R3	30	34	505.1085542241374	
+D4	A9	LGS[Common Biological:Phosphorylation on S]IR	R4	10	14	630.0731895913966	
+D4	A9	LGSIR	R4	10	14	369.92681040860344	
+D4	A9	LGS[Common Biological:Phosphorylation on S]LR	R4	30	34	685.2362455059837	
+D4	A9	LGSLR	R4	30	34	314.76375449401627	
+D4	A9	LGS[Common Biological:Phosphorylation on S]NR	R5	10	14	654.2883289590307	
+D4	A9	LGSNR	R5	10	14	345.71167104096935	
+D4	A9	LGS[Common Biological:Phosphorylation on S]QR	R5	30	34	719.3986093948973	
+D4	A9	LGSQR	R5	30	34	280.6013906051027	
+D4	A9	LGS[Common Biological:Phosphorylation on S]TR	R6	10	14	212.183430358121	
+D4	A9	LGSTR	R6	10	14	787.8165696418789	
+D4	A9	LGS[Common Biological:Phosphorylation on S]VR	R6	30	34	205.09650649107596	
+D4	A9	LGSVR	R6	30	34	794.903493508924	
+D4	A9	LGS[Common Biological:Phosphorylation on S]WR	R7	10	14		
+D4	A9	LGSWR	R7	10	14	627.418641325944	
+D4	A10	LGSAR	R1	10	14	701.7875631535366	
+D4	A10	LGS[Common Biological:Phosphorylation on S]DR	R1	30	34	428.99749294714934	
+D4	A10	LGSDR	R1	30	34	571.0025070528507	
+D4	A10	LGS[Common Biological:Phosphorylation on S]ER	R2	10	14	503.0166034417549	
+D4	A10	LGSER	R2	10	14	496.9833965582451	
+D4	A10	LGS[Common Biological:Phosphorylation on S]FR	R2	30	34	510.27868411685705	
+D4	A10	LGSFR	R2	30	34	489.72131588314295	
+D4	A10	LGS[Common Biological:Phosphorylation on S]GR	R3	10	14	458.1438064462873	
+D4	A10	LGSGR	R3	10	14	541.8561935537127	
+D4	A10	LGS[Common Biological:Phosphorylation on S]HR	R3	30	34	639.8407632067214	
+D4	A10	LGSHR	R3	30	34	360.15923679327864	
+D4	A10	LGS[Common Biological:Phosphorylation on S]IR	R4	10	14	675.2309282988938	
+D4	A10	LGSIR	R4	10	14	324.76907170110627	
+D4	A10	LGS[Common Biological:Phosphorylation on S]LR	R4	30	34	728.0769114013455	
+D4	A10	LGSLR	R4	30	34	271.92308859865454	
+D4	A10	LGS[Common Biological:Phosphorylation on S]NR	R5	10	14	730.4071352133785	
+D4	A10	LGSNR	R5	10	14	269.5928647866215	
+D4	A10	LGS[Common Biological:Phosphorylation on S]QR	R5	30	34		
+D4	A10	LGSQR	R5	30	34		
+D4	A10	LGS[Common Biological:Phosphorylation on S]TR	R6	10	14		
+D4	A10	LGSTR	R6	10	14	643.7225964054484	
+D4	A10	LGS[Common Biological:Phosphorylation on S]VR	R6	30	34	345.2579875149258	
+D4	A10	LGSVR	R6	30	34	654.7420124850743	
+D4	A10	LGS[Common Biological:Phosphorylation on S]WR	R7	10	14		
+D4	A10	LGSWR	R7	10	14	535.1773927743975	
+D4	A11	LGS[Common Biological:Phosphorylation on S]AR	R1	10	14	446.4436534521581	
+D4	A11	LGSAR	R1	10	14	553.5563465478419	
+D4	A11	LGS[Common Biological:Phosphorylation on S]DR	R1	30	34		
+D4	A11	LGSDR	R1	30	34		
+D4	A11	LGS[Common Biological:Phosphorylation on S]ER	R2	10	14	544.0664348601979	
+D4	A11	LGSER	R2	10	14	455.9335651398021	
+D4	A11	LGS[Common Biological:Phosphorylation on S]FR	R2	30	34	416.6583521309517	
+D4	A11	LGSFR	R2	30	34	583.3416478690483	
+D4	A11	LGSGR	R3	10	14	517.5028007432664	
+D4	A11	LGS[Common Biological:Phosphorylation on S]HR	R3	30	34	568.501285375932	
+D4	A11	LGSHR	R3	30	34	431.4987146240681	
+D4	A11	LGS[Common Biological:Phosphorylation on S]IR	R4	10	14	552.8976331588036	
+D4	A11	LGSIR	R4	10	14	447.10236684119644	
+D4	A11	LGS[Common Biological:Phosphorylation on S]LR	R4	30	34		
+D4	A11	LGSLR	R4	30	34	455.70603563129885	
+D4	A11	LGS[Common Biological:Phosphorylation on S]NR	R5	10	14	750.6861735290477	
+D4	A11	LGSNR	R5	10	14	249.31382647095234	
+D4	A11	LGS[Common Biological:Phosphorylation on S]QR	R5	30	34	700.1701283146516	
+D4	A11	LGSQR	R5	30	34	299.82987168534834	
+D4	A11	LGS[Common Biological:Phosphorylation on S]TR	R6	10	14	220.41789882796857	
+D4	A11	LGSTR	R6	10	14	779.5821011720315	
+D4	A11	LGS[Common Biological:Phosphorylation on S]VR	R6	30	34	342.0279900776115	
+D4	A11	LGSVR	R6	30	34	657.9720099223885	
+D4	A11	LGS[Common Biological:Phosphorylation on S]WR	R7	10	14		
+D4	A11	LGSWR	R7	10	14	634.0183338871713	
+D4	A12	LGS[Common Biological:Phosphorylation on S]AR	R1	10	14	176.0470939844206	
+D4	A12	LGSAR	R1	10	14	823.9529060155795	
+D4	A12	LGS[Common Biological:Phosphorylation on S]DR	R1	30	34	259.26771758049125	
+D4	A12	LGSDR	R1	30	34	740.7322824195087	
+D4	A12	LGS[Common Biological:Phosphorylation on S]ER	R2	10	14	322.99315056386666	
+D4	A12	LGSER	R2	10	14	677.0068494361333	
+D4	A12	LGS[Common Biological:Phosphorylation on S]FR	R2	30	34	475.6908332456466	
+D4	A12	LGSFR	R2	30	34	524.3091667543533	
+D4	A12	LGS[Common Biological:Phosphorylation on S]GR	R3	10	14		
+D4	A12	LGSGR	R3	10	14	500.52494150095526	
+D4	A12	LGS[Common Biological:Phosphorylation on S]HR	R3	30	34	602.3106540232749	
+D4	A12	LGSHR	R3	30	34	397.6893459767251	
+D4	A12	LGS[Common Biological:Phosphorylation on S]IR	R4	10	14		
+D4	A12	LGSIR	R4	10	14		
+D4	A12	LGS[Common Biological:Phosphorylation on S]LR	R4	30	34	735.8445683684926	
+D4	A12	LGSLR	R4	30	34	264.15543163150744	
+D4	A12	LGS[Common Biological:Phosphorylation on S]NR	R5	10	14	766.1160733597425	
+D4	A12	LGSNR	R5	10	14	233.88392664025747	
+D4	A12	LGS[Common Biological:Phosphorylation on S]QR	R5	30	34	785.5944083619307	
+D4	A12	LGS[Common Biological:Phosphorylation on S]TR	R6	10	14	267.97312844570735	
+D4	A12	LGSTR	R6	10	14	732.0268715542926	
+D4	A12	LGS[Common Biological:Phosphorylation on S]VR	R6	30	34	358.97690497375777	
+D4	A12	LGSVR	R6	30	34	641.0230950262422	
+D4	A12	LGS[Common Biological:Phosphorylation on S]WR	R7	10	14		
+D4	A12	LGSWR	R7	10	14	642.5671892905134	
+D5	U1	LLR[Common Biological:Citrullination on R]GEK	T1	21	26	687.0195615859793	
+D5	U1	LLRGEK	T1	21	26	312.9804384140207	
+D5	U1	GVK[Common Biological:Trimethylation on K]TS[Common Biological:Phosphorylation on S]LR	T3	21	27	274.9413276883129	
+D5	U1	GVK[Common Biological:Trimethylation on K]TSLR	T3	21	27	403.93188484423405	
+D5	U1	GVKTS[Common Biological:Phosphorylation on S]LR	T3	21	27	130.0552498944732	
+D5	U1	GVKTSLR	T3	21	27	191.0715375729798	
+D5	U1	GAP[Common Biological:Hydroxylation on P]GAK	T4	21	26	549.7954372315645	
+D5	U1	GAPGAK	T4	21	26	450.20456276843544	
+D5	U1	GEP[Common Biological:Hydroxylation on P]AAK	T5	21	26	624.9703596229527	
+D5	U1	GEPAAK	T5	21	26	375.0296403770472	
+D5	U1	AVK[Common Biological:Trimethylation on K]TPR	T2	21	26	479.97559065929414	
+D5	U1	AVKTPR	T2	21	26	520.0244093407058	
+D5	U1	SSR[UniProt:Citrulline on R]AVK	T6	21	26	673.0294878003325	
+D5	U1	SSRAVK	T6	21	26	326.97051219966755	
+D5	U2	LLR[Common Biological:Citrullination on R]GEK	T1	21	26	445.27406689956507	
+D5	U2	LLRGEK	T1	21	26	554.725933100435	
+D5	U2	GVK[Common Biological:Trimethylation on K]TS[Common Biological:Phosphorylation on S]LR	T3	21	27	143.9186466337179	
+D5	U2	GVK[Common Biological:Trimethylation on K]TSLR	T3	21	27	289.10260745083065	
+D5	U2	GVKTS[Common Biological:Phosphorylation on S]LR	T3	21	27	188.44066662441932	
+D5	U2	GVKTSLR	T3	21	27	378.5380792910321	
+D5	U2	GAP[Common Biological:Hydroxylation on P]GAK	T4	21	26	400.94401470895116	
+D5	U2	GAPGAK	T4	21	26	599.0559852910488	
+D5	U2	GEP[Common Biological:Hydroxylation on P]AAK	T5	21	26	489.89067632467055	
+D5	U2	GEPAAK	T5	21	26	510.10932367532945	
+D5	U2	AVK[Common Biological:Trimethylation on K]TPR	T2	21	26	414.265909844202	
+D5	U2	AVKTPR	T2	21	26	585.7340901557981	
+D5	U2	SSR[UniProt:Citrulline on R]AVK	T6	21	26	457.0763592641225	
+D5	U2	SSRAVK	T6	21	26	542.9236407358775	
+D5	U3	LLR[Common Biological:Citrullination on R]GEK	T1	21	26	343.584363683399	
+D5	U3	LLRGEK	T1	21	26	656.4156363166011	
+D5	U3	GVK[Common Biological:Trimethylation on K]TS[Common Biological:Phosphorylation on S]LR	T3	21	27	144.12885521031095	
+D5	U3	GVK[Common Biological:Trimethylation on K]TSLR	T3	21	27	231.1132340022082	
+D5	U3	GVKTS[Common Biological:Phosphorylation on S]LR	T3	21	27	239.9667975795424	
+D5	U3	GVKTSLR	T3	21	27	384.7911132079384	
+D5	U3	GAP[Common Biological:Hydroxylation on P]GAK	T4	21	26	349.1498817220097	
+D5	U3	GAPGAK	T4	21	26	650.8501182779903	
+D5	U3	GEP[Common Biological:Hydroxylation on P]AAK	T5	21	26	339.09695010590224	
+D5	U3	GEPAAK	T5	21	26	660.9030498940978	
+D5	U3	AVK[Common Biological:Trimethylation on K]TPR	T2	21	26	282.0202366830875	
+D5	U3	AVKTPR	T2	21	26	717.9797633169125	
+D5	U3	SSR[UniProt:Citrulline on R]AVK	T6	21	26	358.4340425480316	
+D5	U3	SSRAVK	T6	21	26	641.5659574519684	
+D5	U4	LLR[Common Biological:Citrullination on R]GEK	T1	21	26	310.7130756651578	
+D5	U4	LLRGEK	T1	21	26	689.2869243348422	
+D5	U4	GVK[Common Biological:Trimethylation on K]TS[Common Biological:Phosphorylation on S]LR	T3	21	27	91.00861522690946	
+D5	U4	GVK[Common Biological:Trimethylation on K]TSLR	T3	21	27	243.716417373071	
+D5	U4	GVKTS[Common Biological:Phosphorylation on S]LR	T3	21	27	180.8820602926327	
+D5	U4	GVKTSLR	T3	21	27	484.39290710738686	
+D5	U4	GAP[Common Biological:Hydroxylation on P]GAK	T4	21	26	332.9842152227574	
+D5	U4	GAPGAK	T4	21	26	667.0157847772425	
+D5	U4	GEP[Common Biological:Hydroxylation on P]AAK	T5	21	26	332.98911248938606	
+D5	U4	GEPAAK	T5	21	26	667.010887510614	
+D5	U4	AVK[Common Biological:Trimethylation on K]TPR	T2	21	26	346.4497893566498	
+D5	U4	AVKTPR	T2	21	26	653.5502106433502	
+D5	U4	SSR[UniProt:Citrulline on R]AVK	T6	21	26	325.6923464013693	
+D5	U4	SSRAVK	T6	21	26	674.3076535986306	
+D5	U5	LLR[Common Biological:Citrullination on R]GEK	T1	21	26	331.49030290380597	
+D5	U5	LLRGEK	T1	21	26	668.509697096194	
+D5	U5	GVK[Common Biological:Trimethylation on K]TS[Common Biological:Phosphorylation on S]LR	T3	21	27	184.89642531408984	
+D5	U5	GVK[Common Biological:Trimethylation on K]TSLR	T3	21	27	141.47351961150238	
+D5	U5	GVKTS[Common Biological:Phosphorylation on S]LR	T3	21	27	381.62763178388724	
+D5	U5	GVKTSLR	T3	21	27	292.00242329052054	
+D5	U5	GAP[Common Biological:Hydroxylation on P]GAK	T4	21	26	320.8997295102569	
+D5	U5	GAPGAK	T4	21	26	679.1002704897431	
+D5	U5	GEP[Common Biological:Hydroxylation on P]AAK	T5	21	26	324.243787920216	
+D5	U5	GEPAAK	T5	21	26	675.756212079784	
+D5	U5	AVK[Common Biological:Trimethylation on K]TPR	T2	21	26	335.29565913383647	
+D5	U5	AVKTPR	T2	21	26	664.7043408661635	
+D5	U5	SSR[UniProt:Citrulline on R]AVK	T6	21	26	323.0021327608275	
+D5	U5	SSRAVK	T6	21	26	676.9978672391726	
+D5	U6	LLR[Common Biological:Citrullination on R]GEK	T1	21	26	435.4951609673422	
+D5	U6	LLRGEK	T1	21	26	564.5048390326579	
+D5	U6	GVK[Common Biological:Trimethylation on K]TS[Common Biological:Phosphorylation on S]LR	T3	21	27	152.8495601852131	
+D5	U6	GVK[Common Biological:Trimethylation on K]TSLR	T3	21	27	286.13328742200787	
+D5	U6	GVKTS[Common Biological:Phosphorylation on S]LR	T3	21	27	195.3407188162456	
+D5	U6	GVKTSLR	T3	21	27	365.67643357653344	
+D5	U6	GAP[Common Biological:Hydroxylation on P]GAK	T4	21	26	384.7920075919442	
+D5	U6	GAPGAK	T4	21	26	615.2079924080558	
+D5	U6	GEP[Common Biological:Hydroxylation on P]AAK	T5	21	26	410.3759369162731	
+D5	U6	GEPAAK	T5	21	26	589.6240630837269	
+D5	U6	AVK[Common Biological:Trimethylation on K]TPR	T2	21	26	402.4336852843099	
+D5	U6	AVKTPR	T2	21	26	597.56631471569	
+D5	U6	SSR[UniProt:Citrulline on R]AVK	T6	21	26	450.68300077723484	
+D5	U6	SSRAVK	T6	21	26	549.3169992227652	
+D5	U7	LLR[Common Biological:Citrullination on R]GEK	T1	21	26	241.64461139200472	
+D5	U7	LLRGEK	T1	21	26	758.3553886079952	
+D5	U7	GVK[Common Biological:Trimethylation on K]TS[Common Biological:Phosphorylation on S]LR	T3	21	27	113.14518058698455	
+D5	U7	GVK[Common Biological:Trimethylation on K]TSLR	T3	21	27	139.2848638081335	
+D5	U7	GVKTS[Common Biological:Phosphorylation on S]LR	T3	21	27	335.0787257951067	
+D5	U7	GVKTSLR	T3	21	27	412.4912298097752	
+D5	U7	GAP[Common Biological:Hydroxylation on P]GAK	T4	21	26	264.2249149802257	
+D5	U7	GAPGAK	T4	21	26	735.7750850197743	
+D5	U7	GEP[Common Biological:Hydroxylation on P]AAK	T5	21	26	283.98041193558856	
+D5	U7	GEPAAK	T5	21	26	716.0195880644114	
+D5	U7	AVK[Common Biological:Trimethylation on K]TPR	T2	21	26	431.5513620765653	
+D5	U7	AVKTPR	T2	21	26	568.4486379234347	
+D5	U7	SSR[UniProt:Citrulline on R]AVK	T6	21	26	277.62884803937226	
+D5	U7	SSRAVK	T6	21	26	722.3711519606277	
+D5	U8	LLR[Common Biological:Citrullination on R]GEK	T1	21	26	461.4234586881583	
+D5	U8	LLRGEK	T1	21	26	538.5765413118418	
+D5	U8	GVK[Common Biological:Trimethylation on K]TS[Common Biological:Phosphorylation on S]LR	T3	21	27	261.8736995765707	
+D5	U8	GVK[Common Biological:Trimethylation on K]TSLR	T3	21	27	228.8225869921717	
+D5	U8	GVKTS[Common Biological:Phosphorylation on S]LR	T3	21	27	271.8040696353315	
+D5	U8	GVKTSLR	T3	21	27	237.4996437959262	
+D5	U8	GAP[Common Biological:Hydroxylation on P]GAK	T4	21	26	433.33074975913894	
+D5	U8	GAPGAK	T4	21	26	566.6692502408611	
+D5	U8	GEP[Common Biological:Hydroxylation on P]AAK	T5	21	26	431.03657312739483	
+D5	U8	GEPAAK	T5	21	26	568.9634268726052	
+D5	U8	AVK[Common Biological:Trimethylation on K]TPR	T2	21	26	366.2249846459483	
+D5	U8	AVKTPR	T2	21	26	633.7750153540517	
+D5	U8	SSR[UniProt:Citrulline on R]AVK	T6	21	26	492.21207438605467	
+D5	U8	SSRAVK	T6	21	26	507.7879256139453	
+D5	U9	LLR[Common Biological:Citrullination on R]GEK	T1	21	26	573.0094502437903	
+D5	U9	LLRGEK	T1	21	26	426.99054975620965	
+D5	U9	GVK[Common Biological:Trimethylation on K]TS[Common Biological:Phosphorylation on S]LR	T3	21	27	326.206272219671	
+D5	U9	GVK[Common Biological:Trimethylation on K]TSLR	T3	21	27	260.19782031403116	
+D5	U9	GVKTS[Common Biological:Phosphorylation on S]LR	T3	21	27	230.07612139429082	
+D5	U9	GVKTSLR	T3	21	27	183.519786072007	
+D5	U9	GAP[Common Biological:Hydroxylation on P]GAK	T4	21	26	573.8856870559443	
+D5	U9	GAPGAK	T4	21	26	426.11431294405565	
+D5	U9	GEP[Common Biological:Hydroxylation on P]AAK	T5	21	26	552.7418663155947	
+D5	U9	GEPAAK	T5	21	26	447.25813368440527	
+D5	U9	AVK[Common Biological:Trimethylation on K]TPR	T2	21	26	473.8745468779814	
+D5	U9	AVKTPR	T2	21	26	526.1254531220185	
+D5	U9	SSR[UniProt:Citrulline on R]AVK	T6	21	26	544.9568876274661	
+D5	U9	SSRAVK	T6	21	26	455.0431123725339	
+D5	U10	LLR[Common Biological:Citrullination on R]GEK	T1	21	26	553.2932278948339	
+D5	U10	LLRGEK	T1	21	26	446.70677210516607	
+D5	U10	GVK[Common Biological:Trimethylation on K]TS[Common Biological:Phosphorylation on S]LR	T3	21	27	197.9336354141295	
+D5	U10	GVK[Common Biological:Trimethylation on K]TSLR	T3	21	27	368.03988538446674	
+D5	U10	GVKTS[Common Biological:Phosphorylation on S]LR	T3	21	27	151.78879530107864	
+D5	U10	GVKTSLR	T3	21	27	282.23768390032507	
+D5	U10	GAP[Common Biological:Hydroxylation on P]GAK	T4	21	26	561.0812277119053	
+D5	U10	GAPGAK	T4	21	26	438.9187722880947	
+D5	U10	GEP[Common Biological:Hydroxylation on P]AAK	T5	21	26	563.5322958293987	
+D5	U10	GEPAAK	T5	21	26	436.46770417060134	
+D5	U10	AVK[Common Biological:Trimethylation on K]TPR	T2	21	26	466.2710757070552	
+D5	U10	AVKTPR	T2	21	26	533.7289242929448	
+D5	U10	SSR[UniProt:Citrulline on R]AVK	T6	21	26	529.1344873044335	
+D5	U10	SSRAVK	T6	21	26	470.8655126955665	
+D5	U11	LLR[Common Biological:Citrullination on R]GEK	T1	21	26	661.038400959707	
+D5	U11	LLRGEK	T1	21	26	338.961599040293	
+D5	U11	GVK[Common Biological:Trimethylation on K]TS[Common Biological:Phosphorylation on S]LR	T3	21	27	261.1470731520296	
+D5	U11	GVK[Common Biological:Trimethylation on K]TSLR	T3	21	27	374.9123301445581	
+D5	U11	GVKTS[Common Biological:Phosphorylation on S]LR	T3	21	27	149.42318459205646	
+D5	U11	GVKTSLR	T3	21	27	214.5174121113558	
+D5	U11	GAP[Common Biological:Hydroxylation on P]GAK	T4	21	26	566.1243106546459	
+D5	U11	GAPGAK	T4	21	26	433.87568934535415	
+D5	U11	GEP[Common Biological:Hydroxylation on P]AAK	T5	21	26	662.1085017510264	
+D5	U11	GEPAAK	T5	21	26	337.89149824897356	
+D5	U11	AVK[Common Biological:Trimethylation on K]TPR	T2	21	26	517.6940218860722	
+D5	U11	AVKTPR	T2	21	26	482.30597811392784	
+D5	U11	SSR[UniProt:Citrulline on R]AVK	T6	21	26	662.9996880483812	
+D5	U11	SSRAVK	T6	21	26	337.0003119516187	
+D5	U12	LLR[Common Biological:Citrullination on R]GEK	T1	21	26	499.03349751794406	
+D5	U12	LLRGEK	T1	21	26	500.966502482056	
+D5	U12	GVK[Common Biological:Trimethylation on K]TS[Common Biological:Phosphorylation on S]LR	T3	21	27	151.80039992585924	
+D5	U12	GVK[Common Biological:Trimethylation on K]TSLR	T3	21	27	341.9189337608759	
+D5	U12	GVKTS[Common Biological:Phosphorylation on S]LR	T3	21	27	155.6625442378315	
+D5	U12	GVKTSLR	T3	21	27	350.6181220754334	
+D5	U12	GAP[Common Biological:Hydroxylation on P]GAK	T4	21	26	455.45544387095396	
+D5	U12	GAPGAK	T4	21	26	544.5445561290461	
+D5	U12	GEP[Common Biological:Hydroxylation on P]AAK	T5	21	26	501.1641202616338	
+D5	U12	GEPAAK	T5	21	26	498.8358797383662	
+D5	U12	AVK[Common Biological:Trimethylation on K]TPR	T2	21	26	575.369996938561	
+D5	U12	AVKTPR	T2	21	26	424.63000306143897	
+D5	U12	SSR[UniProt:Citrulline on R]AVK	T6	21	26	497.57434390372333	
+D5	U12	SSRAVK	T6	21	26	502.42565609627667	
+D6	V1	LLR[UniProt:Citrulline on R]GEK	T1	21	26	231.08234688690044	
+D6	V1	LLRGEK	T1	21	26	768.9176531130996	
+D6	V1	GVK[Common Biological:Trimethylation on K]TS[Common Biological:Phosphorylation on S]LR	T3	21	27	98.7874939830573	
+D6	V1	GVK[Common Biological:Trimethylation on K]TSLR	T3	21	27	143.43052757284792	
+D6	V1	GVKTS[Common Biological:Phosphorylation on S]LR	T3	21	27	309.0578568644502	
+D6	V1	GVKTSLR	T3	21	27	448.7241215796446	
+D6	V1	GAP[Common Biological:Hydroxylation on P]GAK	T4	21	26	235.82164365138007	
+D6	V1	GAPGAK	T4	21	26	764.17835634862	
+D6	V1	GEP[Common Biological:Hydroxylation on P]AAK	T5	21	26	265.52165247989893	
+D6	V1	GEPAAK	T5	21	26	734.4783475201011	
+D6	V2	LLR[UniProt:Citrulline on R]GEK	T1	21	26	647.2752004267066	
+D6	V2	LLRGEK	T1	21	26	352.7247995732934	
+D6	V2	GVK[Common Biological:Trimethylation on K]TS[Common Biological:Phosphorylation on S]LR	T3	21	27	280.3818780638405	
+D6	V2	GVK[Common Biological:Trimethylation on K]TSLR	T3	21	27	370.1274112159768	
+D6	V2	GVKTS[Common Biological:Phosphorylation on S]LR	T3	21	27	150.63714454574125	
+D6	V2	GVKTSLR	T3	21	27	198.85356617444154	
+D6	V2	GAP[Common Biological:Hydroxylation on P]GAK	T4	21	26	661.798079084511	
+D6	V2	GAPGAK	T4	21	26	338.20192091548904	
+D6	V2	GEP[Common Biological:Hydroxylation on P]AAK	T5	21	26	633.7865028804105	
+D6	V2	GEPAAK	T5	21	26	366.2134971195895	
+D6	V3	LLR[UniProt:Citrulline on R]GEK	T1	21	26	583.9869150700919	
+D6	V3	LLRGEK	T1	21	26	416.0130849299082	
+D6	V3	GVK[Common Biological:Trimethylation on K]TS[Common Biological:Phosphorylation on S]LR	T3	21	27	315.2550032902595	
+D6	V3	GVK[Common Biological:Trimethylation on K]TSLR	T3	21	27	236.73832322749075	
+D6	V3	GVKTS[Common Biological:Phosphorylation on S]LR	T3	21	27	255.86603775392413	
+D6	V3	GVKTSLR	T3	21	27	192.14063572832563	
+D6	V3	GAP[Common Biological:Hydroxylation on P]GAK	T4	21	26	592.1327167619639	
+D6	V3	GAPGAK	T4	21	26	407.8672832380361	
+D6	V3	GEP[Common Biological:Hydroxylation on P]AAK	T5	21	26	584.9652474559681	
+D6	V3	GEPAAK	T5	21	26	415.0347525440319	
+D6	V4	LLR[UniProt:Citrulline on R]GEK	T1	21	26	563.8983207935926	
+D6	V4	LLRGEK	T1	21	26	436.1016792064074	
+D6	V4	GVK[Common Biological:Trimethylation on K]TS[Common Biological:Phosphorylation on S]LR	T3	21	27	377.56220603026264	
+D6	V4	GVK[Common Biological:Trimethylation on K]TSLR	T3	21	27	211.598615435122	
+D6	V4	GVKTS[Common Biological:Phosphorylation on S]LR	T3	21	27	263.28523710279336	
+D6	V4	GVKTSLR	T3	21	27	147.553941431822	
+D6	V4	GAP[Common Biological:Hydroxylation on P]GAK	T4	21	26	582.0616208399001	
+D6	V4	GAPGAK	T4	21	26	417.9383791600999	
+D6	V4	GEP[Common Biological:Hydroxylation on P]AAK	T5	21	26	526.2989281449928	
+D6	V4	GEPAAK	T5	21	26	473.7010718550072	
+D6	V5	LLR[UniProt:Citrulline on R]GEK	T1	21	26	310.2911412531003	
+D6	V5	LLRGEK	T1	21	26	689.7088587468996	
+D6	V5	GVK[Common Biological:Trimethylation on K]TS[Common Biological:Phosphorylation on S]LR	T3	21	27	104.08192689004679	
+D6	V5	GVK[Common Biological:Trimethylation on K]TSLR	T3	21	27	196.72798446943185	
+D6	V5	GVKTS[Common Biological:Phosphorylation on S]LR	T3	21	27	241.92371640694267	
+D6	V5	GVKTSLR	T3	21	27	457.2663722335787	
+D6	V5	GAP[Common Biological:Hydroxylation on P]GAK	T4	21	26	276.76341954002316	
+D6	V5	GAPGAK	T4	21	26	723.2365804599768	
+D6	V5	GEP[Common Biological:Hydroxylation on P]AAK	T5	21	26	313.06718192671764	
+D6	V5	GEPAAK	T5	21	26	686.9328180732823	
+D6	V6	LLR[UniProt:Citrulline on R]GEK	T1	21	26	581.2079225928559	
+D6	V6	LLRGEK	T1	21	26	418.79207740714406	
+D6	V6	GVK[Common Biological:Trimethylation on K]TS[Common Biological:Phosphorylation on S]LR	T3	21	27	279.57986476856394	
+D6	V6	GVK[Common Biological:Trimethylation on K]TSLR	T3	21	27	313.45237514120055	
+D6	V6	GVKTS[Common Biological:Phosphorylation on S]LR	T3	21	27	191.8613924742205	
+D6	V6	GVKTSLR	T3	21	27	215.10636761601504	
+D6	V6	GAP[Common Biological:Hydroxylation on P]GAK	T4	21	26	490.1375642698899	
+D6	V6	GAPGAK	T4	21	26	509.8624357301101	
+D6	V6	GEP[Common Biological:Hydroxylation on P]AAK	T5	21	26	561.8558716899045	
+D6	V6	GEPAAK	T5	21	26	438.14412831009554	
+D6	V7	LLR[UniProt:Citrulline on R]GEK	T1	21	26	387.7649509407417	
+D6	V7	LLRGEK	T1	21	26	612.2350490592582	
+D6	V7	GVK[Common Biological:Trimethylation on K]TS[Common Biological:Phosphorylation on S]LR	T3	21	27	133.8634685663561	
+D6	V7	GVK[Common Biological:Trimethylation on K]TSLR	T3	21	27	227.32191628328232	
+D6	V7	GVKTS[Common Biological:Phosphorylation on S]LR	T3	21	27	236.75913739009334	
+D6	V7	GVKTSLR	T3	21	27	402.05547776026816	
+D6	V7	GAP[Common Biological:Hydroxylation on P]GAK	T4	21	26	353.46424062897654	
+D6	V7	GAPGAK	T4	21	26	646.5357593710235	
+D6	V7	GEP[Common Biological:Hydroxylation on P]AAK	T5	21	26	377.99212042148787	
+D6	V7	GEPAAK	T5	21	26	622.0078795785121	
+D6	V8	LLR[UniProt:Citrulline on R]GEK	T1	21	26	382.27362550435294	
+D6	V8	LLRGEK	T1	21	26	617.7263744956471	
+D6	V8	GVK[Common Biological:Trimethylation on K]TS[Common Biological:Phosphorylation on S]LR	T3	21	27	186.1881170048596	
+D6	V8	GVK[Common Biological:Trimethylation on K]TSLR	T3	21	27	201.18407309871424	
+D6	V8	GVKTS[Common Biological:Phosphorylation on S]LR	T3	21	27	294.45587799921503	
+D6	V8	GVKTSLR	T3	21	27	318.1719318972111	
+D6	V8	GAP[Common Biological:Hydroxylation on P]GAK	T4	21	26	437.8571293958729	
+D6	V8	GAPGAK	T4	21	26	562.1428706041272	
+D6	V8	GEP[Common Biological:Hydroxylation on P]AAK	T5	21	26	408.76418790256804	
+D6	V8	GEPAAK	T5	21	26	591.2358120974319	
+D6	V9	LLR[UniProt:Citrulline on R]GEK	T1	21	26	354.77711925272695	
+D6	V9	LLRGEK	T1	21	26	645.222880747273	
+D6	V9	GVK[Common Biological:Trimethylation on K]TS[Common Biological:Phosphorylation on S]LR	T3	21	27	145.03186551377996	
+D6	V9	GVK[Common Biological:Trimethylation on K]TSLR	T3	21	27	197.25237796665476	
+D6	V9	GVKTS[Common Biological:Phosphorylation on S]LR	T3	21	27	278.68575595502745	
+D6	V9	GVKTSLR	T3	21	27	379.03000056453783	
+D6	V9	GAP[Common Biological:Hydroxylation on P]GAK	T4	21	26	423.4008231774908	
+D6	V9	GAPGAK	T4	21	26	576.5991768225092	
+D6	V9	GEP[Common Biological:Hydroxylation on P]AAK	T5	21	26	376.31067691897533	
+D6	V9	GEPAAK	T5	21	26	623.6893230810247	
+D6	V10	LLR[UniProt:Citrulline on R]GEK	T1	21	26	438.50466564228043	
+D6	V10	LLRGEK	T1	21	26	561.4953343577196	
+D6	V10	GVK[Common Biological:Trimethylation on K]TS[Common Biological:Phosphorylation on S]LR	T3	21	27	187.33408145164867	
+D6	V10	GVK[Common Biological:Trimethylation on K]TSLR	T3	21	27	268.1838713935587	
+D6	V10	GVKTS[Common Biological:Phosphorylation on S]LR	T3	21	27	223.92101899289503	
+D6	V10	GVKTSLR	T3	21	27	320.56102816189764	
+D6	V10	GAP[Common Biological:Hydroxylation on P]GAK	T4	21	26	427.87362710939425	
+D6	V10	GAPGAK	T4	21	26	572.1263728906057	
+D6	V10	GEP[Common Biological:Hydroxylation on P]AAK	T5	21	26	471.33264378473757	
+D6	V10	GEPAAK	T5	21	26	528.6673562152624	
+D6	V11	LLR[UniProt:Citrulline on R]GEK	T1	21	26	473.40619210079603	
+D6	V11	LLRGEK	T1	21	26	526.593807899204	
+D6	V11	GVK[Common Biological:Trimethylation on K]TS[Common Biological:Phosphorylation on S]LR	T3	21	27	228.63374067264007	
+D6	V11	GVK[Common Biological:Trimethylation on K]TSLR	T3	21	27	249.5299711369894	
+D6	V11	GVKTS[Common Biological:Phosphorylation on S]LR	T3	21	27	249.5157613198191	
+D6	V11	GVKTSLR	T3	21	27	272.32052687055153	
+D6	V11	GAP[Common Biological:Hydroxylation on P]GAK	T4	21	26	462.2536525652994	
+D6	V11	GAPGAK	T4	21	26	537.7463474347006	
+D6	V11	GEP[Common Biological:Hydroxylation on P]AAK	T5	21	26	493.0175861776888	
+D6	V11	GEPAAK	T5	21	26	506.9824138223111	
+D6	V12	LLR[UniProt:Citrulline on R]GEK	T1	21	26	655.3554090346934	
+D6	V12	LLRGEK	T1	21	26	344.64459096530663	
+D6	V12	GVK[Common Biological:Trimethylation on K]TS[Common Biological:Phosphorylation on S]LR	T3	21	27	404.5636267847428	
+D6	V12	GVK[Common Biological:Trimethylation on K]TSLR	T3	21	27	251.21041413394934	
+D6	V12	GVKTS[Common Biological:Phosphorylation on S]LR	T3	21	27	212.3617187473529	
+D6	V12	GVKTSLR	T3	21	27	131.864240333955	
+D6	V12	GAP[Common Biological:Hydroxylation on P]GAK	T4	21	26	585.7321208742131	
+D6	V12	GAPGAK	T4	21	26	414.26787912578686	
+D6	V12	GEP[Common Biological:Hydroxylation on P]AAK	T5	21	26	602.8969057034221	
+D6	V12	GEPAAK	T5	21	26	397.10309429657786	

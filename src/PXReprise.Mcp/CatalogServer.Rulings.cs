@@ -67,6 +67,18 @@ public sealed partial class CatalogServer
     private bool HoldsSmallPValues => _holdsSmallPValues ??= Box.HasTable(CatalogBuilder.DifferentialResultsTable)
         && Box.Dicts($"SELECT 1 AS found FROM {CatalogBuilder.DifferentialResultsTable} WHERE {SmallPValues} LIMIT 1").Count > 0;
 
+    internal const string DoubtfulPairsMean =
+        "Many pairs in `ptm_pairs` hold a modification of a kind that is often a wrong identification (the flag `doubtful_modification`; "
+        + "`max_share_right` says how many of that kind can be right, at most). They are kept so that they can be seen. Lead with the pairs that have "
+        + "no such flag (`max_share_right IS NULL`), give the count of all pairs second, and say so when a pair you quote has it. The share belongs to the "
+        + "kind of modification, not to one pair. Rows whose `definition_id` is `ptmQtl:DEF-PTM-PAIR v3` or earlier were never checked for it.";
+
+    private bool? _holdsLabelledPairs;
+
+    /// <summary>Whether this catalog serves any pair, in a table that can carry the label (schema 0.0.19 on).</summary>
+    private bool HoldsLabelledPairs => _holdsLabelledPairs ??= Box.HasTable("ptm_pairs") && ColumnTypes("ptm_pairs").ContainsKey("max_share_right")
+        && Box.Dicts("SELECT 1 AS found FROM ptm_pairs LIMIT 1").Count > 0;
+
     private bool? _holdsQuantificationMethods;
 
     /// <summary>Whether this catalog serves any search's <c>QuantificationMethods.md</c>: a catalog of format 19 or later, with a row.
@@ -80,6 +92,7 @@ public sealed partial class CatalogServer
     {
         var read = (touched ?? []).Select(t => (string)t["table"]!).ToHashSet(StringComparer.Ordinal);
         if (read.Contains(CatalogBuilder.DifferentialResultsTable) && HoldsSmallPValues) output["p_values_too_small"] = SmallPValuesMean;
+        if (read.Contains("ptm_pairs") && HoldsLabelledPairs) output["doubtful_modifications"] = DoubtfulPairsMean;
         // How the quantities were made (DATAREPO-M1): named where they are read, as the rulings are (D19).
         if (read.Contains("quant_values") && HoldsQuantificationMethods) output[CatalogBuilder.QuantificationMethodsTable] = CatalogBuilder.QuantificationMethodsMean;
 

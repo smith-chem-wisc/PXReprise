@@ -481,6 +481,7 @@ public static partial class Tables
             new ColumnSpec("protein_accessions_b", ColumnType.String, IsList: true, Nullable: false),
             new ColumnSpec("same_protein", ColumnType.Boolean, IsList: false, Nullable: false),
             new ColumnSpec("flags", ColumnType.String, IsList: true, Nullable: true),
+            new ColumnSpec("max_share_right", ColumnType.Float64, IsList: false, Nullable: true),
             new ColumnSpec("class_pair", ColumnType.String, IsList: false, Nullable: false),
             new ColumnSpec("trait_id", ColumnType.String, IsList: false, Nullable: true),
             new ColumnSpec("stratum", ColumnType.String, IsList: false, Nullable: true),

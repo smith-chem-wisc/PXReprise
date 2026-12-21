@@ -175,6 +175,22 @@ public class ReaderAnswerTests
         });
     }
 
+    /// <summary>ptmQtl D99: two thirds of the pairs hold a doubtful modification, so an answer from them says to lead with the
+    /// others. A catalog that holds no pair says nothing.</summary>
+    [TestCase(true)]
+    [TestCase(false)]
+    public void AnAnswerFromPairsSaysToLeadWithThoseWithoutADoubtfulModification(bool holdsPairs)
+    {
+        using var server = new CatalogServer(Changed("pairs.duckdb", holdsPairs
+            ? "INSERT INTO ptm_pairs BY NAME SELECT 'A' AS result_type, 'PXD999999' AS scope, 0.14 AS max_share_right" : "DELETE FROM ptm_pairs"));
+        Assert.Multiple(() =>
+        {
+            Assert.That(server.Sql("SELECT count(*) FROM ptm_pairs").ContainsKey("doubtful_modifications"), Is.EqualTo(holdsPairs));
+            Assert.That(server.Describe("ptm_pairs").ContainsKey("doubtful_modifications"), Is.EqualTo(holdsPairs));
+            Assert.That(server.Sql("SELECT count(*) FROM runs").ContainsKey("doubtful_modifications"), Is.False);
+        });
+    }
+
     [TestCase("One raw file.", "One raw file.")]
     [TestCase("What this catalog is: one row. Cite `catalog_id`.", "What this catalog is: one row.")]
     [TestCase("Its rows. `x` names one.", "Its rows.")]
