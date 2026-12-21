@@ -444,6 +444,49 @@ public static class PtmQtlRules
         return residues.Contains('M') && residues.Contains('K') && residues.Contains('X');
     }
 
+    // ---------------------------------------------------------------- S1: forms on peptides that several proteins share
+
+    /// <summary>D101: places a peptide in each protein it is listed under, by the sequence windows of that protein's stored
+    /// sites, since a bundle stores the start of a shared peptide in one protein only. The peptide covers a window's residue
+    /// where the two agree over all they have in common.</summary>
+    /// <param name="forms">Each run's clear forms with an accession they are listed under, by MetaMorpheus full sequence.</param>
+    /// <param name="windows">The stored sites' windows (S5): the residue and 7 on each side.</param>
+    /// <param name="nterms">The protein N-terminal sites (S5), as the one-protein observations read them.</param>
+    /// <returns>One observation per form and protein, with no intensity: they are counted, never measured. A peptide that covers
+    /// none of a protein's sites, or fits it at two starts, gives none there.</returns>
+    public static List<PeptidoformObservation> LocateShared(IEnumerable<(string Run, string FullSequence, string Protein)> forms,
+        IReadOnlyDictionary<(string, int), string?> windows, IReadOnlySet<(string, int)> nterms)
+    {
+        var sitesOf = windows.Where(w => w.Value is { Length: 15 }).ToLookup(w => w.Key.Item1, w => (Position: w.Key.Item2, Window: w.Value!), StringComparer.Ordinal);
+        var bareOf = new Dictionary<string, string>(StringComparer.Ordinal);
+        var startOf = new Dictionary<(string, string), int?>();
+        var placed = new List<PeptidoformObservation>();
+        foreach (var (run, full, protein) in forms)
+        {
+            if (!bareOf.TryGetValue(full, out var bare)) bareOf[full] = bare = Parse(full).Base;
+            if (!startOf.TryGetValue((protein, bare), out var start))
+            {
+                var starts = sitesOf[protein].SelectMany(s => Places(bare, s.Window).Select(i => s.Position - i)).Distinct().Take(2).ToList();
+                startOf[(protein, bare)] = start = starts.Count == 1 ? starts[0] : null;
+            }
+            if (start is not int at) continue;
+            char? previous = at == 2 ? (nterms.Contains((protein, 2)) ? 'M' : 'X') : null;
+            placed.Add(new PeptidoformObservation(run, full, protein, at, at + bare.Length - 1, double.NaN, previous));
+        }
+        return placed;
+    }
+
+    /// <summary>The indices of a peptide's residues that can be a window's centre.</summary>
+    private static IEnumerable<int> Places(string peptide, string window)
+    {
+        for (var i = 0; i < peptide.Length; i++)
+        {
+            var fits = true;
+            for (var w = Math.Max(0, 7 - i); fits && w < window.Length && i + w - 7 < peptide.Length; w++) fits = peptide[i + w - 7] == window[w];
+            if (fits) yield return i;
+        }
+    }
+
     // ---------------------------------------------------------------- S9: doubtful modifications, kept and labelled
 
     /// <summary>S9 (ptmQtl D99): the kinds of modification that are often a wrong identification when the search itself

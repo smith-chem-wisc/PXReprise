@@ -348,6 +348,20 @@ public static class PtmQtlBundle
             windows[key] = windows.TryGetValue(key, out var known) && known != (string)r[2]! ? null : (string)r[2]!;
         }
 
+        // S1 (D101): the clear forms on peptides several proteins share, for the counts of cells with none of their own. Level 2D is
+        // ambiguous in the protein only. A form with several names is kept as S7 keeps it (D57).
+        var shared = PtmQtlRules.LocateShared(Query(con, $"""
+                SELECT i.run_id, p.engine_full_sequences, unnest(i.accessions)
+                FROM (SELECT DISTINCT run_id, peptidoform, protein_accessions AS accessions FROM {psms}
+                      WHERE target_decoy = 'target' AND {passes} AND ambiguity_level IN ('1', '2D') AND len(protein_accessions) > 1) i
+                JOIN {peptidoforms} p ON p.peptidoform = i.peptidoform
+                WHERE len(p.engine_full_sequences) > 0
+                """)
+            .Select(r => ((string)r[0]!, Names: ((System.Collections.IEnumerable)r[1]!).Cast<object?>().Select(n => (string)n!).ToList(), (string)r[2]!))
+            .Where(r => r.Names.Count == 1 || PtmQtlRules.SameModifications(r.Names) is not null)
+            .Select(r => (r.Item1, r.Names[0], r.Item3)), windows, nterms);
+        counts["shared-peptide observations (D101, site-trait counts only)"] = shared.Count;
+
         // S9: which proteins are histones.
         var genes = Query(con, $"SELECT protein_accession, any_value(gene) FROM {Table(bundle, "proteins")} WHERE gene IS NOT NULL GROUP BY 1")
             .ToDictionary(r => (string)r[0]!, r => (string)r[1]!, StringComparer.Ordinal);
@@ -486,6 +500,7 @@ public static class PtmQtlBundle
         {
             Windows = windows,
             Genes = genes,
+            SharedObservations = shared,
             IdentificationFilter = filter.ToString(),
             TargetPsms = targetPsms,
             SearchEngineVersion = engineVersion,
