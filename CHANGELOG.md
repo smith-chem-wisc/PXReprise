@@ -26,7 +26,8 @@ to 0.8.0.
 
 **Machine file:** new optional keys: `temp_dir`, and the search worker's `[worker] role` and `[workers] search_window`,
 `search_quiet_hours` and `search_assignment_hours` (below). Nothing to change: by default temporary files go to a `temp`
-folder under `work_root`, a worker probes, and no whole searches are assigned.
+folder under `work_root`, a worker probes, and no whole searches are assigned. One default moves: `[ptmqtl] site_traits` is
+now on wherever `[ptmqtl]` names a `catalog`; set it to `false` to keep it off.
 
 **Databases:** `label-free-dda@19` and `tmt-dda@9` need the agingPTM-v11 files in the machine's `database_dir` (UniProt
 2026_04; their record is `data/ptm-db/agingPTM-v11`). `label-free-dda-lowres@13` reads agingPTM-v3, as before.
@@ -205,6 +206,44 @@ place of the old at its publishes.
       them in order.
     - **Recorded:** `corrected_sdrf.condition_columns` and `condition_columns_from` (`search` or `corrected_sdrf`) say
       which.
+- **ptmQtl's site-trait fits are `ptmQtl:DEF-SITE-TRAIT v3`: runs seen in one form are kept, and the fit takes
+  covariates** (ptmQtl G64's second half, D37, D90; PXR-P30, PXR-P31).
+  - **One-form runs enter as counts.** `datarepo run ptmqtl.site_traits` read only runs with both forms quantified. It
+    now reads the cells as type A does (bounds), and mzLib fits a ceiling, a floor, a count-only cell or a covered zero
+    as "k of N covering peptidoforms carried the modification" (`BoundCellModel.Sampling`), with each sample's depth
+    (log2 target PSMs, as type A's) in its detection link. A sample with no depth, or with no trait value, is left out
+    of the fit, and counted.
+  - **Peptidoform counts on every cell.** Every stored cell now takes the engine's covering and modified peptidoform
+    counts for its run, not only count-only cells: a one-form cell enters as its count, and the detection link is fitted
+    on every cell's counts. Type A reads them only on count-only cells, so its rows do not change. A one-form cell the
+    engine does not see has no count, and is counted in `left_out`. So is a cell whose counts show another form, such as
+    a ceiling (modified only) the engine counted as 0 of N: those counts are not taken (ptmQtl G68).
+  - **Covariates.** Every column of `--input traits` past `dataset`, `run`, `replicate`, `trait_id` and `value` is a
+    categorical covariate named by its header (for example `sex`, `acquisition_batch`). The engine codes it as
+    indicators against the level that sorts first, and names each term `<column>=<level>`. Every run needs a value, and
+    a sample's runs must agree. A covariate with one level is not fitted. When the trait cannot be told apart from the
+    covariates, no site is fitted. Every site's row has the status `CovariateConfounded` and no value (aging's
+    `not_estimable:confounded`). Covariates that overlap one another and not the trait (each batch holds one sex) do not
+    stop the fit: the redundant term is left out and named, and the trait's fit is the same whichever it is (ptmQtl D98).
+    Which covariates to give is the consumer's rule (aging's DEF-AGE-EFFECT §3.3). Run depth is never one (§3.4).
+  - **A site must be seen modified in three spectra** (ptmQtl D96, below), as for type A.
+  - **One run per animal is fitted** (mzLib 1.0.602, #1629 and #1655). A site whose animals hold one run each used to be
+    refused (`TooFewGroups`). It is now fitted without the animal term, and its run-to-run variance is moderated by the
+    deposit's other sites. A call with fewer than three such sites gives them `NoScatterToBorrow`.
+  - **`site_trait_fits.tsv` gains four columns:** `covariates` (the terms fitted, in the order of `covariate_effects`),
+    `residual_variance_borrowed`, `counted_runs` and `replicate_term` (false when no animal holds two of the site's runs).
+    The run record's `engine_summary` gains `covariates`, `covariates_not_fitted`, `covariate_terms_redundant`,
+    `covariate_confounded` (which covariates, when the trait cannot be told apart from them) and `trait_depth`: the
+    trait's Spearman correlation with depth over the samples fitted, shown as evidence and never used as a filter.
+  - `trait_effects` keeps its columns. `definition_id` is `ptmQtl:DEF-SITE-TRAIT v3`, and so a new artefact id.
+  - **Tests.** ptmQtl's reference case v6 (`Fixtures/ptmqtl-reference-v6`) replaces v5. It adds D4, a deposit built for
+    the fit (12 animals, 4 of them injected twice, 13 sites with one-form runs of every kind, age and sex crossed), and
+    sex as a covariate of D1's and D4's fits. The pair rows of v5's deposits are unchanged.
+  - **Cost:** with bounds the fit costs far more than without. On ptmQtl's timings (64 cores) the median deposit takes
+    tens of seconds and their largest timed about 16 minutes per trait.
+- **The batch runs ptmQtl's per-site trait fit by default.** `[ptmqtl] site_traits` was off until the pin carried
+  DEF-SITE-TRAIT v3 (above). It now runs before each publish wherever `[ptmqtl]` names a `catalog` (the catalogs folder),
+  and `site_traits = false` turns it off. With no catalog named, the log says it was not run.
 - **A search with no per-file contaminant intensity share now records none, not 0** (dataRepo PXR-R97).
   - **Which searches:** every isobaric search, whose protein-group table has no label-free intensities, and a label-free
     search whose samples each span several files.
@@ -347,11 +386,11 @@ place of the old at its publishes.
     peptidoforms with one match are wrong, and 4 % of those with three or more (under the notch q-value).
   - The spectra are `ptm_stoichiometry.n_modified_psms`, summed over those runs. The sites left out are counted in the run
     record's `left_out`.
-  - Same-molecule pairs (type P) and site-trait fits (`DEF-SITE-TRAIT v2`) are unchanged.
+  - Site-trait fits leave out the same sites (`DEF-SITE-TRAIT v3`, above). Same-molecule pairs (type P) are unchanged.
   - **To adopt it, run `ptmqtl.site_pairs` again on every deposit it has run on, then `ptmqtl.pool_pairs`.** The batch's catch-up
     does not: it runs only deposits with no result recorded. Until then, `pool_pairs` refuses a pool that holds a v3 deposit,
     and a publish still goes on.
-  - **Tests.** ptmQtl's reference case v5 (`Fixtures/ptmqtl-reference-v5`, in place of v3) is reproduced row for row.
+  - **Tests.** ptmQtl's reference case, now v6 (above), is reproduced row for row.
 - **Library sets for a search worker: `worker libraries` and `worker release --library-set`**
   ([decision 0115](docs/decisions/0115-a-search-worker-reads-a-frozen-library.md)). `worker libraries` freezes this
   machine's spectral library chains into the share's `libraries\<time>\`: each chain's current version, a registry of only
