@@ -178,3 +178,10 @@ min_free_gb = 50
 # "1.1.15" = "D:/tools/MetaMorpheus-1.1.15/CMD.dll"
 # "1.1.16" = "D:/tools/MetaMorpheus-1.1.16/CMD.dll"
 # "1.1.17" = "D:/tools/MetaMorpheus-1.1.17/CMD.dll"
+
+# The spectral libraries the batch searches DIA deposits against, by organism and by the collision energy each was built at
+# (`pxreprise library dia`). Runs set to 25 take the library at 32, runs set to 27 to 30 the one at 35. Without a library that
+# fits, a DIA deposit waits as waiting_dia_library.
+#[dia_libraries.human]
+#32 = 'D:\pxreprise\dia\human.nce32.msl'
+#35 = 'D:\pxreprise\dia\human.nce35.msl'

@@ -9,10 +9,11 @@
 #  - The protein databases are label-free-dda/20's (agingPTM-v12), for the contaminant label and parsimony. They add no spectra.
 #  - AMOUNTS ARE PROVISIONAL: the DIA accuracy test of 2026-11-30 failed (known changes off by up to 1.2 log2, limit 0.2). Its
 #    identifications stand; its amounts wait for QuantProject's fragment rule.
-#  - PENDING: the batch does not route a DIA deposit to it yet. `pxreprise search` runs it by hand.
+#  - The batch searches a DIA deposit under it when the question names it and the machine file's [dia_libraries] holds a
+#    library that fits the runs' collision energy (decision 0151). No differential statistics follow, and the delivery says so.
 id = "dia"
 version = 2
-status = "pending"
+status = "available"
 description = "Label-free DIA, high-resolution HCD with MS2 read in the Orbitrap; MetaMorpheus 1.1.17's DIA library search against one spectral library each search is given, protein groups from the library's own protein names; UniProt 2026_04 canonical proteomes with agingPTM-v12 sites and the contaminant panel without UPS"
 
 [accepts]
