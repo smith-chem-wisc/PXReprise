@@ -44,7 +44,8 @@ public sealed record Machine(
     string? SpectralLibraryRemote = null,
     bool Differential = true,
     PtmQtlConfig? PtmQtl = null,
-    string TempDir = "")
+    string TempDir = "",
+    string? PrositWeights = null)
 {
     /// <summary>The environment variable that holds the shared bucket's name (2026-11-13).</summary>
     public const string BucketVariable = "PXR_S3_BUCKET";
@@ -87,6 +88,8 @@ public sealed record Machine(
         // The datarepo install used to ingest: the one of this engine's own release, never an editable development checkout
         // (aging D-rule). A batch's start refuses a datarepo from another release (D73, BatchRunner.SameRelease).
         string? datarepo = root.OptionalString("datarepo");
+        // Decision 0149: the spectrum model `library dia` predicts with. mzLib ships no weights; the verb checks their sha256.
+        string? prositWeights = root.OptionalString("prosit_weights");
         int attempts = checked((int)(root.OptionalInteger("fetch_attempts") ?? 8));
         int parallel = checked((int)(root.OptionalInteger("parallel_downloads") ?? 4));
         // A deposit whose downloads exhaust their attempts on unavailability is retried on a later pass, up to this many in all.
@@ -221,7 +224,7 @@ public sealed record Machine(
         if (passWait < 0) throw new ConfigException(file, "'pass_wait_minutes' must not be negative");
         if (searchTimeout <= 0) throw new ConfigException(file, "'search_timeout_h' must be positive");
         if (stall < 0) throw new ConfigException(file, "'search_stall_minutes' must not be negative (0 turns the stall check off)");
-        return new Machine(file, workRoot, dbDir, mm, settings, threads, dotnet, licence, libraries, minFree, datarepo, attempts, parallel, qcPython, passes, passWait, searchTimeout, stall, dotnetRoot, fetchStall, slots, catchUp, ascp, asperaKey, asperaAttempts, prideHttps, limits, probeMinutes, worker, workers, deleteCalibrated, deliverSplits, sdrfReadOnly, libraryRemote, differential, ptmqtl, tempDir);
+        return new Machine(file, workRoot, dbDir, mm, settings, threads, dotnet, licence, libraries, minFree, datarepo, attempts, parallel, qcPython, passes, passWait, searchTimeout, stall, dotnetRoot, fetchStall, slots, catchUp, ascp, asperaKey, asperaAttempts, prideHttps, limits, probeMinutes, worker, workers, deleteCalibrated, deliverSplits, sdrfReadOnly, libraryRemote, differential, ptmqtl, tempDir, prositWeights);
     }
 
     public string CmdFor(string release) =>

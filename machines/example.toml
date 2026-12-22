@@ -38,6 +38,10 @@ min_free_gb = 50
 # metamorpheus_settings_root = "D:/pxreprise/mm_settings"
 # spectral_library_root = "D:/pxreprise/spectral_libraries"
 
+# The weights `pxreprise library dia` predicts a DIA library's spectra with: Prosit2026MetaMorpheusPTM.dat, from
+# https://doi.org/10.5281/zenodo.25064622. Only that verb needs it.
+# prosit_weights = "D:/pxreprise/models/Prosit2026MetaMorpheusPTM.dat"
+
 # Download retries per file, and files downloaded at once. Defaults 8 and 4.
 # fetch_attempts = 8
 # parallel_downloads = 4
