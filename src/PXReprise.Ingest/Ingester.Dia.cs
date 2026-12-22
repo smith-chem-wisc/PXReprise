@@ -16,7 +16,7 @@ public static partial class Ingester
         bool Overwrite);
 
     /// <summary>The provenance's DIA build-record schemas this ingest reads <c>library.sha256</c> from (PXReprise 189, our 190).</summary>
-    internal static readonly IReadOnlyList<string> KnownLibraryRecordSchemas = ["pxreprise-dia-library-build/1", "pxreprise-dia-library-search/1"];
+    internal static readonly IReadOnlyList<string> KnownLibraryRecordSchemas = ["pxreprise-dia-library-build/1", "pxreprise-dia-library-build/2", "pxreprise-dia-library-search/1"];
 
     /// <summary>Ingests a DIA library search (MetaMorpheus 1.1.16's <c>DiaLibrarySearch</c>, schema 0.0.18, G158 (b)).</summary>
     /// <remarks>

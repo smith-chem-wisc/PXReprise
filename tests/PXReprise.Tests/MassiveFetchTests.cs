@@ -31,6 +31,8 @@ public class MassiveFetchTests
         public List<string> Downloaded { get; } = new();
         private int _calls;
 
+        public Task<MassiveDataset?> TryGetDatasetAsync(string accession, CancellationToken ct) => throw new InvalidOperationException("a fetch needs no record");
+
         public Task<IReadOnlyList<MassiveFile>> ListFilesAsync(string accession, CancellationToken ct) => Task.FromResult<IReadOnlyList<MassiveFile>>(listing);
 
         public Task<string> DownloadAsync(MassiveFile file, string dir, CancellationToken ct)
@@ -253,6 +255,8 @@ public class MassiveFetchTests
     private sealed class AskedFor(Action<string> asked, params MassiveFile[] listing) : IMassiveFiles
     {
         private readonly FakeMassive _inner = new(listing);
+        public Task<MassiveDataset?> TryGetDatasetAsync(string accession, CancellationToken ct) => throw new InvalidOperationException("a fetch needs no record");
+
         public Task<IReadOnlyList<MassiveFile>> ListFilesAsync(string accession, CancellationToken ct) { asked(accession); return _inner.ListFilesAsync(accession, ct); }
         public Task<string> DownloadAsync(MassiveFile file, string dir, CancellationToken ct) => _inner.DownloadAsync(file, dir, ct);
     }

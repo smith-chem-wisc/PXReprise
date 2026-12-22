@@ -94,4 +94,5 @@ Records marked *provisional* are good guesses, made fast on purpose. Each says w
 | [0136](0136-gptmd-tries-database-modifications-at-other-residues.md) | GPTMD also tries each database modification at the peptide's other residues (`label-free-dda@20`) | accepted | 2026-12-21 |
 | [0147](0147-a-ptm-database-site-needs-a-peptidoform-at-1-percent.md) | A PTM database site needs a peptidoform at 1% that carries it (`label-free-dda@20`, `tmt-dda@10`) | accepted | 2026-12-22 |
 | [0148](0148-dia-protein-groups-come-from-the-library.md) | DIA protein groups come from the library's own protein names (`dia@2`) | accepted | 2026-12-22 |
+| [0149](0149-dia-libraries-are-predicted-on-this-computer.md) | A DIA library is predicted on this computer, one permuted decoy per target | accepted | 2026-12-22 |
 | [0150](0150-the-batch-takes-deposits-massive-hosts.md) | The batch takes deposits MassIVE hosts | accepted | 2026-12-22 |

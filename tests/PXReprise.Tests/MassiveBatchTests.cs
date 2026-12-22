@@ -22,6 +22,7 @@ public class MassiveBatchTests
         public MassiveDataset? Record { get; set; } = Dataset();
         public List<MassiveFile> Listing { get; set; } = new() { F("raw/young_1.raw", 64), F("raw/old_1.raw", 65) };
         public Exception? Failure { get; set; }
+        public Exception? SheetFailure { get; set; }
         public readonly List<string> Asked = new(), Downloaded = new();
 
         public Task<MassiveDataset?> TryGetDatasetAsync(string accession, CancellationToken ct)
@@ -38,6 +39,7 @@ public class MassiveBatchTests
 
         public Task<string> DownloadAsync(MassiveFile file, string dir, CancellationToken ct)
         {
+            if (SheetFailure is not null && file.FileName.EndsWith(".tsv", StringComparison.Ordinal)) throw SheetFailure;
             string p = MassiveFetch.StagedPath(file, dir);
             Directory.CreateDirectory(Path.GetDirectoryName(p)!);
             if (file.FileName.EndsWith(".tsv", StringComparison.Ordinal)) File.WriteAllText(p, Sheet);
@@ -192,6 +194,18 @@ public class MassiveBatchTests
         Assert.That(await Probe(runner), Is.Null);
         Assert.That(runner.Settled(Acc), Is.Empty);
         Assert.That(BatchLog(dir), Does.Contain("screen: MassIVE unavailable").And.Contain("MassIVE has no record of it; retry next pass"));
+    }
+
+    [Test]
+    public async Task AnOutageWhileItsSdrfIsReadIsNamedMassivesAndTriedAgain()
+    {
+        var (runner, massive, _, dir) = Runner();
+        massive.Listing.Add(F("metadata/deposit.sdrf.tsv", Sheet.Length));
+        massive.SheetFailure = new HttpRequestException("x", null, System.Net.HttpStatusCode.ServiceUnavailable);
+        Assert.That(await Probe(runner), Is.Null);
+        Assert.That(BatchLog(dir), Does.Contain("chemistry: MassIVE unavailable"));
+        Assert.That(runner.Settled(Acc), Is.Empty);
+        Assert.That(massive.Downloaded, Is.Empty);
     }
 
     [TestCase("10090", "Mus musculus", TestName = "TheRecordNamesOnlyAnotherSpecies")]
