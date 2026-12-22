@@ -7,6 +7,7 @@ using PXReprise.Config;
 using PXReprise.Differential;
 using PXReprise.Discovery;
 using PXReprise.Fetch;
+using PXReprise.Provenance;
 using UsefulProteomicsDatabases;
 
 namespace PXReprise.Tests;
@@ -284,6 +285,78 @@ public class DifferentialStageTests
 
         var none = DifferentialStage.Run(LabelFree(new[] { "A", "A", "B", "B" }, mbr: false, individual: _ => "not available"), Out(), maxThreads: 2);
         Assert.That((none["analysed"]!.GetValue<bool>(), none["individuals"]!["source"]), Is.EqualTo((true, (JsonNode?)null)));
+    }
+
+    /// <summary>Records <paramref name="sdrf"/> as the one the search's design was read from, as the search stage does.</summary>
+    private static void RecordDesignSdrf(string search, string sdrf, string? sha256 = null, bool written = true)
+    {
+        string path = Path.Combine(search, "provenance.json");
+        var p = JsonNode.Parse(File.ReadAllText(path))!;
+        p["experimental_design"]!["written"] = written;
+        p["experimental_design"]!["sdrf"] = sdrf;
+        p["experimental_design"]!["sdrf_sha256"] = sha256 ?? RunRecord.Entry(sdrf).Sha256;
+        File.WriteAllText(path, p.ToJsonString());
+    }
+
+    private static List<string> InputRoles(JsonNode record) =>
+        JsonNode.Parse(File.ReadAllText(Path.Combine(record["analyses"]![0]!["dir"]!.GetValue<string>(), "DifferentialResults.metadata.json")))!["inputs"]!
+            .AsArray().Select(i => i!["role"]!.GetValue<string>()).ToList();
+
+    // G218 (PXD056507, 28 women before and after training): MetaMorpheus writes no SDRF when the search's own leaves unused
+    // channels out, and the samples were then fitted as 56 people. The individuals come from the SDRF the search was given.
+    [Test]
+    public void ASearchThatWroteNoSdrfTakesItsIndividualsFromTheOneItWasGiven()
+    {
+        string search = Isobaric(c => Array.IndexOf(Tmt10, c) < 5 ? "A" : "B"), design = Path.Combine(search, "design");
+        Directory.CreateDirectory(design);
+        // Each mouse is one channel of A and one of B.
+        string sdrf = CorrectedSdrf(design, "PXD1.sdrf.tsv", _ => "single animal", individualOf: c => $"mouse{Array.IndexOf(Tmt10, c) % 5}");
+        RecordDesignSdrf(search, sdrf);
+        var r = DifferentialStage.Run(search, Out(), maxThreads: 2);
+        Assert.That(r["analysed"]!.GetValue<bool>(), Is.True, r.ToJsonString());
+        Assert.That((r["individuals"]!["source"]!.GetValue<string>(), r["individuals"]!["individuals"]!.GetValue<int>()), Is.EqualTo(("design_sdrf", 5)));
+        Assert.That(r["corrected_sdrf"], Is.Null);
+        Assert.That(InputRoles(r), Does.Contain("design_sdrf").And.No.Contain("written_sdrf"));
+
+        // The run folder was moved: its own copy is read.
+        RecordDesignSdrf(search, Path.Combine(TestSupport.TempDir(), "gone", "PXD1.sdrf.tsv"), RunRecord.Entry(sdrf).Sha256);
+        Assert.That(DifferentialStage.Run(search, Out(), maxThreads: 2)["individuals"]!["source"]!.GetValue<string>(), Is.EqualTo("design_sdrf"));
+
+        // An SDRF the search refused for its design says nothing of its samples.
+        RecordDesignSdrf(search, sdrf, written: false);
+        Assert.That(DifferentialStage.Run(search, Out(), maxThreads: 2)["individuals"]!["source"], Is.Null);
+        RecordDesignSdrf(search, sdrf);
+
+        // Not the bytes the search read, or gone: never fitted without the individuals.
+        File.AppendAllText(sdrf, "\n");
+        Assert.That(() => DifferentialStage.Run(search, Out(), maxThreads: 2), Throws.TypeOf<InvalidDataException>().With.Message.Contains("is not the SDRF the search's design was read from"));
+        File.Delete(sdrf);
+        Assert.That(() => DifferentialStage.Run(search, Out(), maxThreads: 2), Throws.TypeOf<InvalidDataException>().With.Message.Contains("does not exist"));
+
+        // A corrected SDRF is read in its place, so the search's own is not missed.
+        string corrected = CorrectedSdrf(TestSupport.TempDir(), "corrected.sdrf.tsv", _ => "single animal", individualOf: c => $"mouse{Array.IndexOf(Tmt10, c) % 5}");
+        Assert.That(DifferentialStage.Run(search, Out(), corrected, maxThreads: 2)["individuals"]!["source"]!.GetValue<string>(), Is.EqualTo("corrected_sdrf"));
+    }
+
+    // The SDRF the search wrote still comes first, label-free searches fall back too, and a search with neither says so.
+    [Test]
+    public void TheWrittenSdrfComesBeforeTheDesignsAndNeitherIsRecorded()
+    {
+        string search = LabelFree(new[] { "A", "A", "A", "B", "B", "B" }, mbr: false, individual: i => $"mouse{i % 3}");
+        string written = Path.Combine(search, "mm", "Task3SearchTask", "experiment.sdrf.tsv"), given = Path.Combine(search, "design", "PXD1.sdrf.tsv");
+        Directory.CreateDirectory(Path.GetDirectoryName(given)!);
+        File.Copy(written, given);
+        RecordDesignSdrf(search, given);
+        Assert.That(DifferentialStage.Run(search, Out(), maxThreads: 2)["individuals"]!["source"]!.GetValue<string>(), Is.EqualTo("written_sdrf"));
+
+        File.Delete(written);
+        var r = DifferentialStage.Run(search, Out(), maxThreads: 2);
+        Assert.That((r["individuals"]!["source"]!.GetValue<string>(), r["individuals"]!["individuals"]!.GetValue<int>()), Is.EqualTo(("design_sdrf", 3)));
+        Assert.That(InputRoles(r), Does.Contain("design_sdrf"));
+
+        var neither = DifferentialStage.Run(LabelFree(new[] { "A", "A", "B", "B" }, mbr: false), Out(), maxThreads: 2);
+        Assert.That(neither["individuals"]!["source"], Is.Null);
+        Assert.That(neither["individuals"]!["reason"]!.GetValue<string>(), Does.Contain("names none it was given"));
     }
 
     // Step 6 of the plan: a search that cannot be analysed is a finding, the call succeeds and no table is written.

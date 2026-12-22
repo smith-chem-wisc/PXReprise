@@ -16,7 +16,8 @@ A new version of the engine never changes a finished result. Methods live in ver
 ## Unreleased
 
 A new profile version, `label-free-dda@20`, has GPTMD also try each modification the database already lists at the
-peptide's other residues.
+peptide's other residues. The differential statistics no longer lose which samples come from one individual when
+MetaMorpheus wrote no SDRF of its search.
 
 **MetaMorpheus:** unchanged (1.1.17, as `label-free-dda@19`).
 
@@ -24,7 +25,7 @@ peptide's other residues.
 
 **Safe mid-batch?** Yes. A question takes `label-free-dda@20` by naming it; deposits already searched keep their version.
 
-**Adopting:** a swap only.
+**Adopting:** a swap only. A finished `06_differential` is not run again by itself: see the last item for which to rerun.
 
 - **`label-free-dda@20`: `@19` with MetaMorpheus's "Try database modifications at other residues"**
   (`AddAlternativeSitesForDatabaseMods`, MetaMorpheus #2913;
@@ -35,6 +36,14 @@ peptide's other residues.
   placement. Measured with entrapment on a phospho-enriched deposit: 508 sites added on target proteins and 5 on shuffled
   partners (1.0%, against GPTMD's own 1.17%), and the search at 1% reports 64 more modification sites at the same false
   rate. On a deposit enriching nothing it barely acts (8 sites). Nothing else changes.
+- **Statistics keep each sample's individual when MetaMorpheus wrote no SDRF.** `pxreprise differential` reads
+  `characteristics[individual]`, and the strata, from the search's `experiment.sdrf.tsv`. MetaMorpheus refuses to write it
+  for a TMT search whose SDRF leaves out the kit's unused channels. The samples were then fitted as independent, so people
+  measured before and after a treatment counted as twice as many people. Now the stage reads the SDRF the search was
+  given, which every search keeps in `04_search/design` with its sha256. `individuals.source` says `design_sdrf`, and
+  `datarepo` registers such a stage by the search record's inputs. A recorded SDRF that is gone or changed stops the stage.
+  **Which to rerun:** a deposit whose `06_differential/provenance.json` says `the search wrote no SDRF` and whose SDRF gives
+  one individual several samples.
 
 ## 1.2.0 (2026-12-21)
 
