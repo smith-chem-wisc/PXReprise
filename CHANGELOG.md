@@ -45,6 +45,10 @@ their record is `data/ptm-db/agingPTM-v12`). A question with isoform overlays na
   2,171 of the 18,215 sites agingPTM-v11 added had no peptide at 1% behind them. agingPTM-v12 is agingPTM-v11 without them.
   `label-free-dda@20` and the new `tmt-dda@10` (`@9` on these files, nothing else) search it; `@19` and `tmt-dda@9` keep v11.
   `BuildPtmDb.cs --peptidoform-1pct require` applies the rule. The default builds as before.
+- **`dia@2`: `dia@1` on MetaMorpheus 1.1.17 and agingPTM-v12, with protein groups from the library's own protein names**
+  (`ProteinGroupsFromLibrary`; [decision 0148](docs/decisions/0148-dia-protein-groups-come-from-the-library.md)). A DIA profile
+  states its task's settings in the new `[metamorpheus_settings.dia_library_search]`. It is pending: `pxreprise search` runs it by
+  hand, and the batch routes no DIA deposit to it. Its amounts are provisional, since the DIA accuracy test failed.
 - **Statistics keep each sample's individual when MetaMorpheus wrote no SDRF.** `pxreprise differential` reads
   `characteristics[individual]`, and the strata, from the search's `experiment.sdrf.tsv`. MetaMorpheus refuses to write it
   for a TMT search whose SDRF leaves out the kit's unused channels. The samples were then fitted as independent, so people

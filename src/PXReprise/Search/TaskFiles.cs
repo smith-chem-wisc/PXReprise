@@ -337,6 +337,9 @@ public static class TaskFiles
         return crlf ? lf.Replace("\n", "\r\n") : lf;
     }
 
+    /// <summary>The <c>[metamorpheus_settings.&lt;scope&gt;]</c> of a task kind.</summary>
+    public static string ScopeOf(TaskKind kind) => kind == TaskKind.DiaLibrarySearch ? "dia_library_search" : kind.ToString().ToLowerInvariant();
+
     /// <summary>
     /// A profile's <c>[metamorpheus_settings]</c> (v0.4.33) applied to one task file: a setting scoped to this task kind
     /// must find its key exactly once; an <c>all</c> setting is applied where the task has the key and skipped where it
@@ -347,7 +350,7 @@ public static class TaskFiles
     {
         var applied = new List<Config.MetaMorpheusSetting>();
         if (settings is null) return (text, applied);
-        string scope = kind.ToString().ToLowerInvariant();
+        string scope = ScopeOf(kind);
         foreach (var s in settings)
         {
             if (s.Scope == scope || (s.Scope == "all" && Regex.Matches(text, $"^{Regex.Escape(s.Key)} = ", RegexOptions.Multiline).Count == 1))
