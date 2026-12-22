@@ -92,3 +92,4 @@ Records marked *provisional* are good guesses, made fast on purpose. Each says w
 | [0122](0122-gptmd-keeps-the-improved-score-filter-alone.md) | GPTMD keeps the ImprovedScore filter alone; the Flanking filter is not added | proposed | 2026-12-15 |
 | [0134](0134-a-site-on-a-blocked-lysine-does-not-count-a-peptide-cut-at-it.md) | A PTM database site on a blocked lysine does not count a peptide cut at it | accepted | 2026-12-21 |
 | [0136](0136-gptmd-tries-database-modifications-at-other-residues.md) | GPTMD also tries each database modification at the peptide's other residues (`label-free-dda@20`) | accepted | 2026-12-21 |
+| [0147](0147-a-ptm-database-site-needs-a-peptidoform-at-1-percent.md) | A PTM database site needs a peptidoform at 1% that carries it (`label-free-dda@20`, `tmt-dda@10`) | accepted | 2026-12-22 |

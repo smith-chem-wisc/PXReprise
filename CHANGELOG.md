@@ -16,14 +16,18 @@ A new version of the engine never changes a finished result. Methods live in ver
 ## Unreleased
 
 A new profile version, `label-free-dda@20`, has GPTMD also try each modification the database already lists at the
-peptide's other residues. The differential statistics no longer lose which samples come from one individual when
+peptide's other residues. It and a new `tmt-dda@10` search the agingPTM-v12 databases, which leave out sites that no peptide
+at 1% carries. The differential statistics no longer lose which samples come from one individual when
 MetaMorpheus wrote no SDRF of its search.
 
 **MetaMorpheus:** unchanged (1.1.17, as `label-free-dda@19`).
 
 **Machine file:** nothing to change.
 
-**Safe mid-batch?** Yes. A question takes `label-free-dda@20` by naming it; deposits already searched keep their version.
+**Databases:** `label-free-dda@20` and `tmt-dda@10` need the agingPTM-v12 files in the machine's `database_dir` (UniProt 2026_04;
+their record is `data/ptm-db/agingPTM-v12`). A question with isoform overlays names the v12 ones beside them.
+
+**Safe mid-batch?** Yes. A question takes `label-free-dda@20` or `tmt-dda@10` by naming it; deposits already searched keep their version.
 
 **Adopting:** a swap only. A finished `06_differential` is not run again by itself: see the last item for which to rerun.
 
@@ -36,6 +40,11 @@ MetaMorpheus wrote no SDRF of its search.
   placement. Measured with entrapment on a phospho-enriched deposit: 508 sites added on target proteins and 5 on shuffled
   partners (1.0%, against GPTMD's own 1.17%), and the search at 1% reports 64 more modification sites at the same false
   rate. On a deposit enriching nothing it barely acts (8 sites). Nothing else changes.
+- **agingPTM-v12: a site the PTM database adds needs a peptidoform at 1% that carries it**
+  ([decision 0147](docs/decisions/0147-a-ptm-database-site-needs-a-peptidoform-at-1-percent.md)). A site was added on its own q-value, and
+  2,171 of the 18,215 sites agingPTM-v11 added had no peptide at 1% behind them. agingPTM-v12 is agingPTM-v11 without them.
+  `label-free-dda@20` and the new `tmt-dda@10` (`@9` on these files, nothing else) search it; `@19` and `tmt-dda@9` keep v11.
+  `BuildPtmDb.cs --peptidoform-1pct require` applies the rule. The default builds as before.
 - **Statistics keep each sample's individual when MetaMorpheus wrote no SDRF.** `pxreprise differential` reads
   `characteristics[individual]`, and the strata, from the search's `experiment.sdrf.tsv`. MetaMorpheus refuses to write it
   for a TMT search whose SDRF leaves out the kit's unused channels. The samples were then fitted as independent, so people

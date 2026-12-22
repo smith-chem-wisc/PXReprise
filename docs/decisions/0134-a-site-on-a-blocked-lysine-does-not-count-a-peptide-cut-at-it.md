@@ -68,4 +68,5 @@ The build record `data/ptm-db/agingPTM-v11/`, with its build script, its log and
 ## More Information
 
 * A separate weakness, not addressed here: some sites pass at q <= 0.01 in `ptm_sites` while every peptidoform that carries
-  them misses 1% at the peptidoform level (536 on v11's evidence). Left for a later build.
+  them misses 1% at the peptidoform level (536 on v11's evidence). Left for a later build:
+  [decision 0147](0147-a-ptm-database-site-needs-a-peptidoform-at-1-percent.md), agingPTM-v12.

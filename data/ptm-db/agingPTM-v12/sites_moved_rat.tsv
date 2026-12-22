@@ -1,0 +1,3 @@
+from_accession	from_position	to_accession	to_position	modification	n_psms	datasets
+A0A0H2UHK4	107	Q5BJZ6	31	Methylation on R	15	PXD032044,PXD059562
+A0ACM8Q443	189	P16036	188	Hydroxylation on P	18	PXD028157,PXD057499

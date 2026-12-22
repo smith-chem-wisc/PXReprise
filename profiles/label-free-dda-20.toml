@@ -1,6 +1,7 @@
 # label-free-dda/20 (2026-12-21; D136, decision 0136): label-free-dda/19 with GPTMD also trying each database modification
 # at the peptide's other residues (AddAlternativeSitesForDatabaseMods = true, MetaMorpheus #2913, in every release since
-# 1.1.13); nothing else changes (the guard test checks it line by line). The user, 2026-12-21: "the gptmd phase of new
+# 1.1.13), and on agingPTM-v12 (D147, decision 0147, moved to it before its release); nothing else changes (the guard test
+# checks it line by line). The user, 2026-12-21: "the gptmd phase of new
 # searches for pxreprise should check also 'Try database modifications at other residues'".
 #  - What it does: a match to a peptide carrying a modification the database lists (a UniProt phosphoserine, say) leaves
 #    no precursor mass unexplained, so GPTMD never tried that modification anywhere else. Now each one is moved to every
@@ -17,6 +18,8 @@
 #    enriching nothing (PXD031782, 6 files) it adds 8 sites (collagen hydroxyproline) and 1 false; the search at 1%
 #    gains 11 sites and loses 5 false ones (1,750 and 9, from 1,739 and 14). GPTMD took no longer in either.
 #  - It says nothing about whether a moved site is the right residue; entrapment measures sites put on wrong proteins.
+#  - agingPTM-v12 (2026-12-22; data/ptm-db/agingPTM-v12): agingPTM-v11, on the same evidence and UniProt release, less the
+#    GPTMD sites that no peptidoform at 1% carries. A question's isoform overlays are aging_isoforms_union_<org>_agingPTM-v12.xml.
 #
 # label-free-dda/19 (2026-12-15; MetaMorpheus 1.1.17 released 2026-12-21; D122, decision 0122): label-free-dda/18 on MetaMorpheus 1.1.17 and agingPTM-v11; nothing else changes
 # (the guard test checks it line by line).
@@ -296,15 +299,15 @@ trypsin = ["Trypsin Digested\tGG (Ubiquitination Site) on K"]
 "Asp-N" = ["AspN Digested\tDVIEVYQEQTGG (SUMO-1 Site human) on K", "AspN Digested\tDVFQQQTGG (SUMO-2/3 Site human) on K"]
 
 [databases.human]
-proteome = "UP000005640_all_genecentric_2026_04_agingPTM-v11.xml"
+proteome = "UP000005640_all_genecentric_2026_04_agingPTM-v12.xml"
 taxon = 9606
 
 [databases.mouse]
-proteome = "UP000000589_all_genecentric_2026_04_agingPTM-v11.xml"
+proteome = "UP000000589_all_genecentric_2026_04_agingPTM-v12.xml"
 taxon = 10090
 
 [databases.rat]
-proteome = "UP000002494_all_genecentric_2026_04_agingPTM-v11.xml"
+proteome = "UP000002494_all_genecentric_2026_04_agingPTM-v12.xml"
 taxon = 10116
 
 [contaminants]
