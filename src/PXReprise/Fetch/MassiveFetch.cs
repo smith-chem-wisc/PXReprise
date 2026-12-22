@@ -8,7 +8,7 @@ using UsefulProteomicsDatabases;
 
 namespace PXReprise.Fetch;
 
-/// <summary>The two MassIVE calls a fetch makes, behind an interface so tests run offline (the MassIVE source, 4b).</summary>
+/// <summary>The MassIVE calls a fetch and the batch's screen make, behind an interface so tests run offline (the MassIVE source, 4b).</summary>
 public interface IMassiveFiles
 {
     /// <summary>Every entry below the dataset's folder on MassIVE's FTP server, subfolders and updates included, each with
@@ -18,6 +18,9 @@ public interface IMassiveFiles
     /// <summary>One file below <paramref name="dir"/>, at its path below the dataset (<c>raw/a/x.raw</c> lands in
     /// <c>dir/raw/a/x.raw</c>), checked against its size. A copy already there at the listed size is kept.</summary>
     Task<string> DownloadAsync(MassiveFile file, string dir, CancellationToken ct);
+
+    /// <summary>The dataset's record (title, summary, species, instruments, modifications), or null when MassIVE has none.</summary>
+    Task<MassiveDataset?> TryGetDatasetAsync(string accession, CancellationToken ct);
 }
 
 /// <summary>mzLib's <see cref="MassiveClient"/>. A client runs one FTP operation at a time, so each download has its own
@@ -34,6 +37,13 @@ public sealed class MassiveFiles : IMassiveFiles
     {
         using var client = new MassiveClient();
         return await client.DownloadFileAsync(file, dir, overwrite: false, ct).ConfigureAwait(false);
+    }
+
+    public async Task<MassiveDataset?> TryGetDatasetAsync(string accession, CancellationToken ct)
+    {
+        using var client = new MassiveClient();
+        var (found, dataset) = await client.TryGetDatasetAsync(accession, ct).ConfigureAwait(false);
+        return found ? dataset : null;
     }
 }
 
@@ -90,17 +100,11 @@ public static class MassiveFetch
         string msv = listing.Count > 0 ? listing[0].DatasetAccession : "";
         prov.Set("massive_accession", (JsonNode)msv);
 
-        string ext = r.Extension.ToLowerInvariant();
-        bool Fetchable(MassiveRun run) => run.Kind == MassiveRunKind.Vendor && !run.IsFolder
-                                         && run.Primary!.FileName.ToLowerInvariant().EndsWith(ext, StringComparison.Ordinal);
-        var runs = MassiveRuns.Of(listing);
-        var raws = runs.Where(Fetchable).Select(run => run.Primary!).ToList();
-        var others = runs.Where(run => !Fetchable(run)).ToList();
-        prov.Set("massive_runs", new JsonObject { ["listed"] = runs.Count, ["fetchable"] = raws.Count, ["not_fetched"] = others.Count });
+        var (raws, others) = Runs(listing, r.Extension);
+        int nRuns = raws.Count + others.Count;
+        prov.Set("massive_runs", new JsonObject { ["listed"] = nRuns, ["fetchable"] = raws.Count, ["not_fetched"] = others.Count });
         if (others.Count > 0)
-            flags.Add($"runs_not_fetched: {others.Count} of {runs.Count} run(s) are not single {r.Extension} files ("
-                      + string.Join(", ", others.GroupBy(Kind).OrderBy(g => g.Key, StringComparer.Ordinal).Select(g => $"{g.Count()} {g.Key}"))
-                      + $"); only {r.Extension} runs are fetched");
+            flags.Add($"runs_not_fetched: {others.Count} of {nRuns} run(s) are not single {r.Extension} files ({Kinds(others)}); only {r.Extension} runs are fetched");
 
         int nDeposit = raws.Count;
         if (r.Select is { } sel)
@@ -228,6 +232,29 @@ public static class MassiveFetch
         if (flags.Count > 0) prov.Set("flags", new JsonArray(flags.Select(x => (JsonNode?)x).ToArray()));
         prov.Write(outDir);
         return manifest;
+    }
+
+    /// <summary>A listing's runs (<see cref="MassiveRuns.Of"/>), in two: the single-file vendor runs ending in
+    /// <paramref name="extension"/>, which a fetch takes, and every other run.</summary>
+    internal static (List<MassiveFile> Fetchable, List<MassiveRun> Others) Runs(IReadOnlyList<MassiveFile> listing, string extension)
+    {
+        bool Fetchable(MassiveRun run) => run.Kind == MassiveRunKind.Vendor && !run.IsFolder
+                                         && run.Primary!.FileName.EndsWith(extension, StringComparison.OrdinalIgnoreCase);
+        var runs = MassiveRuns.Of(listing);
+        return (runs.Where(Fetchable).Select(run => run.Primary!).ToList(), runs.Where(run => !Fetchable(run)).ToList());
+    }
+
+    /// <summary>Runs that are not fetched, counted by kind: "2 vendor .wiff, 5 vendor folder .d".</summary>
+    internal static string Kinds(IEnumerable<MassiveRun> others) =>
+        string.Join(", ", others.GroupBy(Kind).OrderBy(g => g.Key, StringComparer.Ordinal).Select(g => $"{g.Count()} {g.Key}"));
+
+    /// <summary>One small file (an SDRF) into <paramref name="dir"/> under its own name, outside a fetch.</summary>
+    internal static async Task<string> DownloadOneAsync(IMassiveFiles massive, MassiveFile file, string dir, CancellationToken ct)
+    {
+        string staging = Path.Combine(dir, StagingFolder), target = Path.Combine(dir, file.FileName);
+        File.Move(await massive.DownloadAsync(file, staging, ct).ConfigureAwait(false), target, overwrite: true);
+        Directory.Delete(staging, recursive: true);
+        return target;
     }
 
     /// <summary>A run that is not fetched, by what it is: "vendor folder .d", "vendor .wiff", "peaklist .mgf", "archive .zip".</summary>

@@ -149,9 +149,13 @@ public static class ManifestEntry
         var extras = search["extra_databases"]?.AsArray().Select(x => Sha12(Path.GetFileName(x!.GetValue<string>().Replace('\\', '/')))).ToList() ?? new List<string>();
 
         var notes = new List<string>();
+        // The repository the raw files came from, as the fetch recorded it; a record that names none is PRIDE's.
+        string fetchManifest = Path.Combine(runDir, "02_fetch", "fetch_manifest.json");
+        var fetch = File.Exists(fetchManifest) ? JsonNode.Parse(File.ReadAllText(fetchManifest)) : null;
+        string repository = fetch?["repository"]?.GetValue<string>() ?? "PRIDE";
         if (split is not null)
             notes.Add($"SPLIT ({split.By}): one of {split.Keys.Count} searches of {split.Accession}, each delivered under its own key "
-                + $"({string.Join(", ", split.Keys)}); this one searches group '{split.Group}' only. A raw file is in one group; PRIDE holds them all under {split.Accession}. "
+                + $"({string.Join(", ", split.Keys)}); this one searches group '{split.Group}' only. A raw file is in one group; {repository} holds them all under {split.Accession}. "
                 + $"The question's reason: {split.Reason.Replace('"', '\'')}.");
         // From what the search did (its provenance flags), no longer assumed: an SDRF design and the search's own SDRF exist
         // since label-free-dda@4 (D28).
@@ -165,8 +169,7 @@ public static class ManifestEntry
         }
         // v0.4.39: raw files the question replaced are not PRIDE's bytes; each is named with PRIDE's
         // SHA-1, the replacement's SHA-256 and why, from the fetch's own record.
-        string fetchManifest = Path.Combine(runDir, "02_fetch", "fetch_manifest.json");
-        if (File.Exists(fetchManifest) && JsonNode.Parse(File.ReadAllText(fetchManifest))?["files"] is JsonArray fetched)
+        if (fetch?["files"] is JsonArray fetched)
         {
             var replaced = fetched.Where(f => f?["replaced"] is JsonObject).Select(f => f!).OrderBy(f => f["name"]!.GetValue<string>(), StringComparer.Ordinal).ToList();
             if (replaced.Count > 0)
@@ -228,7 +231,7 @@ public static class ManifestEntry
             // A note, not a manifest flag: QC reporting is not a property of the data dataRepo stores (05_qc is not ingested).
             notes.Add($"QC REPORT: the qc-payload stage recorded {string.Join(", ", qcFlags)}; see 05_qc/provenance.json. The search and its results are unaffected.");
         notes.Add($"Searched by PXReprise under profile {profile.Key}" + (extras.Count > 0 ? $", with extra databases {string.Join(", ", extras)}" : "") + ".");
-        notes.Add($"{Capitalise(e.Organism)}; {Uncapitalise(profile.Description)}. Raw spectra were deleted after the search; PRIDE is the source of truth and the fetch provenance holds every SHA-256.");
+        notes.Add($"{Capitalise(e.Organism)}; {Uncapitalise(profile.Description)}. Raw spectra were deleted after the search; {repository}{(fetch?["massive_accession"]?.GetValue<string>() is { Length: > 0 } msv ? $" ({msv})" : "")} is the source of truth and the fetch provenance holds every SHA-256.");
         if (reSearch)
             notes.Add($"{marker} (was {research!["previous_profile"] ?? "?"}; the earlier output is in {research["moved_to"]}): {research["reason"]}.");
         if (replacing is not null)

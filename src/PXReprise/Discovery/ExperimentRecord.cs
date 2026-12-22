@@ -29,13 +29,14 @@ public sealed class ExperimentRecord
     /// <summary>The species the deposit is searched against, and where that came from.</summary>
     public void Species(string organism, string source) => Fact("species", organism, source);
 
-    /// <summary>What the screen read from the PRIDE record's text and instrument list.</summary>
-    public void Screen(Acquisition a)
+    /// <summary>What the screen read from the repository record's text and instrument list. <paramref name="record"/> is the word
+    /// for that record, so a fact read from MassIVE's is never filed as PRIDE's.</summary>
+    public void Screen(Acquisition a, string record = "pride_record")
     {
-        const string source = "pride_record_text";
+        string source = record + "_text";
         Fact("acquisition", a.Mode.ToString(), source, a.Evidence);
         Fact("labelling", a.Labelling.ToString(), source, a.Evidence);
-        Fact("instrument", a.Instrument.ToString(), "pride_record_instruments");
+        Fact("instrument", a.Instrument.ToString(), record + "_instruments");
         Fact("enrichment", a.Enrichment, source, a.EnrichmentEvidence);
         if (a.Crosslinked) Fact("crosslinked", "yes", source, a.Evidence);
         if (a.NonspecificCleavage) Fact("nonspecific_cleavage", "yes", source, a.Evidence);

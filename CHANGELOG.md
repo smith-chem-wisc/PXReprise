@@ -49,6 +49,10 @@ their record is `data/ptm-db/agingPTM-v12`). A question with isoform overlays na
   (`ProteinGroupsFromLibrary`; [decision 0148](docs/decisions/0148-dia-protein-groups-come-from-the-library.md)). A DIA profile
   states its task's settings in the new `[metamorpheus_settings.dia_library_search]`. It is pending: `pxreprise search` runs it by
   hand, and the batch routes no DIA deposit to it. Its amounts are provisional, since the DIA accuracy test failed.
+- **The batch takes deposits MassIVE hosts** ([decision 0150](docs/decisions/0150-the-batch-takes-deposits-massive-hosts.md)). Queue one by its
+  ProteomeXchange accession and organism, with its SDRF in the question's `[designs]` folder; it is then screened, sized, fetched, searched
+  and delivered like any other. Without the SDRF it waits as `waiting_massive_sdrf`; with no `.raw` run, as `waiting_massive_format`. A
+  MassIVE deposit an earlier release settled as `waiting_other_repository` gets one more look by itself.
 - **Statistics keep each sample's individual when MetaMorpheus wrote no SDRF.** `pxreprise differential` reads
   `characteristics[individual]`, and the strata, from the search's `experiment.sdrf.tsv`. MetaMorpheus refuses to write it
   for a TMT search whose SDRF leaves out the kit's unused channels. The samples were then fitted as independent, so people
