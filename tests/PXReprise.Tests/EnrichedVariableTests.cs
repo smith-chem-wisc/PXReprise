@@ -36,7 +36,7 @@ public class EnrichedVariableTests
         Assert.That(p3.EnrichedVariable, Is.True);
         Assert.That(p3.Status, Is.EqualTo(ProfileStatus.Available));
         Assert.That(all.Where(kv => kv.Value.EnrichedVariable).Select(kv => kv.Key),
-            Is.EquivalentTo(new[] { "tmt-dda@3", "tmt-dda@4", "tmt-dda@5", "tmt-dda@6", "tmt-dda@7", "tmt-dda@8", "tmt-dda@9", "label-free-dda-lowres@12", "label-free-dda-lowres@13" }));
+            Is.EquivalentTo(new[] { "tmt-dda@3", "tmt-dda@4", "tmt-dda@5", "tmt-dda@6", "tmt-dda@7", "tmt-dda@8", "tmt-dda@9", "tmt-dda@10", "label-free-dda-lowres@12", "label-free-dda-lowres@13" }));
         Assert.That(p3.Databases.Select(kv => (kv.Key, kv.Value.Proteome)),
             Is.EquivalentTo(p2.Databases.Select(kv => (kv.Key, kv.Value.Proteome.Replace("_agingPTM-v6.xml", "_agingPTM-v7.xml")))));
         Assert.That(p3.Databases.Values.Select(d => d.Proteome), Is.EquivalentTo(all["label-free-dda@13"].Databases.Values.Select(d => d.Proteome)),

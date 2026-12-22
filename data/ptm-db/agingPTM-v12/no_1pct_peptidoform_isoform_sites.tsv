@@ -1,0 +1,61 @@
+organism	accession	position	modification	n_psms	peptidoforms_at_any_q	datasets
+human	P02545-2	403	HexNAc on S	17	67	PXD024216,PXD027526-human,PXD030939,PXD045861
+human	P02751-1	49	Methylation on K	5	1	PXD017475
+human	P02751-1	90	Acetylation on K	18	3	PXD028975
+human	P02751-1	100	Acetylation on K	6	3	PXD028975
+human	P02751-1	180	GG (Ubiquitination Site) on K	5	1	PXD011740
+human	P02751-1	280	HexNAc on S	7	1	PXD028975
+human	P02751-1	324	Methylation on K	11	7	PXD017475,PXD028975
+human	P02751-1	397	Methylation on K	22	2	PXD028975
+human	P02751-1	672	Acetylation on K	13	3	PXD021069,PXD028975
+human	P02751-1	830	Methylation on R	6	2	PXD028975
+human	P02751-1	1197	Methylation on R	26	4	PXD028975
+human	P02751-1	1286	HexNAc on T	13	2	PXD028975,PXD075372
+human	P02751-1	1286	Phosphorylation on T	22	12	PXD012477,PXD028975
+human	P02751-1	1351	Methylation on R	7	1	PXD028975
+human	P02751-1	1434	Methylation on R	166	6	PXD028975
+human	P02751-1	1476	Methylation on R	34	10	PXD028975
+human	P02751-1	1561	Methylation on K	138	2	PXD028975
+human	P02751-1	1666	Phosphorylation on Y	13	2	PXD028975
+human	P02751-1	1693	Methylation on R	23	3	PXD028975,PXD075372
+human	P02751-1	1753	Methylation on R	13	3	PXD028975
+human	P02751-1	1800	Phosphorylation on T	16	1	PXD028975
+human	P02751-1	2184	Methylation on R	14	2	PXD028975
+human	P02751-13	90	Acetylation on K	19	6	PXD028975
+human	P02751-13	90	Methylation on K	22	7	PXD028975
+human	P02751-13	100	Acetylation on K	6	7	PXD028975
+human	P02751-13	280	HexNAc on S	7	1	PXD028975
+human	P02751-13	397	Methylation on K	22	2	PXD028975
+human	P02751-13	672	Acetylation on K	16	4	PXD021069,PXD028975
+human	P02751-13	830	Methylation on R	8	3	PXD028975
+human	P02751-13	1197	Methylation on R	26	4	PXD028975
+human	P02751-13	1377	HexNAc on T	12	4	PXD028975
+human	P02751-13	1377	Phosphorylation on T	17	12	PXD028975
+human	P02751-13	1442	Methylation on R	10	3	PXD028975
+human	P02751-13	1525	Methylation on R	166	6	PXD028975
+human	P02751-13	1567	Methylation on R	34	10	PXD028975
+human	P02751-13	1652	Methylation on K	140	10	PXD028975
+human	P02751-13	1754	Methylation on R	13	3	PXD028975
+human	P02751-13	1801	Phosphorylation on T	16	2	PXD028975
+human	P02751-13	1860	Methylation on R	245	8	PXD021069,PXD028975
+human	P02751-13	2030	Methylation on R	6	1	PXD028975
+human	P02751-13	2065	Methylation on R	14	2	PXD028975
+human	P02751-8	178	Phosphorylation on T	6	4	PXD011740
+human	P02751-8	180	GG (Ubiquitination Site) on K	5	1	PXD011740
+human	P04637-4	276	Phosphorylation on S	14	2	PXD027734
+human	P06241-2	299	Acetylation on K	5	2	PXD069093
+human	P06396-2	597	Methylation on K	34	3	PXD010820,PXD028975,PXD030773
+human	P10636-2	177	Phosphorylation on S	10	2	PXD005123
+human	P20908-2	1104	Hydroxylation on P	83	1	PXD028975
+human	P20908-2	1106	Methylation on R	7	1	PXD028975
+human	P29590-5	504	Phosphorylation on S	21	2	PXD030773
+mouse	O88207-2	582	GG (Ubiquitination Site) on K	7	10	PXD028590
+mouse	P04370-4	146	GG (Ubiquitination Site) on K	9	2	PXD035149
+mouse	P10637-2	164	Phosphorylation on T	56	8	PXD022614,PXD053288,PXD059818
+mouse	P10637-4	106	Phosphorylation on T	55	7	PXD022614,PXD053288
+mouse	P10637-5	141	Phosphorylation on S	14	9	PXD019849,PXD024685,PXD057677
+mouse	P13020-2	491	Methylation on K	5	1	PXD028590
+rat	P19332-5	172	Phosphorylation on T	41	4	PXD016793,PXD028157
+rat	P19332-5	189	Phosphorylation on S	9	2	PXD048720,PXD057499
+rat	P19332-7	143	Phosphorylation on T	41	4	PXD016793,PXD028157
+rat	P19332-7	160	Phosphorylation on S	9	2	PXD048720,PXD057499

@@ -45,6 +45,13 @@
 // (D91) is judged on the accession its evidence names. Needs --catalog. The default, count, counts every peptide
 // (agingPTM-v10 and earlier).
 //
+// --peptidoform-1pct require (decision 0147, agingPTM-v12 on): a GPTMD site needs at least one target peptidoform at 1% that carries
+// it, in its own datasets (catalog peptidoforms_1pct, each deposit's own 1% rule). ptm_sites' q is the site's, and a site can
+// pass at 0.01 while every peptidoform behind it misses. Matching is --blocked-cut-evidence's, for every selected modification;
+// a peptidoform cut at a blocked lysine does not count. Sites without one are dropped, after every other rule
+// (no_1pct_peptidoform_sites_<organism>.tsv, no_1pct_peptidoform_isoform_sites.tsv). UniProt's own sites are not touched.
+// Needs --catalog. The default, ignore, is agingPTM-v11 and earlier.
+//
 //   dotnet run BuildPtmDb.cs -- --catalog C.duckdb --out DIR --tag agingPTM-v2 --xml mouse=P.xml [--xml human=P.xml ...]
 //                               [--min-psms 5] [--sites-out DIR] [--exclude-enriched data/ptm-db/enriched_ptm_exclusions_<date>.tsv]
 //                               [--previous-proteome mouse=OLD.xml ...]   (D91) the proteome the earlier searches read: a
@@ -116,7 +123,10 @@ if (previous.Count > 0 && mode != "proteome") return Usage("--previous-proteome 
 string blockedCut = opt.GetValueOrDefault("blocked-cut-evidence")?[0] ?? "count";
 if (blockedCut is not ("count" or "drop")) return Usage("--blocked-cut-evidence is count (the default) or drop");
 if (blockedCut == "drop" && catalog is null) return Usage("--blocked-cut-evidence drop needs --catalog: it reads the peptidoforms behind each site");
-if (mode == "isoforms") return RunIsoforms(catalog, fromSites, outDir, sitesOut, tag, minPsms, xmls, proteomes, only, excluded, exclProv, blockedCut == "drop");
+string onePercent = opt.GetValueOrDefault("peptidoform-1pct")?[0] ?? "ignore";
+if (onePercent is not ("ignore" or "require")) return Usage("--peptidoform-1pct is ignore (the default) or require");
+if (onePercent == "require" && catalog is null) return Usage("--peptidoform-1pct require needs --catalog: it reads the peptidoforms behind each site");
+if (mode == "isoforms") return RunIsoforms(catalog, fromSites, outDir, sitesOut, tag, minPsms, xmls, proteomes, only, excluded, exclProv, blockedCut == "drop", onePercent == "require");
 if (mode != "proteome") return Usage("--mode is proteome (the default) or isoforms");
 
 var all = Stopwatch.StartNew();
@@ -125,6 +135,8 @@ var (meta, rows) = fromSites is null ? Select(catalog!, minPsms, excluded) : (nu
 var cutEvidence = blockedCut == "drop"
     ? BlockedCutEvidence(catalog!, rows.Where(r => BlockingOnK.ContainsKey(r.Modification)).Select(r => (r.Accession, r.Position, r.Modification, r.Datasets.Split(','))))
     : null;
+// --peptidoform-1pct require: each site's peptidoforms at 1%, over its own datasets.
+var support = onePercent == "require" ? PeptidoformSupport(catalog!, rows.Select(r => (r.Accession, r.Position, r.Modification, r.Datasets.Split(',')))) : null;
 var prov = new JsonObject
 {
     ["built_utc"] = DateTime.UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss'+00:00'"),
@@ -150,6 +162,7 @@ var prov = new JsonObject
         ["uniprot_overlap_ignored_for"] = new JsonArray(NotLoadedByMzLib.Order(StringComparer.Ordinal).Select(k => (JsonNode)k).ToArray()),
         ["enriched_for_excluded"] = exclProv,
         ["blocked_cut_evidence"] = BlockedCutProvenance(blockedCut, minPsms),
+        ["peptidoform_1pct"] = SupportProvenance(onePercent),
     },
     ["uniprot_sites"] = uniprotSites == "all" ? "all: every UniProt modified residue kept" : new JsonObject
     {
@@ -205,6 +218,7 @@ foreach (var (org, src) in xmls.OrderBy(kv => kv.Key, StringComparer.Ordinal))
     }
     var keptAt = new Dictionary<(string, int, string), int>();
     var cutDropped = new List<(Site Site, CutEvidence Evidence)>();
+    var unsupported = new List<(Site Site, Support Support)>();
     foreach (var found in rows.Where(r => r.Organism == org))
     {
         var s = found;
@@ -229,6 +243,11 @@ foreach (var (org, src) in xmls.OrderBy(kv => kv.Key, StringComparer.Ordinal))
         {
             why = BlockedCutReason;
             cutDropped.Add((found, ce));
+        }
+        else if (support is not null && support[(found.Accession, found.Position, found.Modification)] is { AtOnePercent: 0 } none)
+        {
+            why = NoSupportReason;
+            unsupported.Add((found, none));
         }
         if (why is not null) { drop[why] = drop.GetValueOrDefault(why) + 1; continue; }
         var k = s with { Residue = sq![s.Position - 1] };
@@ -287,6 +306,7 @@ foreach (var (org, src) in xmls.OrderBy(kv => kv.Key, StringComparer.Ordinal))
     prov["organisms"]![org] = new JsonObject
     {
         ["blocked_cut_evidence"] = cutProv,
+        ["no_1pct_peptidoform"] = support is null ? null : WriteUnsupported(Path.Combine(sitesOut, $"no_1pct_peptidoform_sites_{org}.tsv"), org, unsupported),
         ["source_xml"] = src, ["source_sha256"] = Sha(src), ["output_xml"] = dst, ["output_sha256"] = Sha(dst),
         ["sites_written"] = written, ["proteins_touched"] = kept.Select(s => s.Accession).Distinct().Count(), ["histones"] = histones.Count,
         ["sites_by_modification"] = new JsonObject(perMod.Select(g => KeyValuePair.Create(g.Key, (JsonNode?)g.Count()))),
@@ -451,6 +471,98 @@ static IEnumerable<(int Index, string Id)> ModifiedResidues(string proforma)
     }
 }
 
+/// <summary>
+/// --peptidoform-1pct require: how many target peptidoforms of each site's own datasets carry it, at 1% (peptidoforms_1pct) and at
+/// any q. A peptidoform carries a site as in <see cref="BlockedCutEvidence"/>; for the protein N-terminus, the tag is the
+/// peptide's N-terminal one, and the site is found from the window's leading padding, which ends at the protein's first residue:
+/// the catalog centres most such windows on that residue whatever the site's position, and some (P01834) on the site.
+/// </summary>
+static Dictionary<(string Acc, int Pos, string Mod), Support> PeptidoformSupport(string catalog, IEnumerable<(string Acc, int Pos, string Mod, string[] Datasets)> sites)
+{
+    var datasetsOf = new Dictionary<(string Acc, int Pos, string Mod), HashSet<string>>();
+    foreach (var (acc, pos, mod, ds) in sites.Where(x => Bio.ContainsKey(x.Mod)))
+        (datasetsOf.TryGetValue((acc, pos, mod), out var set) ? set : datasetsOf[(acc, pos, mod)] = new(StringComparer.Ordinal)).UnionWith(ds);
+    var sitesOf = datasetsOf.Keys.GroupBy(k => (k.Acc, UnimodOfClass[Bio[k.Mod].Class])).ToDictionary(g => g.Key, g => g.ToArray());
+    string proteins = string.Join(",", datasetsOf.Keys.Select(k => k.Acc).Distinct().Select(a => "'" + a.Replace("'", "''") + "'"));
+    DuckDBConnection Open() { var c = new DuckDBConnection($"Data Source={catalog};ACCESS_MODE=READ_ONLY"); c.Open(); return c; }
+
+    var window = new Dictionary<(string Acc, int Pos, string Mod), string>();
+    using (var con = Open())
+    using (var c = con.CreateCommand())
+    {
+        c.CommandText = $"SELECT protein_accession, position, modification_name, any_value(sequence_window) FROM ptm_sites WHERE target_decoy='target' AND protein_accession IN ({proteins}) GROUP BY 1,2,3";
+        using var r = c.ExecuteReader();
+        while (r.Read())
+        {
+            var key = (r.GetString(0), Convert.ToInt32(r.GetValue(1)), r.GetString(2));
+            if (datasetsOf.ContainsKey(key) && r.GetValue(3) is string { Length: 15 } w) window[key] = w;
+        }
+    }
+    Dictionary<(string Acc, int Pos, string Mod), int> Carrying(string table)
+    {
+        var n = new Dictionary<(string Acc, int Pos, string Mod), int>();
+        using var con = Open();
+        using var c = con.CreateCommand();
+        c.CommandText = $"WITH p AS (SELECT dataset_id, peptidoform, base_sequence, unnest(protein_accessions) AS acc FROM {table} WHERE target_decoy='target' " +
+                        $"AND regexp_matches(peptidoform, 'UNIMOD:({string.Join("|", UnimodOfClass.Values.Distinct())})\\]')) SELECT * FROM p WHERE acc IN ({proteins})";
+        using var r = c.ExecuteReader();
+        while (r.Read())
+        {
+            string ds = r.GetString(0), proforma = r.GetString(1), bare = r.GetString(2), acc = r.GetString(3);
+            var tags = ModifiedResidues(proforma).Select(m => (m.Index, m.Id, Terminal: false));
+            if (NTerminalUnimod(proforma) is { } first) tags = tags.Append((0, first, true));
+            foreach (var (index, id, terminal) in tags)
+            {
+                if (index >= bare.Length || !sitesOf.TryGetValue((acc, id), out var candidates)) continue;
+                foreach (var site in candidates)
+                {
+                    if (terminal != (Bio[site.Mod].Residue is null) || !datasetsOf[site].Contains(ds) || !window.TryGetValue(site, out string? w)) continue;
+                    int at = terminal ? w.Length - w.TrimStart('_').Length + site.Pos - 1 : 7;
+                    if (at is < 7 or > 8) continue;
+                    int left = Math.Min(at, index), right = Math.Min(15 - at, bare.Length - index);
+                    if (string.CompareOrdinal(w, at - left, bare, index - left, left) != 0 || string.CompareOrdinal(w, at, bare, index, right) != 0) continue;
+                    if (BlockingOnK.ContainsKey(site.Mod) && index == bare.Length - 1 && w[8] != '_') continue;   // cut at the blocked lysine
+                    n[site] = n.GetValueOrDefault(site) + 1;
+                }
+            }
+        }
+        return n;
+    }
+    var both = Task.WhenAll(Task.Run(() => Carrying("peptidoforms_1pct")), Task.Run(() => Carrying("peptidoforms"))).GetAwaiter().GetResult();
+    return datasetsOf.Keys.ToDictionary(k => k, k => new Support(both[0].GetValueOrDefault(k), both[1].GetValueOrDefault(k)));
+}
+
+/// <summary>The Unimod number of a ProForma peptidoform's N-terminal tag ("[UNIMOD:1]-..."), or null.</summary>
+static string? NTerminalUnimod(string proforma)
+{
+    int close = proforma.StartsWith("[UNIMOD:", StringComparison.OrdinalIgnoreCase) ? proforma.IndexOf(']') : -1;
+    return close > 0 && close + 1 < proforma.Length && proforma[close + 1] == '-' ? proforma[8..close] : null;
+}
+
+static JsonObject SupportProvenance(string mode) => new()
+{
+    ["mode"] = mode,
+    ["rule"] = mode == "require"
+        ? "a site is dropped when no target peptidoform at 1% (catalog peptidoforms_1pct) of its own datasets carries it; a peptidoform cut at a blocked lysine does not count; checked after every other rule (decision 0147)"
+        : "the site's own q only (agingPTM-v11 and earlier)",
+};
+
+static JsonObject WriteUnsupported(string path, string? org, List<(Site Site, Support Support)> rows)
+{
+    var b = new StringBuilder("organism\taccession\tposition\tmodification\tn_psms\tpeptidoforms_at_any_q\tdatasets\r\n");
+    foreach (var (s, e) in rows.OrderBy(r => r.Site.Organism, StringComparer.Ordinal).ThenBy(r => r.Site.Accession, StringComparer.Ordinal)
+                 .ThenBy(r => r.Site.Position).ThenBy(r => r.Site.Modification, StringComparer.Ordinal))
+        b.Append($"{s.Organism}\t{s.Accession}\t{s.Position}\t{s.Modification}\t{s.NPsms}\t{e.AtAnyQ}\t{s.Datasets}\r\n");
+    File.WriteAllText(path, b.ToString());
+    Console.WriteLine($"{(org is null ? "isoforms" : org)}: {rows.Count} sites dropped that no peptidoform at 1% carries, {rows.Count(r => r.Support.AtAnyQ == 0)} of them carried by none at any q ({path})");
+    return new JsonObject
+    {
+        ["dropped"] = rows.Count, ["carried_by_none_at_any_q"] = rows.Count(r => r.Support.AtAnyQ == 0),
+        ["by_modification"] = new JsonObject(rows.GroupBy(r => r.Site.Modification).OrderBy(g => g.Key, StringComparer.Ordinal).Select(g => KeyValuePair.Create(g.Key, (JsonNode?)g.Count()))),
+        ["tsv"] = path, ["tsv_sha256"] = Sha(path),
+    };
+}
+
 static JsonObject BlockedCutProvenance(string mode, int minPsms) => new()
 {
     ["mode"] = mode,
@@ -473,7 +585,7 @@ static void WriteBlockedCut(string path, List<(Site Site, CutEvidence Evidence)>
 // ---------------------------------------------------------------------------------------------- --mode isoforms
 
 static int RunIsoforms(string? catalog, string? fromSites, string outDir, string sitesOut, string tag, int minPsms, Dictionary<string, string> xmls,
-    Dictionary<string, string> proteomes, HashSet<string>? only, HashSet<string> excluded, JsonNode? exclProv, bool dropBlockedCut)
+    Dictionary<string, string> proteomes, HashSet<string>? only, HashSet<string> excluded, JsonNode? exclProv, bool dropBlockedCut, bool requireOnePercent)
 {
     var all = Stopwatch.StartNew();
     JsonObject? meta = null;
@@ -545,6 +657,8 @@ static int RunIsoforms(string? catalog, string? fromSites, string outDir, string
         ? BlockedCutEvidence(catalog!, selected.Where(kv => BlockingOnK.ContainsKey(kv.Key.Mod)).Select(kv => (kv.Key.Acc, kv.Key.Pos, kv.Key.Mod, kv.Value.Datasets.ToArray())))
         : null;
     var cutDropped = new List<(Site Site, CutEvidence Evidence)>();
+    var support = requireOnePercent ? PeptidoformSupport(catalog!, selected.Select(kv => (kv.Key.Acc, kv.Key.Pos, kv.Key.Mod, kv.Value.Datasets.ToArray()))) : null;
+    var unsupported = new List<(Site Site, Support Support)>();
 
     var prov = new JsonObject
     {
@@ -559,6 +673,7 @@ static int RunIsoforms(string? catalog, string? fromSites, string outDir, string
         ["ensembl_only_canonicals"] = ensemblProv,
         ["only_accessions"] = only is null ? null : new JsonArray(only.Order(StringComparer.Ordinal).Select(a => (JsonNode?)a).ToArray()),
         ["blocked_cut_evidence"] = BlockedCutProvenance(dropBlockedCut ? "drop" : "count", minPsms),
+        ["peptidoform_1pct"] = SupportProvenance(requireOnePercent ? "require" : "ignore"),
         ["organisms"] = new JsonObject(),
     };
     foreach (var (org, src) in xmls.OrderBy(kv => kv.Key, StringComparer.Ordinal))
@@ -591,6 +706,11 @@ static int RunIsoforms(string? catalog, string? fromSites, string outDir, string
                 why = BlockedCutReason;
                 cutDropped.Add((new Site(org, k.Acc, k.Pos, k.Mod, "", v.Datasets.Count, v.Psms, string.Join(",", v.Datasets)), ce));
             }
+            if (why is null && support is not null && support[(k.Acc, k.Pos, k.Mod)] is { AtOnePercent: 0 } none)
+            {
+                why = NoSupportReason;
+                unsupported.Add((new Site(org, k.Acc, k.Pos, k.Mod, "", v.Datasets.Count, v.Psms, string.Join(",", v.Datasets)), none));
+            }
             if (why is not null) { leftOut[why] = leftOut.GetValueOrDefault(why) + 1; continue; }
             (keep.TryGetValue(k.Acc, out var l) ? l : keep[k.Acc] = new()).Add(new Site(org, k.Acc, k.Pos, k.Mod, "", v.Datasets.Count, v.Psms, string.Join(",", v.Datasets)));
         }
@@ -618,6 +738,7 @@ static int RunIsoforms(string? catalog, string? fromSites, string outDir, string
         };
         Console.WriteLine($"{cutDropped.Count} isoform sites dropped whose evidence is a peptide cut at the blocked lysine ({cutTsv})");
     }
+    if (support is not null) prov["no_1pct_peptidoform"] = WriteUnsupported(Path.Combine(sitesOut, "no_1pct_peptidoform_isoform_sites.tsv"), null, unsupported);
     prov["wall_s"] = Math.Round(all.Elapsed.TotalSeconds, 1);
     string provFile = Path.Combine(outDir, $"isoform_provenance_{tag}.json");
     File.WriteAllText(provFile, prov.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
@@ -1086,6 +1207,9 @@ record Exclusion(string Dataset, string Class, string Source);
 /// only evidence was at the cut.</summary>
 record CutEvidence(long Cut, long Inside, string CutOnlyDatasets);
 
+/// <summary>--peptidoform-1pct: how many peptidoforms of a site's own datasets carry it, at 1% and at any q.</summary>
+record Support(int AtOnePercent, int AtAnyQ);
+
 record UniSite(string Acc, int Index, int Pos, char Res, string Desc, string Class);
 
 record EnsemblEntry(string Acc, string? Gene, string? GeneId);
@@ -1147,6 +1271,15 @@ static partial class Program
 
     /// <summary>The drop reason --blocked-cut-evidence drop writes.</summary>
     const string BlockedCutReason = "evidence_only_from_peptides_cut_at_the_blocked_lysine";
+
+    /// <summary>The drop reason --peptidoform-1pct require writes.</summary>
+    const string NoSupportReason = "no_peptidoform_at_1pct";
+
+    /// <summary>A Bio class -> the Unimod number the catalog's peptidoforms write it as (--peptidoform-1pct).</summary>
+    static readonly Dictionary<string, string> UnimodOfClass = new(StringComparer.Ordinal)
+    {
+        ["phospho"] = "21", ["acetylK"] = "1", ["acetylNterm"] = "1", ["me1K"] = "34", ["me3K"] = "37", ["me1R"] = "34", ["hydroxyP"] = "35", ["oglcnac"] = "43", ["GG"] = "121",
+    };
 
     /// <summary>The starts of UniProt's similarity comments that make an entry a histone (not "histone deacetylase",
     /// not "histone-like Alba").</summary>

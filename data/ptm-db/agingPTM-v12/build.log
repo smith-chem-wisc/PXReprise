@@ -1,0 +1,43 @@
+19:52:37 start agingPTM-v12 --peptidoform-1pct require
+human ENSP00000572008 (SORBS1, ENSG00000095637): canonical Q9BX66 by ensembl_gene_id
+mouse ENSMUSP00000133389 (Nrxn1, ENSMUSG00000024109): canonical Q9CS84 by ensembl_gene_id
+mouse ENSMUSP00000141730 (Ncam1, ENSMUSG00000039542): canonical P13595 by gene_name
+mouse ENSMUSP00000292642 (Atp2a1, ENSMUSG00000030730): canonical Q8R429 by ensembl_gene_id
+mouse ENSMUSP00000314297 (Clstn1, ENSMUSG00000039953): canonical Q9EPL2 by ensembl_gene_id
+  human ambiguous_group: 60
+  human isoform_by_parsimony: 367
+  human isoform_group_but_canonical_also_identified: 755
+  human no_1pct_group: 453
+  mouse ambiguous_group: 65
+  mouse isoform_by_parsimony: 68
+  mouse isoform_group_but_canonical_also_identified: 1011
+  mouse no_1pct_group: 606
+  rat ambiguous_group: 10
+  rat isoform_by_parsimony: 2
+  rat isoform_group_but_canonical_also_identified: 150
+  rat no_1pct_group: 42
+sites >= 5 PSMs: rule only (loose) 676; with the canonical-absent guard (strict) 144
+human: 137 isoform sites written to F:/pxreprise_ptmdb_v12/out_iso\aging_isoforms_union_human_agingPTM-v12.xml
+mouse: 153 isoform sites written to F:/pxreprise_ptmdb_v12/out_iso\aging_isoforms_union_mouse_agingPTM-v12.xml
+rat: 36 isoform sites written to F:/pxreprise_ptmdb_v12/out_iso\aging_isoforms_union_rat_agingPTM-v12.xml
+7 isoform sites dropped whose evidence is a peptide cut at the blocked lysine (F:/pxreprise_ptmdb_v12/sites_iso\blocked_cut_isoform_sites.tsv)
+isoforms: 60 sites dropped that no peptidoform at 1% carries, 0 of them carried by none at any q (F:/pxreprise_ptmdb_v12/sites_iso\no_1pct_peptidoform_isoform_sites.tsv)
+provenance: F:/pxreprise_ptmdb_v12/out_iso\isoform_provenance_agingPTM-v12.json
+19:55:26 isoforms done
+human: UniProt modified residues kept 14882 of 56255
+human: 0 sites moved to their gene's current entry (F:/pxreprise_ptmdb_v12/sites\sites_moved_human.tsv)
+human: 167 sites dropped whose evidence is a peptide cut at the blocked lysine (F:/pxreprise_ptmdb_v12/sites\blocked_cut_sites_human.tsv)
+human: 816 sites dropped that no peptidoform at 1% carries, 0 of them carried by none at any q (F:/pxreprise_ptmdb_v12/sites\no_1pct_peptidoform_sites_human.tsv)
+human: 5436 sites written to F:/pxreprise_ptmdb_v12/out\UP000005640_all_genecentric_2026_04_agingPTM-v12.xml; dropped {"already_in_uniprot":102,"evidence_only_from_peptides_cut_at_the_blocked_lysine":167,"no_peptidoform_at_1pct":816,"not_before_a_collagen_glycine":3260,"not_in_canonical_xml":400,"not_on_a_histone":537}
+mouse: UniProt modified residues kept 18242 of 50583
+mouse: 221 sites moved to their gene's current entry (F:/pxreprise_ptmdb_v12/sites\sites_moved_mouse.tsv)
+mouse: 96 sites dropped whose evidence is a peptide cut at the blocked lysine (F:/pxreprise_ptmdb_v12/sites\blocked_cut_sites_mouse.tsv)
+mouse: 1147 sites dropped that no peptidoform at 1% carries, 0 of them carried by none at any q (F:/pxreprise_ptmdb_v12/sites\no_1pct_peptidoform_sites_mouse.tsv)
+mouse: 9155 sites written to F:/pxreprise_ptmdb_v12/out\UP000000589_all_genecentric_2026_04_agingPTM-v12.xml; dropped {"already_in_uniprot":76,"evidence_only_from_peptides_cut_at_the_blocked_lysine":96,"no_peptidoform_at_1pct":1147,"not_before_a_collagen_glycine":6310,"not_in_canonical_xml":259,"not_on_a_histone":791,"nterm_acetyl_not_at_1_or_2":1,"replaced_sequence_around_site_found_twice":4,"replaced_sequence_around_site_not_found":7}
+rat: UniProt modified residues kept 5073 of 27355
+rat: 2 sites moved to their gene's current entry (F:/pxreprise_ptmdb_v12/sites\sites_moved_rat.tsv)
+rat: 22 sites dropped whose evidence is a peptide cut at the blocked lysine (F:/pxreprise_ptmdb_v12/sites\blocked_cut_sites_rat.tsv)
+rat: 210 sites dropped that no peptidoform at 1% carries, 0 of them carried by none at any q (F:/pxreprise_ptmdb_v12/sites\no_1pct_peptidoform_sites_rat.tsv)
+rat: 1453 sites written to F:/pxreprise_ptmdb_v12/out\UP000002494_all_genecentric_2026_04_agingPTM-v12.xml; dropped {"already_in_uniprot":9,"evidence_only_from_peptides_cut_at_the_blocked_lysine":22,"no_peptidoform_at_1pct":210,"not_before_a_collagen_glycine":1095,"not_in_canonical_xml":77,"not_on_a_histone":89,"replaced_no_current_entry_for_its_gene":6,"replaced_sequence_around_site_not_found":1}
+provenance: F:/pxreprise_ptmdb_v12/out\provenance_agingPTM-v12.json
+20:06:01 proteomes done

@@ -340,18 +340,18 @@ public class ConfigTests
 
     /// <summary>
     /// label-free-dda@20 is @19 with GPTMD also trying each database modification at the peptide's other residues
-    /// (AddAlternativeSitesForDatabaseMods, MetaMorpheus #2913; D136, decision 0136), and nothing else. Lines, not parsed
-    /// fields. The key must reach the GPTMD task file MetaMorpheus writes, and no other task's.
+    /// (AddAlternativeSitesForDatabaseMods, MetaMorpheus #2913; D136, decision 0136), on the agingPTM-v12 proteomes (D147,
+    /// decision 0147), and nothing else. Lines, not parsed fields. The key must reach the GPTMD task file MetaMorpheus writes, and no other task's.
     /// </summary>
     [Test]
-    public void LabelFreeDda20IsAt19WithAlternativeSitesForDatabaseMods()
+    public void LabelFreeDda20IsAt19WithAlternativeSitesForDatabaseModsOnAgingPtmV12()
     {
         static List<string> Settings(string name) => File.ReadAllLines(Path.Combine(TestSupport.ProfilesDir, name))
             .Select(l => System.Text.RegularExpressions.Regex.Replace(l, @"\s+#.*$", "").TrimEnd())
             .Where(l => l.Length > 0 && !l.StartsWith('#'))
             .Where(l => !System.Text.RegularExpressions.Regex.IsMatch(l, @"^(id|version|description) = "))
             .ToList();
-        var nineteen = Settings("label-free-dda-19.toml");
+        var nineteen = Settings("label-free-dda-19.toml").Select(OnAgingPtmV12).ToList();
         var twenty = Settings("label-free-dda-20.toml");
         int at = nineteen.IndexOf("[metamorpheus_settings.search]");
         Assert.That(at, Is.GreaterThan(0));
@@ -379,13 +379,31 @@ public class ConfigTests
                 .Select(s => s.Key), Does.Not.Contain("AddAlternativeSitesForDatabaseMods"), file);
     }
 
+    /// <summary>A profile's proteome line moved from agingPTM-v11 to agingPTM-v12; any other line as it is.</summary>
+    private static string OnAgingPtmV12(string line) => line.StartsWith("proteome = ", StringComparison.Ordinal)
+        ? line.Replace("_all_genecentric_2026_04_agingPTM-v11.xml\"", "_all_genecentric_2026_04_agingPTM-v12.xml\"") : line;
+
+    /// <summary>tmt-dda@10 is @9 on the agingPTM-v12 proteomes (D147, decision 0147), and nothing else. Lines, not parsed fields.</summary>
+    [Test]
+    public void TmtDda10IsAt9OnAgingPtmV12()
+    {
+        static List<string> Settings(string name) => File.ReadAllLines(Path.Combine(TestSupport.ProfilesDir, name))
+            .Select(l => System.Text.RegularExpressions.Regex.Replace(l, @"\s+#.*$", "").TrimEnd())
+            .Where(l => l.Length > 0 && !l.StartsWith('#'))
+            .Where(l => !System.Text.RegularExpressions.Regex.IsMatch(l, @"^(id|version|description) = "))
+            .ToList();
+        var nine = Settings("tmt-dda-9.toml");
+        Assert.That(Settings("tmt-dda-10.toml"), Is.EqualTo(nine.Select(OnAgingPtmV12)), "nothing else differs from @9");
+        Assert.That(nine.Count(l => OnAgingPtmV12(l) != l), Is.EqualTo(3), "each organism's proteome moves");
+    }
+
     [Test]
     public void ShippedProfilesLoadWithTheAgingV1Settings()
     {
         var profiles = ProfileLoader.LoadDirectory(TestSupport.ProfilesDir);
         Assert.That(profiles.Keys, Is.EquivalentTo(new[] { "label-free-dda@1", "label-free-dda@2", "label-free-dda@3", "label-free-dda@4",
             "label-free-dda@5", "label-free-dda@6", "label-free-dda@7", "label-free-dda@8", "label-free-dda@9", "label-free-dda@10", "label-free-dda@11", "label-free-dda@12", "label-free-dda@13", "label-free-dda@14", "label-free-dda@15", "label-free-dda@16", "label-free-dda@17", "label-free-dda@18", "label-free-dda@19", "label-free-dda@20", "label-free-dda-uniprot@1", "label-free-dda-lowres@1", "label-free-dda-lowres@2",
-            "label-free-dda-lowres@3", "label-free-dda-lowres@4", "label-free-dda-lowres@5", "label-free-dda-lowres@6", "label-free-dda-lowres@7", "label-free-dda-lowres@8", "label-free-dda-lowres@9", "label-free-dda-lowres@10", "label-free-dda-lowres@11", "label-free-dda-lowres@12", "label-free-dda-lowres@13", "tmt-dda@1", "tmt-dda@2", "tmt-dda@3", "tmt-dda@4", "tmt-dda@5", "tmt-dda@6", "tmt-dda@7", "tmt-dda@8", "tmt-dda@9", "dia@1" }));
+            "label-free-dda-lowres@3", "label-free-dda-lowres@4", "label-free-dda-lowres@5", "label-free-dda-lowres@6", "label-free-dda-lowres@7", "label-free-dda-lowres@8", "label-free-dda-lowres@9", "label-free-dda-lowres@10", "label-free-dda-lowres@11", "label-free-dda-lowres@12", "label-free-dda-lowres@13", "tmt-dda@1", "tmt-dda@2", "tmt-dda@3", "tmt-dda@4", "tmt-dda@5", "tmt-dda@6", "tmt-dda@7", "tmt-dda@8", "tmt-dda@9", "tmt-dda@10", "dia@1" }));
 
         // D44 (2026-10-17): @8 is @7 on agingPTM-v4; nothing else. No lowres version on v4: it cost an ion-trap run 4% of its PSMs.
         foreach (var (newer, older) in new[] { ("label-free-dda@8", "label-free-dda@7") })

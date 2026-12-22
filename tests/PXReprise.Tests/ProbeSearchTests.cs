@@ -335,7 +335,7 @@ public class ProbeSearchTests
             }
             // D99 (the user, 2026-11-26: "yes. move to the pep filter"): 1.0.0's versions, and so their probes, take the PEP q-value.
             var pep = new[] { ("IdentificationFilter", "\"PepQValue\""), ("FilterThreshold", "0.01") };
-            foreach (string key in new[] { "label-free-dda@17", "label-free-dda-lowres@11", "tmt-dda@8", "tmt-dda@9" })
+            foreach (string key in new[] { "label-free-dda@17", "label-free-dda-lowres@11", "tmt-dda@8", "tmt-dda@9", "tmt-dda@10" })
             {
                 var filter = ProbeSearch.FilterSettings(profiles[key]);
                 Assert.That(filter.Select(s => (s.Key, s.TomlValue)), Is.EquivalentTo(pep), key);
