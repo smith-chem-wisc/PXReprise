@@ -118,8 +118,9 @@ public sealed record Profile(
     /// 405 peptidoforms with three phospho sites, none under MetaMorpheus's 2.</summary>
     public const int EnrichedMaxModsForPeptide = 3;
 
-    /// <summary>The scopes of <c>[metamorpheus_settings]</c>: every task, or one task kind.</summary>
-    public static readonly string[] MetaMorpheusSettingScopes = { "all", "calibration", "gptmd", "search" };
+    /// <summary>The scopes of <c>[metamorpheus_settings]</c>: every task, or one task kind
+    /// (<see cref="Search.TaskFiles.ScopeOf"/>). A DIA profile takes <c>dia_library_search</c> alone (decision 0148).</summary>
+    public static readonly string[] MetaMorpheusSettingScopes = { "all", "calibration", "gptmd", "search", "dia_library_search" };
 
     /// <summary>The search task runs with <c>RespectCleavageBlockingModifications = true</c> (scope <c>all</c> or
     /// <c>search</c>), so it writes no peptide ending at a cut in a blocking modification.</summary>
