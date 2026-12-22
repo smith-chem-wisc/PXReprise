@@ -28,7 +28,7 @@ public sealed record QueueEntry(string Accession, string Title, string Organism,
 /// A deposit's settled status (deferred, excluded, skipped, failed) is never retried automatically; clear its entry to.
 /// Unavailability is not settled: a deposit PRIDE could not serve is retried on later passes (<c>fetch_passes</c>).
 /// </summary>
-public sealed class BatchRunner
+public sealed partial class BatchRunner
 {
     private readonly Question _q;
     private readonly IReadOnlyDictionary<string, Profile> _profiles;
@@ -452,7 +452,11 @@ public sealed class BatchRunner
             return "";
         // v0.4.46 (G69): an isobaric deposit waiting for its design gets ONE more look when the question's design SDRF for it
         // is added or changed; the look records the new stamp, so a design that still gives none settles it again.
-        if (s == IsobaricDesignStatus && entry0?["design_stamp"]?.GetValue<string>() != DesignStamp(acc))
+        // The same for a MassIVE deposit waiting for its design SDRF. One an earlier release settled because it could not fetch
+        // from MassIVE gets its look now; this release never writes that status for a MassIVE deposit.
+        if (s == OtherRepositoryStatus && HostedByMassive(entry0))
+            return "";
+        if (s is IsobaricDesignStatus or MassiveDesignStatus && entry0?["design_stamp"]?.GetValue<string>() != DesignStamp(acc))
             return "";
         return s is not null && (s is "fetch_failed" or "probe_fetch_failed" or "search_failed"
                                  || s.StartsWith("deferred_", StringComparison.Ordinal) || s.StartsWith("skipped_", StringComparison.Ordinal)
@@ -1115,6 +1119,7 @@ public sealed class BatchRunner
             rec = hits.FirstOrDefault(h => h.Accession == SearchKey.Accession(acc)) is { } h ? new PrideProjectSearchResultLike(h) : null;
         }
         catch (Exception ex) when (Envelope.IsUnavailable(ex)) { Log($"{acc} screen: PRIDE unavailable ({ex.Message}); retry next pass"); return null; }
+        DepositWords? words = null;   // MassIVE's, for a deposit it hosts
         if (rec is null)
         {
             // PRIDE has no record. A dataset hosted at another repository (MassIVE, iProX, jPOST) never gets one, and was
@@ -1127,18 +1132,26 @@ public sealed class BatchRunner
                     ? ProteomeXchangeRecord.HostingRepository(xml) : null;
             }
             catch (Exception ex) when (Envelope.IsUnavailable(ex)) { Log($"{acc} screen: PRIDE has no record and ProteomeXchange is unavailable ({ex.Message}); retry next pass"); return null; }
-            if (host is not null && !host.Equals("PRIDE", StringComparison.OrdinalIgnoreCase))
+            if (host is not null && host.Equals(MassiveFetch.Repository, StringComparison.OrdinalIgnoreCase))
             {
-                string why = $"PRIDE has no record of it, and ProteomeXchange names {host} as its hosting repository; the batch fetches PRIDE's deposits only";
+                if ((words = await ScreenMassiveAsync(e, ct).ConfigureAwait(false)) is null) return null;
+            }
+            else if (host is not null && !host.Equals("PRIDE", StringComparison.OrdinalIgnoreCase))
+            {
+                string why = $"PRIDE has no record of it, and ProteomeXchange names {host} as its hosting repository; the batch fetches PRIDE's and MassIVE's deposits only";
                 Log($"{acc} SCREENED OUT ({OtherRepositoryStatus}): {why}");
                 Record(acc, ("status", OtherRepositoryStatus), ("detail", why), ("hosting_repository", host));
                 return null;
             }
-            Log($"{acc} screen: PRIDE returned no record{(host is null ? "" : " (ProteomeXchange names PRIDE as its host)")}; retry next pass");
-            return null;
+            else
+            {
+                Log($"{acc} screen: PRIDE returned no record{(host is null ? "" : " (ProteomeXchange names PRIDE as its host)")}; retry next pass");
+                return null;
+            }
         }
+        else if (OnMassive(acc)) Record(acc, ("hosting_repository", null));   // PRIDE has it now
 
-        var acq = AcquisitionClassifier.Classify(rec.Record);
+        var acq = AcquisitionClassifier.Classify(words ?? DepositWords.From(rec!.Record));
         // 2026-11-20 (PXD033714): the record's words read non-specific cleavage (an immunopeptidome named beside a tryptic
         // study), but the question's curated SDRF names a protease for every file. The curated SDRF outranks the words (D22):
         // the screen routes the deposit as digested, and the chemistry step reads the protease from that SDRF.
@@ -1161,15 +1174,16 @@ public sealed class BatchRunner
         var xr = new ExperimentRecord(acc);
         xr.Species(e.Organism, e.QueuedOrganism is { } queued
             ? $"question exception (the queue, from the PRIDE project record, says {queued})"
-            : "queue (the census reads it from the PRIDE project record)");
-        xr.Screen(acq);
+            : words is null ? "queue (the census reads it from the PRIDE project record)" : "queue");
+        string recordWord = words is null ? "pride_record" : "massive_record";
+        xr.Screen(acq, recordWord);
         if (sheetEnrichment is { } fromSheet) xr.Fact("enrichment", fromSheet.Kind, ChemistrySource.CuratedSdrf, fromSheet.Evidence);
         RecordSheetEnrichment(acc);
         if (acq.Enrichment != "none" && sheetEnrichment is null)
         {
             // Searched, and ANNOTATED: an enrichment is not a whole proteome, and its intensities must never be pooled as one.
             Log($"{acc} screened as enriched ({acq.Enrichment}); searching and annotating: ...{acq.EnrichmentEvidence}...");
-            Record(acc, ("enrichment", acq.Enrichment), ("enrichment_evidence", acq.EnrichmentEvidence), ("enrichment_source", "pride_record_text"), ("screen_evidence", acq.Evidence));
+            Record(acc, ("enrichment", acq.Enrichment), ("enrichment_evidence", acq.EnrichmentEvidence), ("enrichment_source", recordWord + "_text"), ("screen_evidence", acq.Evidence));
         }
         if (route.Kind != RouteKind.Search)
         {
@@ -1218,23 +1232,26 @@ public sealed class BatchRunner
         if (_q.Organisms.Count > 0 && _q.ExceptionFor(acc) is not ({ SelectsFiles: true } or { Species: not null }))
         {
             List<string> named;
+            string? onMassive = null;
             try
             {
-                named = (await _search.TryGetProjectAsync(acc, ct).ConfigureAwait(false))?.Organisms
+                if (words is not null)
+                    onMassive = MassiveOrganismPark((await MassiveRecordAsync(acc, ct).ConfigureAwait(false))!, e.Organism, profile.Databases[e.Organism].Taxon); // the screen read it
+                named = words is not null ? new List<string>() : (await _search.TryGetProjectAsync(acc, ct).ConfigureAwait(false))?.Organisms
                     .Select(o => o.Name).Where(n => !string.IsNullOrWhiteSpace(n)).ToList() ?? new List<string>();
             }
-            catch (Exception ex) when (Envelope.IsUnavailable(ex) || FetchStage.IsTransient(ex)) { Log($"{acc} organisms: PRIDE unavailable ({ex.Message}); retry next pass"); return null; }
+            catch (Exception ex) when (Envelope.IsUnavailable(ex) || FetchStage.IsTransient(ex)) { Log($"{acc} organisms: {Host(acc)} unavailable ({ex.Message}); retry next pass"); return null; }
             var outside = named.Where(n => !_q.Organisms.Contains(n)).ToList();
             // v0.4.43: a record naming two of the question's OWN species was searched whole as the
             // one the census queued first. PXD076192 (4 mouse, 2 human raws) and three more would have searched their mouse
             // runs against the human database, and a TMT profile has no probe search to notice. Species, not names: aging
             // lists "Mus musculus (mouse)" and "Mus musculus".
             var species = named.Where(n => _q.Organisms.Contains(n)).Select(Species).Distinct(StringComparer.Ordinal).ToList();
-            string? why = outside.Count > 0
+            string? why = onMassive ?? (outside.Count > 0
                 ? $"the PRIDE project record names {string.Join("; ", named)}; outside the question: {string.Join("; ", outside)}"
                 : species.Count > 1
                     ? $"the PRIDE project record names {string.Join("; ", named)}: {species.Count} of the question's species, and every run would be searched as {e.Organism}"
-                    : null;
+                    : null);
             if (why is not null)
             {
                 Log($"{acc} SCREENED OUT (waiting_other_organism): {why}");
@@ -1262,7 +1279,7 @@ public sealed class BatchRunner
 
         // Size gates BEFORE any download: whole deposits only, never subsampled by file size (S43).
         List<UsefulProteomicsDatabases.PrideArchiveFile> all, listing;
-        try { all = await _files.ListFilesAsync(acc, ct).ConfigureAwait(false); }
+        try { all = await ListFilesAsync(acc, ct).ConfigureAwait(false); }
         catch (Exception ex) when (FetchStage.IsTransient(ex)) { Log($"{acc} size listing failed ({ex.Message}); retry next pass"); return null; }
         listing = all.Where(f => f.FileName.EndsWith(".raw", StringComparison.OrdinalIgnoreCase)).ToList();
         // D28 (D-2): the question's exception for this deposit, if any: its own caps and its own choice of runs.
@@ -1306,7 +1323,7 @@ public sealed class BatchRunner
         {
             DepositChemistry chem;
             try { chem = await ChemistryAsync(acc, all, listing.Select(f => f.FileName).ToList(), profile, ct).ConfigureAwait(false); }
-            catch (Exception ex) when (Envelope.IsUnavailable(ex) || FetchStage.IsTransient(ex)) { Log($"{acc} chemistry: PRIDE unavailable ({ex.Message}); retry next pass"); return null; }
+            catch (Exception ex) when (Envelope.IsUnavailable(ex) || FetchStage.IsTransient(ex)) { Log($"{acc} chemistry: {Host(acc)} unavailable ({ex.Message}); retry next pass"); return null; }
             // v0.4.35: an isobaric label (PRIDE's quantification methods, the SDRF) that the screen's words missed goes to the
             // question's isobaric profile, when it names an available one that takes the deposit, instead of waiting for it.
             if (chem.Park is null && IsIsobaricLabel(chem.Label.Value) && !profile.Accepts.Labellings.Contains(Labelling.Isobaric)
@@ -1317,7 +1334,7 @@ public sealed class BatchRunner
                 profile = taker;
                 Record(acc, ("profile", profile.Key), ("routed_isobaric", "chemistry"));
                 try { chem = await ChemistryAsync(acc, all, listing.Select(f => f.FileName).ToList(), profile, ct).ConfigureAwait(false); }
-                catch (Exception ex) when (Envelope.IsUnavailable(ex) || FetchStage.IsTransient(ex)) { Log($"{acc} chemistry: PRIDE unavailable ({ex.Message}); retry next pass"); return null; }
+                catch (Exception ex) when (Envelope.IsUnavailable(ex) || FetchStage.IsTransient(ex)) { Log($"{acc} chemistry: {Host(acc)} unavailable ({ex.Message}); retry next pass"); return null; }
             }
             // 2026-11-20 (PXD015728, PXD019690's Purkinje runs): the record text said TMT and the screen chose the isobaric
             // profile, but the question's curated SDRF names the files label-free. The curated SDRF outranks the words (D22),
@@ -1329,7 +1346,7 @@ public sealed class BatchRunner
                 (profile, routedFrom) = (routedFrom, null);
                 Record(acc, ("profile", profile.Key), ("routed_isobaric", null));
                 try { chem = await ChemistryAsync(acc, all, listing.Select(f => f.FileName).ToList(), profile, ct).ConfigureAwait(false); }
-                catch (Exception ex) when (Envelope.IsUnavailable(ex) || FetchStage.IsTransient(ex)) { Log($"{acc} chemistry: PRIDE unavailable ({ex.Message}); retry next pass"); return null; }
+                catch (Exception ex) when (Envelope.IsUnavailable(ex) || FetchStage.IsTransient(ex)) { Log($"{acc} chemistry: {Host(acc)} unavailable ({ex.Message}); retry next pass"); return null; }
             }
             xr.Chemistry(chem);
             chemistry = chem;
@@ -1373,8 +1390,8 @@ public sealed class BatchRunner
         {
             // G143: under a probe search, each file is searched while the next one downloads (ProbeHeadStart).
             var early = profile.ProbeSearch ? StartHeadStart(acc, profile, chemistry, ct) : null;
-            var fetched = await FetchStage.RunAsync(FetchRequestFor(acc, Pick.ProbeSpread, dep) with { OnFileReady = early is null ? null : early.Ready },
-                _files, ct, m => Log($"{acc} PROBE fetch {m}")).ConfigureAwait(false);
+            var fetched = await FetchAsync(FetchRequestFor(acc, Pick.ProbeSpread, dep) with { OnFileReady = early is null ? null : early.Ready },
+                ct, m => Log($"{acc} PROBE fetch {m}")).ConfigureAwait(false);
             probeFiles = ProbeFileNames(fetched);
         }
         // Not the caller's cancellation: an HttpClient timeout is a TaskCanceledException too, and it is unavailability.
@@ -1401,7 +1418,7 @@ public sealed class BatchRunner
             Record(acc, ("profile", profile.Key), ("routed_isobaric", null),
                 ("label_from_spectra", new JsonObject { ["value"] = "label_free", ["evidence"] = bySpectra }));
             try { chemistry = await ChemistryAsync(acc, all, listing.Select(f => f.FileName).ToList(), profile, ct).ConfigureAwait(false); }
-            catch (Exception ex) when (Envelope.IsUnavailable(ex) || FetchStage.IsTransient(ex)) { Log($"{acc} chemistry: PRIDE unavailable ({ex.Message}); retry next pass"); return null; }
+            catch (Exception ex) when (Envelope.IsUnavailable(ex) || FetchStage.IsTransient(ex)) { Log($"{acc} chemistry: {Host(acc)} unavailable ({ex.Message}); retry next pass"); return null; }
             xr.Chemistry(chemistry);
             Log($"{acc} chemistry: {Describe(chemistry)}");
             (report, allPass) = QcStage.Run(Path.Combine(d, "02_fetch", "spectra"), Path.Combine(d, "02b_qc_probe"), profile, _m, ParamsFile(acc, profile), _runDate, probeFiles, probe: true, gates: QcFor(acc, profile));
@@ -1765,8 +1782,8 @@ public sealed class BatchRunner
     /// </summary>
     internal const string IsobaricDesignStatus = "waiting_isobaric_design";
 
-    /// <summary>A deposit PRIDE has no record of, which ProteomeXchange says another repository hosts (MassIVE, iProX,
-    /// jPOST). It settles here until the engine fetches from that repository.</summary>
+    /// <summary>A deposit PRIDE has no record of, which ProteomeXchange says a repository the engine cannot fetch from hosts
+    /// (iProX, jPOST). MassIVE's are taken (<see cref="ScreenMassiveAsync"/>, decision 0150).</summary>
     internal const string OtherRepositoryStatus = "waiting_other_repository";
 
     /// <summary>
@@ -1874,8 +1891,8 @@ public sealed class BatchRunner
         JsonObject manifest;
         try
         {
-            manifest = await FetchStage.RunAsync(FetchRequestFor(acc, Pick.All, DepositFor(acc, profile)) with { Calibrated = calibrated },
-                _files, ct, m => Log($"{acc} FETCH {m}")).ConfigureAwait(false);
+            manifest = await FetchAsync(FetchRequestFor(acc, Pick.All, DepositFor(acc, profile)) with { Calibrated = calibrated },
+                ct, m => Log($"{acc} FETCH {m}")).ConfigureAwait(false);
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
@@ -1950,12 +1967,12 @@ public sealed class BatchRunner
             // A restart since the probe lost the cache: read it again, from the same sources.
             try
             {
-                var all = await _files.ListFilesAsync(acc, ct).ConfigureAwait(false);
+                var all = await ListFilesAsync(acc, ct).ConfigureAwait(false);
                 chemistry = await ChemistryAsync(acc, all, all.Where(f => f.FileName.EndsWith(".raw", StringComparison.OrdinalIgnoreCase)).Select(f => f.FileName).ToList(), profile, ct).ConfigureAwait(false);
             }
             catch (Exception ex) when (Envelope.IsUnavailable(ex) || FetchStage.IsTransient(ex))
             {
-                Log($"{acc} chemistry: PRIDE unavailable before the search ({ex.Message}); retry next pass");
+                Log($"{acc} chemistry: {Host(acc)} unavailable before the search ({ex.Message}); retry next pass");
                 Record(acc, ("status", "search_interrupted"), ("detail", "chemistry could not be read before the search"));
                 return;
             }
@@ -2930,19 +2947,20 @@ public sealed class BatchRunner
     {
         string dir = Path.Combine(Run(acc), "01_chemistry");
         Directory.CreateDirectory(dir);
-        var project = await _search.TryGetProjectAsync(acc, ct).ConfigureAwait(false);
+        var record = OnMassive(acc) ? await MassiveRecordAsync(acc, ct).ConfigureAwait(false) is { } massive ? RepositoryChemistry.From(massive) : null
+            : RepositoryChemistry.From(await _search.TryGetProjectAsync(acc, ct).ConfigureAwait(false));
         Readers.SdrfDocument? deposited = null, curated = null;
         var sdrf = all.FirstOrDefault(f => f.FileName.EndsWith(".sdrf.tsv", StringComparison.OrdinalIgnoreCase))
                    ?? all.FirstOrDefault(f => f.FileName.Contains("sdrf", StringComparison.OrdinalIgnoreCase) && f.FileName.EndsWith(".tsv", StringComparison.OrdinalIgnoreCase));
         if (sdrf is not null)
         {
             string path = Path.Combine(dir, sdrf.FileName);
-            if (!File.Exists(path)) path = await _files.DownloadAsync(sdrf, dir, ct).ConfigureAwait(false);
+            if (!File.Exists(path)) path = await DownloadAsync(sdrf, dir, ct).ConfigureAwait(false);
             deposited = new Readers.SdrfDocument(path);
         }
         if (_q.Designs?.For(acc) is { } c && File.Exists(c)) curated = new Readers.SdrfDocument(c);
         // G40: a profile that ships a modification for a thiol reagent (NBF-Cl) searches such a deposit instead of parking it.
-        var chem = ChemistryDetector.Detect(project, curated, deposited, rawFiles, profile.ThiolReagents);
+        var chem = ChemistryDetector.DetectFrom(record, curated, deposited, rawFiles, profile.ThiolReagents);
         // D95, D100: a reagent the probe's own spectra named (Qc.ReagentProbe) outranks every source read above. It is kept
         // in the state, so a restart, a retry or the controller taking a worker's package searches with it.
         chem = Qc.ReagentProbe.Apply(chem, Entry(acc)?[Qc.ReagentProbe.AlkylationKey]);
@@ -3465,7 +3483,7 @@ public sealed class BatchRunner
                 return false;
             }
             // The whole deposit's raw files, which never come here: what the duplicate screen compares the next deposits with.
-            foreach (var f in (await _files.ListFilesAsync(acc, ct).ConfigureAwait(false)).Where(f => f.FileName.EndsWith(".raw", StringComparison.OrdinalIgnoreCase)
+            foreach (var f in (await ListFilesAsync(acc, ct).ConfigureAwait(false)).Where(f => f.FileName.EndsWith(".raw", StringComparison.OrdinalIgnoreCase)
                          && (_q.ExceptionFor(acc) is not { SelectsFiles: true } x || x.Keeps(f.FileName))))
                 raws[f.FileName] = f.FileSizeBytes;
             var facts = new JsonObject { ["profile"] = profile.Key };
@@ -3840,7 +3858,7 @@ public sealed class BatchRunner
     {
         string acc = e.Accession;
         List<UsefulProteomicsDatabases.PrideArchiveFile> all, listing;
-        try { all = await _files.ListFilesAsync(acc, ct).ConfigureAwait(false); }
+        try { all = await ListFilesAsync(acc, ct).ConfigureAwait(false); }
         catch (Exception ex) when (FetchStage.IsTransient(ex)) { Log($"{acc} size listing failed ({ex.Message}); retry next pass"); return false; }
         listing = all.Where(f => f.FileName.EndsWith(".raw", StringComparison.OrdinalIgnoreCase)).ToList();
         if (_q.ExceptionFor(acc) is { SelectsFiles: true } exception) listing = listing.Where(f => exception.Keeps(f.FileName)).ToList();
@@ -3850,7 +3868,7 @@ public sealed class BatchRunner
         {
             DepositChemistry chem;
             try { chem = await ChemistryAsync(acc, all, listing.Select(f => f.FileName).ToList(), passed, ct).ConfigureAwait(false); }
-            catch (Exception ex) when (Envelope.IsUnavailable(ex) || FetchStage.IsTransient(ex)) { Log($"{acc} chemistry: PRIDE unavailable ({ex.Message}); retry next pass"); return false; }
+            catch (Exception ex) when (Envelope.IsUnavailable(ex) || FetchStage.IsTransient(ex)) { Log($"{acc} chemistry: {Host(acc)} unavailable ({ex.Message}); retry next pass"); return false; }
             if (UnsearchableChemistry(chem) is { } wait)
             {
                 Log($"{acc} SCREENED OUT ({wait}): the worker's pass (package {Entry(acc)?["probe_package_utc"]}) is not searched; chemistry {Describe(chem)}");
@@ -4227,7 +4245,7 @@ public sealed class BatchRunner
     /// as the controller would. A key the facts lack is recorded as null.
     /// </summary>
     internal static readonly IReadOnlyList<string> SearchFactKeys =
-        ["probe_precursor_offsets_ppm", Qc.ReagentProbe.AlkylationKey, "label_from_spectra", RouteClassesKey];
+        ["probe_precursor_offsets_ppm", Qc.ReagentProbe.AlkylationKey, "label_from_spectra", "hosting_repository", RouteClassesKey];
 
     /// <summary>A search worker's deposit taken from its assignment, before the fetch.</summary>
     internal const string AssignedForSearchStatus = "assigned_for_search";

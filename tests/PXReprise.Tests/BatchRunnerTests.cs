@@ -616,7 +616,7 @@ public class BatchRunnerTests
     public async Task ADepositAnotherRepositoryHostsSettlesByNameInsteadOfRetryingForEver()
     {
         var (runner, search, files, dir) = Runner();
-        search.ProteomeXchange["PXD057243"] = FakeSearch.PxXml("PXD057243", "MassIVE");
+        search.ProteomeXchange["PXD057243"] = FakeSearch.PxXml("PXD057243", "iProX");
         search.ProteomeXchange["PXD000301"] = FakeSearch.PxXml("PXD000301", "PRIDE");
         search.ProteomeXchangeFailures["PXD000302"] = new HttpRequestException("x", null, System.Net.HttpStatusCode.ServiceUnavailable);
 
@@ -628,8 +628,8 @@ public class BatchRunnerTests
         Assert.Multiple(() =>
         {
             Assert.That(ds["PXD057243"]!["status"]!.GetValue<string>(), Is.EqualTo(BatchRunner.OtherRepositoryStatus));
-            Assert.That(ds["PXD057243"]!["hosting_repository"]!.GetValue<string>(), Is.EqualTo("MassIVE"));
-            Assert.That(ds["PXD057243"]!["detail"]!.GetValue<string>(), Does.Contain("ProteomeXchange names MassIVE"));
+            Assert.That(ds["PXD057243"]!["hosting_repository"]!.GetValue<string>(), Is.EqualTo("iProX"));
+            Assert.That(ds["PXD057243"]!["detail"]!.GetValue<string>(), Does.Contain("ProteomeXchange names iProX"));
             Assert.That(runner.Settled("PXD057243"), Is.EqualTo(BatchRunner.OtherRepositoryStatus));
             foreach (var acc in new[] { "PXD000301", "PXD000302", "PXD000303" })
                 Assert.That(runner.Settled(acc), Is.Empty, $"{acc} is tried again next pass");

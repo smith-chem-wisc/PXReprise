@@ -35,7 +35,7 @@ public static class DecisionsNeeded
         ["waiting_species"] = new("The probe runs' own spectra say another species than the deposit's record (D35).",
             "record each run's species in a curated SDRF; approve and search that species; or exclude the deposit"),
         // v0.4.43: also a record naming two of the question's own species (human and mouse), searched whole as one before.
-        ["waiting_other_organism"] = new("The deposit's PRIDE record names another organism beside the one it is queued as, outside the question or a second of the question's own (human and mouse): runs of another species, a host and its pathogen, a xenograft, or a mislabel.",
+        ["waiting_other_organism"] = new("The deposit's repository record names another organism beside the one it is queued as, outside the question or a second of the question's own (human and mouse): runs of another species, a host and its pathogen, a xenograft, or a mislabel.",
             // v0.4.43 (the maintainer, 2026-11-08: "These dual species repos should be split and that should be an option for the human").
             "split it into one search per species ([splits.<accession>] by = \"species\", one group per species with its include_files and species; each is delivered as <accession>-<group>); say which runs to search ([exceptions] include_files / exclude_files) or what all its runs are ([exceptions] species); or exclude the deposit"),
         // v0.4.43: a raw file is in one group of a split only, checked against PRIDE's file list.
