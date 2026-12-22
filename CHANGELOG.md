@@ -13,6 +13,29 @@ One release holds the engine (`pxreprise`) and `datarepo`, under one version, fo
 A new version of the engine never changes a finished result. Methods live in versioned profiles
 (`label-free-dda@2`), and every result's `provenance.json` records the PXReprise version that made it.
 
+## Unreleased
+
+A new profile version, `label-free-dda@20`, has GPTMD also try each modification the database already lists at the
+peptide's other residues.
+
+**MetaMorpheus:** unchanged (1.1.17, as `label-free-dda@19`).
+
+**Machine file:** nothing to change.
+
+**Safe mid-batch?** Yes. A question takes `label-free-dda@20` by naming it; deposits already searched keep their version.
+
+**Adopting:** a swap only.
+
+- **`label-free-dda@20`: `@19` with MetaMorpheus's "Try database modifications at other residues"**
+  (`AddAlternativeSitesForDatabaseMods`, MetaMorpheus #2913;
+  [decision 0136](docs/decisions/0136-gptmd-tries-database-modifications-at-other-residues.md)). A match to a peptide
+  carrying a database modification (a UniProt phosphoserine, say) leaves no precursor mass unexplained, so GPTMD never
+  tried that modification anywhere else. Now it moves each one to the peptide's other residues where the same chemistry
+  fits, scores and filters each move as any GPTMD candidate, and adds those that tie or beat the database's own
+  placement. Measured with entrapment on a phospho-enriched deposit: 508 sites added on target proteins and 5 on shuffled
+  partners (1.0%, against GPTMD's own 1.17%), and the search at 1% reports 64 more modification sites at the same false
+  rate. On a deposit enriching nothing it barely acts (8 sites). Nothing else changes.
+
 ## 1.2.0 (2026-12-21)
 
 Three new profile versions run MetaMorpheus 1.1.17 with cleavage-blocking modifications respected in calibration, GPTMD
