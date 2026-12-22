@@ -345,7 +345,7 @@ quantity sits on a precursor where label-free's sits on a peptidoform.
 - **The library is part of what was measured.** Its file name and sha256 come from the search provenance's input of role
   `spectral_library` (`datasets.spectral_library`, `spectral_library_sha256`). An ingest with no such input is refused.
   The input of role `spectral_library_build_record` is copied into `sources/`. If its schema is
-  `pxreprise-dia-library-build/1` or `pxreprise-dia-library-search/1`, its `library.sha256` must be the searched
+  `pxreprise-dia-library-build/1`, `/2` or `pxreprise-dia-library-search/1`, its `library.sha256` must be the searched
   library's, or the ingest is refused. Any other record is copied unread (`dia_library_record_unread`).
 - **Every run has rows, unless the search skipped it and says so:** the provenance's `dia_precursors.runs_skipped`.
   - A run listed there with rows is refused.

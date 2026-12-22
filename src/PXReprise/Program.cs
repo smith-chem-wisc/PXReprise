@@ -63,13 +63,13 @@ public static class Program
 
     public static async Task<int> RunAsync(string[] argv, TextWriter stdout, CancellationToken ct,
         Func<IProjectSearch>? searchFactory = null, Func<Census.IRankSource>? rankSource = null, Func<Fetch.IMassiveFiles>? massiveFiles = null,
-        Func<Search.DiaLibrary.Predictors>? diaPredictors = null)
+        Func<Search.DiaPrediction.Models>? diaModels = null)
     {
         try
         {
             var args = new Arguments(argv, Flags);
             if (args.Words.Count == 0) throw new UsageException($"a verb is required: {string.Join(", ", Verbs)}");
-            object? data = await Dispatch(args, ct, searchFactory, rankSource, massiveFiles, diaPredictors).ConfigureAwait(false);
+            object? data = await Dispatch(args, ct, searchFactory, rankSource, massiveFiles, diaModels).ConfigureAwait(false);
             return Envelope.Ok(stdout, data);
         }
         catch (Exception e)
@@ -80,7 +80,7 @@ public static class Program
     }
 
     private static async Task<object?> Dispatch(Arguments args, CancellationToken ct, Func<IProjectSearch>? searchFactory, Func<Census.IRankSource>? rankSource = null,
-        Func<Fetch.IMassiveFiles>? massiveFiles = null, Func<Search.DiaLibrary.Predictors>? diaPredictors = null)
+        Func<Fetch.IMassiveFiles>? massiveFiles = null, Func<Search.DiaPrediction.Models>? diaModels = null)
     {
         switch (args.Words[0])
         {
@@ -578,13 +578,13 @@ public static class Program
                 //   pxreprise library pull <chain> --machine m.toml   fetch the cloud's newer versions and make the newest current
                 //   pxreprise library seed <chain> --machine m.toml   start the cloud's copy of a chain from this machine
                 // 2026-11-30 (PR-D2, design/PLAN_dia-1.md):
-                //   pxreprise library dia <chain> --machine m.toml --databases a.xml,b.xml --out <folder> [--version N]
-                //     [--dissociation HCD]   a DIA search's targets from the chain and the searches that built it
-                //     (Search/DiaLibrary.cs). It reads the chain, never writes it, and makes no decoys yet.
+                //   pxreprise library dia <chain> --machine m.toml --databases a.xml,b.xml --nce 27[,30] --out <folder> [--version N]
+                //     a DIA search's library from the chain and the searches that built it, one per collision energy (Search/DiaLibrary.cs,
+                //     decision 0149). It reads the chain and never writes it.
                 var rest = args.Words.Skip(1).ToList();
                 if (!(rest is ["list"] || rest is ["repair", _] || rest is ["pull", _] || rest is ["seed", _] || rest is ["dia", _]))
-                    throw new UsageException("usage: pxreprise library list --machine m.toml, library repair <organism> --machine m.toml --reason \"...\" [--databases a.xml,b.xml] [--remove-deposits PXD1,PXD2], library pull <chain> --machine m.toml, library seed <chain> --machine m.toml, or library dia <chain> --machine m.toml --databases a.xml,b.xml --out <folder> [--version N] [--dissociation HCD]");
-                args.AllowOnly("machine", "reason", "databases", "profiles", "remove-deposits", "out", "version", "dissociation");
+                    throw new UsageException("usage: pxreprise library list --machine m.toml, library repair <organism> --machine m.toml --reason \"...\" [--databases a.xml,b.xml] [--remove-deposits PXD1,PXD2], library pull <chain> --machine m.toml, library seed <chain> --machine m.toml, or library dia <chain> --machine m.toml --databases a.xml,b.xml --nce 27[,30] --out <folder> [--version N]");
+                args.AllowOnly("machine", "reason", "databases", "profiles", "remove-deposits", "out", "version", "nce");
                 var libMachine = Machine.Load(args.Required("machine"));
                 string root = libMachine.SpectralLibraryRoot;
                 if (rest[0] == "list") return Search.SpectralLibrary.List(root);
@@ -597,9 +597,10 @@ public static class Program
                         ? int.TryParse(vs, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out int vn) && vn > 0 ? vn
                             : throw new UsageException($"--version {vs}: a chain version is a positive whole number")
                         : null;
-                    var predictors = diaPredictors?.Invoke() ?? Search.DiaLibrary.Koina(ct);
+                    var energies = Search.DiaLibrary.ParseEnergies(args.Option("nce") ?? throw new UsageException("library dia needs --nce: the deposit's normalized collision energy, at which every spectrum is predicted"));
+                    var models = diaModels?.Invoke() ?? Search.DiaPrediction.Local(libMachine.PrositWeights, libMachine.MaxThreads);
                     return Search.DiaLibrary.FromRegistry(root, rest[1], diaVersion, diaDatabases, args.Required("out"),
-                        Search.DiaLibrary.ParseDissociation(args.Option("dissociation")), predictors, Console.Error);
+                        energies, models, Console.Error);
                 }
                 using var libCloud = Search.LibraryCloud.Open(libMachine.SpectralLibraryRemote);
                 if (rest[0] is "pull" or "seed")

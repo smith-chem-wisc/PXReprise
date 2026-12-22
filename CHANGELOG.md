@@ -22,7 +22,7 @@ MetaMorpheus wrote no SDRF of its search.
 
 **MetaMorpheus:** unchanged (1.1.17, as `label-free-dda@19`).
 
-**Machine file:** nothing to change.
+**Machine file:** one new optional key, `prosit_weights`, for `library dia` alone (below). Nothing to change.
 
 **Databases:** `label-free-dda@20` and `tmt-dda@10` need the agingPTM-v12 files in the machine's `database_dir` (UniProt 2026_04;
 their record is `data/ptm-db/agingPTM-v12`). A question with isoform overlays names the v12 ones beside them.
@@ -49,6 +49,10 @@ their record is `data/ptm-db/agingPTM-v12`). A question with isoform overlays na
   (`ProteinGroupsFromLibrary`; [decision 0148](docs/decisions/0148-dia-protein-groups-come-from-the-library.md)). A DIA profile
   states its task's settings in the new `[metamorpheus_settings.dia_library_search]`. It is pending: `pxreprise search` runs it by
   hand, and the batch routes no DIA deposit to it. Its amounts are provisional, since the DIA accuracy test failed.
+- **`library dia` now makes a library a DIA search can use:** each target with one permuted decoy, and every spectrum and time
+  predicted on this computer ([decision 0149](docs/decisions/0149-dia-libraries-are-predicted-on-this-computer.md)). It asked
+  Koina for times before, and made no decoys. It needs `--nce`, the deposit's collision energy, and the machine file's
+  `prosit_weights` ([docs/commands.md](docs/commands.md#library)). `--dissociation` is gone: the spectra are HCD.
 - **Statistics keep each sample's individual when MetaMorpheus wrote no SDRF.** `pxreprise differential` reads
   `characteristics[individual]`, and the strata, from the search's `experiment.sdrf.tsv`. MetaMorpheus refuses to write it
   for a TMT search whose SDRF leaves out the kit's unused channels. The samples were then fitted as independent, so people
