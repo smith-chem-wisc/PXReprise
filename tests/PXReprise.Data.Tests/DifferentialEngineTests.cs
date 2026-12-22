@@ -242,6 +242,27 @@ public class DifferentialEngineTests
         Assert.That(() => Register(bundle, WithSdrf(new string('3', 64))), Throws.TypeOf<RunnerException>().With.Message.Contains("was not computed"));
     }
 
+    /// <summary>The SDRF the search was given is an input of the search record: the stage's <c>design_sdrf</c> binds through it (G218).</summary>
+    [Test]
+    public void TheSdrfTheSearchWasGivenBindsThroughTheRecordsInputs()
+    {
+        const string sdrf = "PXD999999.sdrf.tsv";
+        var sha = new string('5', 64);
+        var bundle = Ingest(() => EditJson(Path.Combine(SearchDir, "provenance.json"), p => p["inputs"]!.AsArray().Add(new JsonObject
+        {
+            ["path"] = $"run_test/PXD999999/04_search/design/{sdrf}", ["root"] = "work_root", ["size_bytes"] = 1, ["sha256"] = sha,
+        })));
+        string WithDesign(string inputSha) => Stage(bundle, edit: s =>
+        {
+            EditJson(Path.Combine(s, DifferentialEngine.ProvenanceFile), p => p["inputs"]!.AsArray().Add(new JsonObject { ["path"] = sdrf, ["sha256"] = sha }));
+            EditJson(Metadata(s), m => m["inputs"]!.AsArray().Add(new JsonObject { ["role"] = "design_sdrf", ["file"] = sdrf, ["sha256"] = inputSha }));
+        });
+        var artefact = Register(bundle, WithDesign(sha)).Written.Single();
+        var analysis = ArrowTables.ReadParquet(artefact.TablePath("differential_analyses")!).Rows.Single();
+        Assert.That((IEnumerable<object?>)analysis["bound_roles"]!, Is.EqualTo(new[] { "peptide_quant", "protein_group_quant", "design_sdrf" }));
+        Assert.That(() => RegisterElsewhere(bundle, WithDesign(new string('6', 64))), Throws.TypeOf<RunnerException>().With.Message.Contains("its search record lists no such file"));
+    }
+
     /// <summary>The stage names the operator's SDRF <c>corrected_sdrf</c>, and the bundle keeps it as its <c>sdrf</c> source
     /// (G107): it binds to that source when it is the same file, by name and sha256, and to nothing else (PXR-R95).</summary>
     [Test]

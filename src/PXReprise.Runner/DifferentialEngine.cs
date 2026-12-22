@@ -124,7 +124,7 @@ public static class DifferentialEngine
 
         var sources = SourcesOf(bundle);
         var boundStage = BindStage(provenance, bundle, sources, store);
-        var read = ReadAnalyses(stage, provenance, sources, SearchOutputs(bundle, sources), definition);
+        var read = ReadAnalyses(stage, provenance, sources, SearchFiles(bundle, sources), definition);
         var tables = new Dictionary<string, List<IReadOnlyDictionary<string, object?>>>(StringComparer.Ordinal)
         {
             [CatalogBuilder.DifferentialStagesTable] = [StageRow(provenance, read.Analyses.Count)],
@@ -241,18 +241,18 @@ public static class DifferentialEngine
     private static HashSet<string> BoundShas(BundleRef bundle, List<(string Role, string Name, string Sha256)> sources)
     {
         var shas = sources.Select(s => s.Sha256).ToHashSet(StringComparer.Ordinal);
-        shas.UnionWith(SearchOutputs(bundle, sources).Select(o => o.Sha256));
+        shas.UnionWith(SearchFiles(bundle, sources).Select(o => o.Sha256));
         return shas;
     }
 
-    /// <summary>The files the bundle's search record lists among its outputs, by file name and sha256; none when the bundle
+    /// <summary>The files the bundle's search record lists among its inputs and outputs, by file name and sha256; none when the bundle
     /// keeps no copy of the record, or its copy is not the record it was ingested from.</summary>
-    private static List<(string Name, string Sha256)> SearchOutputs(BundleRef bundle, List<(string Role, string Name, string Sha256)> sources)
+    private static List<(string Name, string Sha256)> SearchFiles(BundleRef bundle, List<(string Role, string Name, string Sha256)> sources)
     {
         var copy = Path.Combine(bundle.Path, SearchRecordCopy);
         if (!File.Exists(copy) || !sources.Any(s => s.Role == SearchProvenanceRole && s.Sha256 == BundleWriter.Sha256File(copy))) return [];
         var record = CatalogBuilder.ReadJsonObject(copy, m => new RunnerException(m));
-        return List(record.GetValueOrDefault("outputs")).Select(Map)
+        return new[] { "inputs", "outputs" }.SelectMany(k => List(record.GetValueOrDefault(k))).Select(Map)
             .Select(o => (PathName(Str(o, "path") ?? ""), Str(o, "sha256") ?? "")).Where(o => o.Item2.Length > 0).ToList();
     }
 
@@ -286,7 +286,7 @@ public static class DifferentialEngine
 
     /// <summary>Each analysis's row, results and decisions, with every check on them.</summary>
     private static AnalysesRead ReadAnalyses(string stage, IReadOnlyDictionary<string, object?> provenance, List<(string Role, string Name, string Sha256)> sources,
-        List<(string Name, string Sha256)> searchOutputs, string definition)
+        List<(string Name, string Sha256)> searchFiles, string definition)
     {
         var analyses = new List<IReadOnlyDictionary<string, object?>>();
         var results = new List<IReadOnlyDictionary<string, object?>>();
@@ -320,9 +320,9 @@ public static class DifferentialEngine
                     continue;
                 }
                 var source = sources.Where(s => s.Role == role).ToList();
-                // A role the bundle has no source of (written_sdrf: MetaMorpheus's experiment.sdrf.tsv) binds through the
-                // bundle's search record, which lists the file by name and sha256.
-                if (source.Count == 0 && searchOutputs.Any(o => o.Name == file && o.Sha256 == sha))
+                // A role the bundle has no source of (written_sdrf: MetaMorpheus's experiment.sdrf.tsv; design_sdrf: the
+                // SDRF the search was given) binds through the bundle's search record, which lists the file by name and sha256.
+                if (source.Count == 0 && searchFiles.Any(o => o.Name == file && o.Sha256 == sha))
                 {
                     bound.Add(role);
                     continue;
@@ -339,7 +339,7 @@ public static class DifferentialEngine
                     throw new RunnerException($"{where}: input {role} is {file} ({Short(sha)}), and the bundle"
                         + (source.Count > 0 ? $"'s {role} source is {Named(source)}"
                             : kept.Count > 0 ? $" has no {role} source, and its {BundleRoleOf[role]} source is {Named(kept)}"
-                            : $" has no {role} source and its search record lists no such output")
+                            : $" has no {role} source and its search record lists no such file")
                         + ", so the analysis was not computed from this bundle's files.");
                 bound.Add(role);
             }

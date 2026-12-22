@@ -40,7 +40,7 @@ namespace PXReprise.Differential;
 /// analysis binds to a bundle by its inputs: each is named in <c>DifferentialResults.metadata.json</c> under the role the
 /// bundle records the same file under (<c>peptide_quant</c>, <c>protein_group_quant</c>, <c>experimental_design</c>;
 /// <c>isobaric_design</c>, <c>isobaric_raw_quant</c>, <c>psms</c>, <c>protein_groups</c>), with the sha256 of its bytes.
-/// <c>written_sdrf</c> and <c>corrected_sdrf</c> have no bundle role; <c>observation_table</c> is mzLib's hash of the
+/// <c>written_sdrf</c>, <c>design_sdrf</c> and <c>corrected_sdrf</c> have no bundle role; <c>observation_table</c> is mzLib's hash of the
 /// table it built, not of a file.</para>
 /// </remarks>
 public static class DifferentialStage
@@ -596,6 +596,26 @@ public static class DifferentialStage
 
     private static string Now() => DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture);
 
+    /// <summary>The SDRF MetaMorpheus writes of its search.</summary>
+    private const string WrittenSdrfFileName = "experiment.sdrf.tsv";
+
+    /// <summary>
+    /// The SDRF the search's design was read from, as its provenance records it (<c>experimental_design.sdrf</c>, with its
+    /// sha256), or null when it records none or wrote no design from it (one it refused). MetaMorpheus writes no SDRF of its own for a TMT search whose SDRF leaves out the
+    /// kit's unused channels, and the samples' individuals would be lost with it: repeated samples of one person would be
+    /// fitted as independent people. A run folder moved since is looked in at its own <c>design</c> folder.
+    /// </summary>
+    /// <exception cref="InvalidDataException">The recorded SDRF is gone, or is not the file the search read.</exception>
+    private static string? DesignSdrf(string searchDir, JsonObject searchProv)
+    {
+        if (searchProv["experimental_design"] is not JsonObject design || (bool?)design["written"] != true || (string?)design["sdrf"] is not { } recorded) return null;
+        string sdrf = File.Exists(recorded) ? recorded : Path.Combine(searchDir, "design", recorded.Split('/', '\\')[^1]);
+        if (!File.Exists(sdrf)) throw new InvalidDataException($"{searchDir}: the search wrote no SDRF, and the one its design was read from, {recorded}, does not exist");
+        if ((string?)design["sdrf_sha256"] != RunRecord.Entry(sdrf).Sha256)
+            throw new InvalidDataException($"{sdrf} is not the SDRF the search's design was read from: its sha256 is not the recorded {design["sdrf_sha256"]}");
+        return sdrf;
+    }
+
     /// <summary>A search the stage cannot analyse: recorded as a finding, never a failure.</summary>
     internal sealed class StageRefusal(string kind, string message) : Exception(message)
     {
@@ -619,8 +639,12 @@ public static class DifferentialStage
         public JsonObject IndividualsRecord { get; private set; } = new() { ["source"] = null };
         public bool? MatchBetweenRuns { get; private set; }
         private bool _individualsUsed;
-        /// <summary>The corrected SDRF the individuals are read from; null reads the SDRF the search wrote.</summary>
-        private string? _individualsSdrf;
+        private (string Role, string Path)? _samplesSdrf;
+        /// <summary>The SDRF the individuals and strata are read from, and its role: a corrected one (<see cref="Isobaric"/> sets
+        /// it), else the one the search wrote, else the one it was given (<see cref="DesignSdrf"/>).</summary>
+        private (string Role, string Path) SamplesSdrf => _samplesSdrf ??=
+            File.Exists(Path.Combine(task, WrittenSdrfFileName)) || DesignSdrf(searchDir, searchProv) is not { } given
+                ? ("written_sdrf", Path.Combine(task, WrittenSdrfFileName)) : ("design_sdrf", given);
         public Dictionary<string, FileEntry> Inputs { get; } = new(StringComparer.Ordinal);
 
         private static int Plexes(IEnumerable<TmtRow> rows) => rows.Select(r => r.Plex).Distinct(StringComparer.OrdinalIgnoreCase).Count();
@@ -665,7 +689,7 @@ public static class DifferentialStage
             {
                 Role("experimental_design", designFile), Role("peptide_quant", peptidesFile), Role("protein_group_quant", groupsFile),
             };
-            if (_individualsUsed) inputs.Add(Role("written_sdrf", Path.Combine(task, "experiment.sdrf.tsv")));
+            if (_individualsUsed) inputs.Add(Role(SamplesSdrf.Role, SamplesSdrf.Path));
             foreach (var basis in MatchBetweenRuns == true ? new[] { QuantBasis.MsmsOnly, QuantBasis.MbrKept } : new[] { QuantBasis.MsmsOnly })
             {
                 ObservationTable table;
@@ -707,7 +731,7 @@ public static class DifferentialStage
                 _conditionColumns = conditionColumns;
                 // The corrected SDRF is the design analysed, so it names the individuals too (210: Keele's 20 mice, each in
                 // every tissue's plex).
-                _individualsSdrf = Path.GetFullPath(correctedSdrf);
+                _samplesSdrf = ("corrected_sdrf", Path.GetFullPath(correctedSdrf));
                 Corrected = new JsonObject
                 {
                     ["sdrf"] = Path.GetFullPath(correctedSdrf), ["sdrf_sha256"] = Input(correctedSdrf).Sha256,
@@ -776,7 +800,7 @@ public static class DifferentialStage
                     }).ToArray()),
                 });
             inputs.AddRange(new[] { Role("isobaric_raw_quant", raw), Role("psms", psmsFile), Role("protein_groups", groupsFile) });
-            if (_individualsUsed && _individualsSdrf is null) inputs.Add(Role("written_sdrf", Path.Combine(task, "experiment.sdrf.tsv")));
+            if (_individualsUsed && correctedSdrf is null) inputs.Add(Role(SamplesSdrf.Role, SamplesSdrf.Path));
             IsobaricObservationTable table;
             try { table = IsobaricObservationTable.Build(design, psms, groups); }
             catch (ArgumentException e) { throw new InvalidDataException($"{raw} does not fit {Path.GetFileName(designFile)}: {e.Message}", e); }
@@ -872,7 +896,7 @@ public static class DifferentialStage
         /// </summary>
         private StrataPlan Plan(IReadOnlyList<SampleKey> keys, IsobaricMassTag? tag, IReadOnlyDictionary<string, string> conditionOf)
         {
-            string sdrf = _individualsSdrf ?? Path.Combine(task, "experiment.sdrf.tsv");
+            string sdrf = SamplesSdrf.Path;
             var plan = PlanStrata(sdrf, keys, tag, markedStrata, _conditionColumns, conditionOf);
             _strata = plan;
             StrataRecord = new JsonObject
@@ -889,17 +913,16 @@ public static class DifferentialStage
         }
 
         /// <summary>
-        /// Each sample's individual from <c>characteristics[individual]</c> of the SDRF the search wrote, or of the corrected
-        /// SDRF when the stage was given one (210), joined by file (and, isobaric, channel). Null when the SDRF names none. A
+        /// Each sample's individual from <c>characteristics[individual]</c> of <see cref="SamplesSdrf"/>, joined by file (and,
+        /// isobaric, channel). Null when the SDRF names none. A
         /// sample with two, or a deposit naming some samples' and not others', is refused: the runner takes an individual on
         /// every sample or none.
         /// </summary>
         private Dictionary<string, string>? Individuals(IReadOnlyList<ISampleInfo> entries, IsobaricMassTag? tag)
         {
             bool isobaric = tag is not null;
-            string sdrf = _individualsSdrf ?? Path.Combine(task, "experiment.sdrf.tsv");
-            string source = _individualsSdrf is null ? "written_sdrf" : "corrected_sdrf";
-            if (!File.Exists(sdrf)) { IndividualsRecord = new JsonObject { ["source"] = null, ["reason"] = "the search wrote no SDRF" }; return null; }
+            var (source, sdrf) = SamplesSdrf;
+            if (!File.Exists(sdrf)) { IndividualsRecord = new JsonObject { ["source"] = null, ["reason"] = "the search wrote no SDRF, and its record names none it was given" }; return null; }
             var lines = File.ReadAllLines(sdrf).Where(l => l.Length > 0).Select(l => l.Split('\t')).ToList();
             int Col(string name) => Array.FindIndex(lines[0], h => h.Trim().Equals(name, StringComparison.OrdinalIgnoreCase));
             int individual = Col("characteristics[individual]"), searched = Col("comment[searched data file]"), data = Col("comment[data file]"), label = Col("comment[label]");
