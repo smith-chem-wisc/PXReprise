@@ -338,12 +338,53 @@ public class ConfigTests
         Assert.That(releases.GetValueOrDefault("1.1.17")?[2], Does.Match("^[0-9a-f]{64}$"), "releases.tsv lists 1.1.17 with its CommandLine zip's sha256");
     }
 
+    /// <summary>
+    /// label-free-dda@20 is @19 with GPTMD also trying each database modification at the peptide's other residues
+    /// (AddAlternativeSitesForDatabaseMods, MetaMorpheus #2913; D136, decision 0136), and nothing else. Lines, not parsed
+    /// fields. The key must reach the GPTMD task file MetaMorpheus writes, and no other task's.
+    /// </summary>
+    [Test]
+    public void LabelFreeDda20IsAt19WithAlternativeSitesForDatabaseMods()
+    {
+        static List<string> Settings(string name) => File.ReadAllLines(Path.Combine(TestSupport.ProfilesDir, name))
+            .Select(l => System.Text.RegularExpressions.Regex.Replace(l, @"\s+#.*$", "").TrimEnd())
+            .Where(l => l.Length > 0 && !l.StartsWith('#'))
+            .Where(l => !System.Text.RegularExpressions.Regex.IsMatch(l, @"^(id|version|description) = "))
+            .ToList();
+        var nineteen = Settings("label-free-dda-19.toml");
+        var twenty = Settings("label-free-dda-20.toml");
+        int at = nineteen.IndexOf("[metamorpheus_settings.search]");
+        Assert.That(at, Is.GreaterThan(0));
+        Assert.That(twenty, Is.EqualTo(nineteen.Take(at)
+            .Concat(new[] { "[metamorpheus_settings.gptmd]", "AddAlternativeSitesForDatabaseMods = true" })
+            .Concat(nineteen.Skip(at))), "nothing else differs from @19");
+
+        var all = ProfileLoader.LoadDirectory(TestSupport.ProfilesDir);
+        var p20 = all["label-free-dda@20"];
+        Assert.That(p20.MetaMorpheus, Is.EqualTo(all["label-free-dda@19"].MetaMorpheus));
+        Assert.That(p20.MetaMorpheusSettings!.Where(s => s.Scope == "gptmd"),
+            Is.EqualTo(new[] { new MetaMorpheusSetting("gptmd", "AddAlternativeSitesForDatabaseMods", "true") }));
+        Assert.That(all.Where(kv => kv.Value.MetaMorpheusSettings?.Any(s => s.Key == "AddAlternativeSitesForDatabaseMods") == true).Select(kv => kv.Key),
+            Is.EqualTo(new[] { "label-free-dda@20" }), "a released profile never changes");
+
+        // MetaMorpheus's own GPTMD task file (CMD -g) carries the key, off; @20's settings turn it on there and only there.
+        string fixtures = Path.Combine(LibraryFromPsmsTests.RepoRoot(), "tests", "PXReprise.Tests", "Fixtures", "mm-1.1.15");
+        string gptmd = File.ReadAllText(Path.Combine(fixtures, "GptmdTask.toml"));
+        Assert.That(gptmd, Does.Contain("AddAlternativeSitesForDatabaseMods = false"));
+        var (edited, applied) = Search.TaskFiles.ApplySettings(gptmd, Search.TaskKind.Gptmd, p20.MetaMorpheusSettings);
+        Assert.That(edited, Does.Contain("AddAlternativeSitesForDatabaseMods = true").And.Not.Contain("AddAlternativeSitesForDatabaseMods = false"));
+        Assert.That(applied.Select(s => s.Key), Does.Contain("AddAlternativeSitesForDatabaseMods"));
+        foreach (var (file, kind) in new[] { ("SearchTask.toml", Search.TaskKind.Search), ("CalibrationTask.toml", Search.TaskKind.Calibration) })
+            Assert.That(Search.TaskFiles.ApplySettings(File.ReadAllText(Path.Combine(fixtures, file)), kind, p20.MetaMorpheusSettings).Applied
+                .Select(s => s.Key), Does.Not.Contain("AddAlternativeSitesForDatabaseMods"), file);
+    }
+
     [Test]
     public void ShippedProfilesLoadWithTheAgingV1Settings()
     {
         var profiles = ProfileLoader.LoadDirectory(TestSupport.ProfilesDir);
         Assert.That(profiles.Keys, Is.EquivalentTo(new[] { "label-free-dda@1", "label-free-dda@2", "label-free-dda@3", "label-free-dda@4",
-            "label-free-dda@5", "label-free-dda@6", "label-free-dda@7", "label-free-dda@8", "label-free-dda@9", "label-free-dda@10", "label-free-dda@11", "label-free-dda@12", "label-free-dda@13", "label-free-dda@14", "label-free-dda@15", "label-free-dda@16", "label-free-dda@17", "label-free-dda@18", "label-free-dda@19", "label-free-dda-uniprot@1", "label-free-dda-lowres@1", "label-free-dda-lowres@2",
+            "label-free-dda@5", "label-free-dda@6", "label-free-dda@7", "label-free-dda@8", "label-free-dda@9", "label-free-dda@10", "label-free-dda@11", "label-free-dda@12", "label-free-dda@13", "label-free-dda@14", "label-free-dda@15", "label-free-dda@16", "label-free-dda@17", "label-free-dda@18", "label-free-dda@19", "label-free-dda@20", "label-free-dda-uniprot@1", "label-free-dda-lowres@1", "label-free-dda-lowres@2",
             "label-free-dda-lowres@3", "label-free-dda-lowres@4", "label-free-dda-lowres@5", "label-free-dda-lowres@6", "label-free-dda-lowres@7", "label-free-dda-lowres@8", "label-free-dda-lowres@9", "label-free-dda-lowres@10", "label-free-dda-lowres@11", "label-free-dda-lowres@12", "label-free-dda-lowres@13", "tmt-dda@1", "tmt-dda@2", "tmt-dda@3", "tmt-dda@4", "tmt-dda@5", "tmt-dda@6", "tmt-dda@7", "tmt-dda@8", "tmt-dda@9", "dia@1" }));
 
         // D44 (2026-10-17): @8 is @7 on agingPTM-v4; nothing else. No lowres version on v4: it cost an ion-trap run 4% of its PSMs.
