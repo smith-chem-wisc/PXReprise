@@ -30,7 +30,9 @@ public sealed partial class BatchRunner
 
     /// <summary>Whether <paramref name="acc"/>'s files are asked of MassIVE. Kept in the state, so a restart, and a machine that
     /// takes in a worker's pass, know it without asking ProteomeXchange again.</summary>
-    private bool OnMassive(string acc) => Entry(acc)?["hosting_repository"]?.GetValue<string>() == MassiveFetch.Repository;
+    private bool OnMassive(string acc) => HostedByMassive(Entry(acc));
+
+    private static bool HostedByMassive(JsonObject? entry) => entry?["hosting_repository"]?.GetValue<string>() == MassiveFetch.Repository;
 
     /// <summary>The repository <paramref name="acc"/> is fetched from, for the log.</summary>
     private string Host(string acc) => OnMassive(acc) ? MassiveFetch.Repository : "PRIDE";

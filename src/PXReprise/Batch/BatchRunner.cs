@@ -454,7 +454,7 @@ public sealed partial class BatchRunner
         // is added or changed; the look records the new stamp, so a design that still gives none settles it again.
         // The same for a MassIVE deposit waiting for its design SDRF. One an earlier release settled because it could not fetch
         // from MassIVE gets its look now; this release never writes that status for a MassIVE deposit.
-        if (s == OtherRepositoryStatus && entry0?["hosting_repository"]?.GetValue<string>() == MassiveFetch.Repository)
+        if (s == OtherRepositoryStatus && HostedByMassive(entry0))
             return "";
         if (s is IsobaricDesignStatus or MassiveDesignStatus && entry0?["design_stamp"]?.GetValue<string>() != DesignStamp(acc))
             return "";
@@ -1236,7 +1236,7 @@ public sealed partial class BatchRunner
             try
             {
                 if (words is not null)
-                    onMassive = await MassiveRecordAsync(acc, ct).ConfigureAwait(false) is { } record ? MassiveOrganismPark(record, e.Organism, profile.Databases[e.Organism].Taxon) : null;
+                    onMassive = MassiveOrganismPark((await MassiveRecordAsync(acc, ct).ConfigureAwait(false))!, e.Organism, profile.Databases[e.Organism].Taxon); // the screen read it
                 named = words is not null ? new List<string>() : (await _search.TryGetProjectAsync(acc, ct).ConfigureAwait(false))?.Organisms
                     .Select(o => o.Name).Where(n => !string.IsNullOrWhiteSpace(n)).ToList() ?? new List<string>();
             }

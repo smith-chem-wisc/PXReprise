@@ -42,8 +42,7 @@ public sealed class MassiveFiles : IMassiveFiles
     public async Task<MassiveDataset?> TryGetDatasetAsync(string accession, CancellationToken ct)
     {
         using var client = new MassiveClient();
-        var (found, dataset) = await client.TryGetDatasetAsync(accession, ct).ConfigureAwait(false);
-        return found ? dataset : null;
+        return (await client.TryGetDatasetAsync(accession, ct).ConfigureAwait(false)).Dataset; // null when not found
     }
 }
 

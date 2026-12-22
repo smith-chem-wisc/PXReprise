@@ -52,9 +52,13 @@ public class MassiveBatchTests
     /// <summary>PRIDE, which has nothing of this deposit: any question about its files is a fault.</summary>
     private sealed class NoPride : IPrideFiles
     {
-        public Task<List<PrideArchiveFile>> ListFilesAsync(string a, CancellationToken ct) => throw new InvalidOperationException($"PRIDE was asked for {a}'s files");
+        /// <summary>For the one test whose deposit PRIDE has.</summary>
+        public List<PrideArchiveFile>? Listing { get; init; }
+
+        public Task<List<PrideArchiveFile>> ListFilesAsync(string a, CancellationToken ct) => Listing is not null ? Task.FromResult(Listing) : throw new InvalidOperationException($"PRIDE was asked for {a}'s files");
         public Task<List<string>> ListFtpNamesAsync(string a, CancellationToken ct) => throw new InvalidOperationException($"PRIDE was asked for {a}'s files");
-        public Task<string> DownloadAsync(PrideArchiveFile f, string dir, CancellationToken ct) => throw new InvalidOperationException($"PRIDE was asked for {f.FileName}");
+        public Task<string> DownloadAsync(PrideArchiveFile f, string dir, CancellationToken ct) => Listing is not null
+            ? throw new HttpRequestException("x", null, System.Net.HttpStatusCode.ServiceUnavailable) : throw new InvalidOperationException($"PRIDE was asked for {f.FileName}");
     }
 
     private const string Sheet = "source name\tcharacteristics[organism]\tcomment[cleavage agent details]\tcomment[label]\tcomment[data file]\n"
@@ -69,18 +73,18 @@ public class MassiveBatchTests
         Instruments = new[] { new CvParam { CvLabel = "MS", Accession = "MS:1002523", Name = "Q Exactive HF" } },
     };
 
-    private static (BatchRunner Runner, FakeMassive Massive, FakeSearch Search, string Dir) Runner(bool sheet = true, string extraQuestion = "", string extraMachine = "")
+    private static (BatchRunner Runner, FakeMassive Massive, FakeSearch Search, string Dir) Runner(bool sheet = true, string designs = "[designs]\ndir = \"designs\"\n", NoPride? pride = null)
     {
         string dir = TestSupport.TempDir();
         if (sheet) PlaceSheet(dir);
         var question = QuestionLoader.Load(TestSupport.WriteFile(dir, "question.toml",
             "question = \"q\"\nprofiles = [\"label-free-dda-uniprot@1\"]\n[discover]\nkeywords = [\"muscle\"]\norganisms = [\"Homo sapiens (human)\"]\n"
-            + $"[batch]\nrun_root = \"runs\"\nstate_dir = \"state\"\nqueue = \"queue.json\"\n[designs]\ndir = \"designs\"\n{extraQuestion}"));
+            + $"[batch]\nrun_root = \"runs\"\nstate_dir = \"state\"\nqueue = \"queue.json\"\n{designs}"));
         var machine = Machine.Load(TestSupport.WriteFile(dir, "machine.toml",
-            $"work_root = '{dir}'\nmin_free_gb = 0\n[metamorpheus]\n\"1.1.13\" = 'C:/nowhere/CMD.exe'\n{extraMachine}"));
+            $"work_root = '{dir}'\nmin_free_gb = 0\n[metamorpheus]\n\"1.1.13\" = 'C:/nowhere/CMD.exe'\n"));
         var (massive, search) = (new FakeMassive(), new FakeSearch());
         search.ProteomeXchange[Acc] = FakeSearch.PxXml(Acc, "MassIVE");
-        return (new BatchRunner(question, Profiles, machine, new NoPride(), search, "2026-12-22")
+        return (new BatchRunner(question, Profiles, machine, pride ?? new NoPride(), search, "2026-12-22")
         {
             Massive = massive,
             ProteomeRetrieveForTest = (id, directory) => { string p = Path.Combine(directory, $"{id}_reviewed.xml"); File.WriteAllText(p, "<uniprot/>"); return p; },
@@ -197,6 +201,59 @@ public class MassiveBatchTests
     }
 
     [Test]
+    public async Task TheWholeFetchAsksMassiveToo()
+    {
+        var (runner, massive, _, dir) = Runner();
+        runner.Record(Acc, ("hosting_repository", "MassIVE"));
+        runner.ProbeForTest = (_, _) => Task.FromResult<Profile?>(Profiles["label-free-dda-uniprot@1"]);
+        await runner.RunAsync(new[] { new QueueEntry(Acc, "t", "human") }, CancellationToken.None);
+        Assert.That(massive.Downloaded, Is.EquivalentTo(new[] { "raw/young_1.raw", "raw/old_1.raw" }));
+        Assert.That(BatchLog(dir), Does.Contain("FETCH raw_files=2 of 2"));
+        Assert.That(State(runner)["status"]!.GetValue<string>(), Does.StartWith("skipped_"), "the files are zeros: the full QC stops them");
+    }
+
+    [Test]
+    public async Task APrideDepositsSdrfIsReadFromPride()
+    {
+        var pride = new NoPride { Listing = new() { new() { FileName = "a.raw", FileSizeBytes = 64 }, new() { FileName = "a.sdrf.tsv", FileSizeBytes = 10 } } };
+        var (runner, massive, search, dir) = Runner(pride: pride);
+        search.Results[Acc] = new() { TestSupport.Record(Acc, "Muscle", "digested with trypsin") };
+        Assert.That(await Probe(runner), Is.Null);
+        Assert.That(BatchLog(dir), Does.Contain("chemistry: PRIDE unavailable"));
+        Assert.That(massive.Asked.Concat(massive.Downloaded), Is.Empty);
+    }
+
+    [TestCase("peak/x.mgf")]
+    [TestCase("readme.txt")]
+    public async Task ADepositWithNoRunAtAllWaitsByName(string only)
+    {
+        var (runner, massive, _, _) = Runner();
+        massive.Listing = new() { F(only, 50) };
+        Assert.That(await Probe(runner), Is.Null);
+        Assert.That(State(runner)["status"]!.GetValue<string>(), Is.EqualTo("waiting_massive_format"));
+    }
+
+    [Test]
+    public async Task AQuestionWithNoDesignsFolderWaitsForTheSdrfToo()
+    {
+        var (runner, massive, _, _) = Runner(designs: "");
+        Assert.That(await Probe(runner), Is.Null);
+        Assert.That(State(runner)["status"]!.GetValue<string>(), Is.EqualTo("waiting_massive_sdrf"));
+        Assert.That(massive.Asked, Is.Empty);
+    }
+
+    [Test]
+    public async Task APrideDepositsOutageIsStillNamedPrides()
+    {
+        var (runner, massive, search, dir) = Runner();
+        search.Results[Acc] = new() { TestSupport.Record(Acc, "Muscle", "digested with trypsin") };
+        search.ProjectFailures[Acc] = new HttpRequestException("x", null, System.Net.HttpStatusCode.ServiceUnavailable);
+        Assert.That(await Probe(runner), Is.Null);
+        Assert.That(BatchLog(dir), Does.Contain("organisms: PRIDE unavailable"));
+        Assert.That(massive.Asked, Is.Empty);
+    }
+
+    [Test]
     public async Task AnOutageWhileItsSdrfIsReadIsNamedMassivesAndTriedAgain()
     {
         var (runner, massive, _, dir) = Runner();
@@ -223,7 +280,7 @@ public class MassiveBatchTests
     [Test]
     public void SpeciesAreComparedByTaxonAndARecordThatNamesNoneDecidesNothing()
     {
-        Assert.That(BatchRunner.MassiveOrganismPark(new MassiveDataset { Species = Array.Empty<MassiveSpecies>() }, "human", 9606), Is.Null);
+        Assert.That(BatchRunner.MassiveOrganismPark(new MassiveDataset { Species = null! }, "human", null), Is.Null);
         Assert.That(BatchRunner.MassiveOrganismPark(Dataset("t", new MassiveSpecies("9606", "Homo sapiens (some other spelling)", null!)), "human", 9606), Is.Null);
         Assert.That(BatchRunner.MassiveOrganismPark(Dataset("t", new MassiveSpecies(null!, null!, null!)), "human", 9606), Does.Contain("a species (taxon not given)"));
     }
