@@ -660,8 +660,7 @@ public sealed partial class BatchRunner
             {
                 if (File.Exists(StopFile)) { stopped = true; break; }
                 if (FreeGb() < _m.MinFreeGb) { Log($"free space {FreeGb():0} GB below {_m.MinFreeGb:0} GB floor: stopping"); break; }
-                var busy = running.Select(r => r.Organism).ToHashSet(StringComparer.OrdinalIgnoreCase);
-                var ready = await NextReadyAsync(queue, consumed, busy, ct).ConfigureAwait(false);
+                var ready = await NextReadyAsync(queue, consumed, running, ct).ConfigureAwait(false);
                 if (ready is null && _diskShort)
                 {
                     Log($"a fetch reached the disk floor (free {FreeGb():0} GB): stopping once the {running.Count} search(es) under way finish");
@@ -782,6 +781,11 @@ public sealed partial class BatchRunner
         Record(acc, ("status", probe ? "probe_fetch_unavailable" : "fetch_unavailable"), ("detail", why), ("unavailable_passes", used));
     }
 
+    /// <summary>The species of the searches still under way. A slot is emptied only when the next search needs it, so a finished
+    /// one stays listed: it held PXD065636 back on 2026-12-23.</summary>
+    internal static HashSet<string> SpeciesBeingSearched(IEnumerable<(Task Task, string Organism)> running) =>
+        running.Where(r => !r.Task.IsCompleted).Select(r => r.Organism).ToHashSet(StringComparer.OrdinalIgnoreCase);
+
     /// <summary>
     /// The next deposit ready to search: screened, probed and fully fetched. In queue order, except that a deposit of a
     /// species no running search has goes first (the maintainer: "just try to alternate species"), because two searches of one
@@ -789,7 +793,7 @@ public sealed partial class BatchRunner
     /// <c>catch_up_every</c>-th start is a catch-up re-search instead, when one is due (D39). Null when nothing is left.
     /// </summary>
     private async Task<(QueueEntry, Profile)?> NextReadyAsync(IReadOnlyList<QueueEntry> queue, HashSet<string> consumed,
-        IReadOnlySet<string> busy, CancellationToken ct)
+        IReadOnlyList<(Task Task, string Organism)> running, CancellationToken ct)
     {
         // v0.4.26: the deposits left to the probe worker, set aside for this look only.
         var waiting = new HashSet<string>(StringComparer.Ordinal);
@@ -799,6 +803,8 @@ public sealed partial class BatchRunner
             {
                 if (_m.Workers is not null) TendWorker(queue, consumed);
                 TendSearchWorker(ct);
+                // Asked again at each pick: a search can end while a deposit here is probed.
+                var busy = SpeciesBeingSearched(running);
                 bool catchUpTurn = _m.CatchUpEvery > 0 && (_started + 1) % _m.CatchUpEvery == 0;
                 var catchUp = catchUpTurn ? CatchUpCandidate(queue, consumed, busy) : null;
                 var e = catchUp ?? PickNext(queue, consumed, busy);

@@ -23,6 +23,8 @@ A new version of the engine never changes a finished result. Methods live in ver
 - **A deposit waiting for a re-search stays in ptmQtl's pool while the site still serves it.** The batch pooled only what its state called
   delivered, and queueing a re-search clears that. The next pool then lost those deposits, and the catalog build refused it beside the earlier
   one. The pool now takes every deposit the manifest includes whose newest bundle has pairs, and leaves out one that is no longer served.
+- **A finished search no longer holds back other deposits of its species.** The driver prefers a species no running search has, and counted a
+  finished one until its slot was needed.
 
 ## 1.4.0 (2026-12-23)
 

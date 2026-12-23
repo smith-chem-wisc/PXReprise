@@ -90,6 +90,14 @@ public class SearchAssignmentTests
 
     private static CancellationTokenSource Limit() => new(TimeSpan.FromSeconds(30));
 
+    /// <summary>A finished search keeps its slot until the next one needs it, and must not hold back its species.</summary>
+    [Test]
+    public void AFinishedSearchNoLongerHoldsItsSpecies()
+    {
+        var under = new TaskCompletionSource();
+        Assert.That(BatchRunner.SpeciesBeingSearched([(Task.CompletedTask, "mouse"), (under.Task, "Human")]), Is.EqualTo(new[] { "Human" }));
+    }
+
     [Test]
     public async Task APassIsLeftToTheSearchWorkerWithItsFactsAndNoWalkHereTakesIt()
     {
