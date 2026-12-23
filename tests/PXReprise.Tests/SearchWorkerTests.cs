@@ -49,10 +49,10 @@ public class SearchWorkerTests
 
     /// <summary>A search worker whose release names a database set and a library set, each copied here unchanged. A retry
     /// waits 0.12 s (pass_wait_minutes), so a deposit tried again never holds up the next one.</summary>
-    private static (BatchRunner Runner, string Dir, WorkerShare Share) SearchWorker(string sets = "database_set = \"db-1\"\nlibrary_set = \"lib-1\"\n")
+    private static (BatchRunner Runner, string Dir, WorkerShare Share) SearchWorker(string sets = "database_set = \"db-1\"\nlibrary_set = \"lib-1\"\n", string? name = null)
     {
         string dir = TestSupport.TempDir(), share = Path.Combine(dir, "share");
-        var ws = new WorkerShare(share, WorkerConfig.SearchRole);
+        var ws = new WorkerShare(share, WorkerConfig.SearchRole, name);
         Directory.CreateDirectory(ws.Control);
         Set(Path.Combine(ws.DatabaseSets, "db-1"), Path.Combine(dir, "db"), "human.xml", "<proteins/>");
         Set(Path.Combine(ws.LibrarySets, "lib-1"), Path.Combine(dir, "spectral_libraries"), "registry.json", "{}");
@@ -60,7 +60,7 @@ public class SearchWorkerTests
         ws.PublishQuestion(TestSupport.WriteFile(TestSupport.TempDir(), "question.toml", Question), Array.Empty<string>(), Array.Empty<string>());
         var machine = Machine.Load(TestSupport.WriteFile(dir, "machine.toml",
             $"work_root = '{dir}'\nmin_free_gb = 0\npass_wait_minutes = 0.002\n[metamorpheus]\n\"1.1.11\" = 'C:/nowhere/CMD.exe'\n"
-            + $"[worker]\nshare = '{share}'\nrun_root = 'runs'\nstate_dir = 'state'\nrole = 'search'\n"));
+            + $"[worker]\nshare = '{share}'\nrun_root = 'runs'\nstate_dir = 'state'\nrole = 'search'\n{(name is null ? "" : $"name = '{name}'\n")}"));
         var runner = new BatchRunner(QuestionLoader.Load(ws.QuestionFile), Profiles, machine, new Files(), new FakeSearch(), "2026-12-14")
         {
             WorkerPoll = TimeSpan.FromMilliseconds(50), HeartbeatEvery = TimeSpan.FromMilliseconds(50),
@@ -302,6 +302,27 @@ public class SearchWorkerTests
         await run;
         Assert.That(share.Heartbeat().State, Is.EqualTo("stopped: STOP"));
     }
+    // Two search workers behind one share: each works from its own list and hands back to its own outbox.
+    [Test]
+    public async Task ANamedSearchWorkerTakesOnlyItsOwnAssignments()
+    {
+        var (runner, dir, share) = SearchWorker(name: "labadmin");
+        var beefy = new WorkerShare(share.Root, WorkerConfig.SearchRole, "beefyboy");
+        beefy.WriteAssignments(new[] { Assign(beefy, "PXD000842") });
+        share.WriteAssignments(new[] { Assign(share, "PXD000841") });
+        var calls = new List<string>();
+        runner.FetchWholeForTest = Fetch(runner, dir, calls);
+        runner.SearchForTest = Search(runner, dir, calls);
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var run = runner.RunAsync(Array.Empty<QueueEntry>(), cts.Token);
+        await Until(() => share.ReadyPackages().Count == 1 && share.Heartbeat().State == "waiting for assignments", cts.Token);
+        File.WriteAllText(share.StopFile, "test");
+        await run;
+        Assert.That(calls, Is.EqualTo(new[] { "fetch PXD000841", "search PXD000841" }));
+        Assert.That((beefy.ReadyPackages().Count, beefy.Heartbeat().Utc), Is.EqualTo((0, (DateTime?)null)));
+        Assert.That(Log(dir), Does.Contain("search worker labadmin for the controller behind"));
+    }
+
     [Test]
     public async Task AFailedHandOffIsTriedAgainWithoutSearchingAgain()
     {

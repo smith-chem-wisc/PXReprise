@@ -16,7 +16,7 @@ namespace PXReprise.Batch;
 /// A package is a probed deposit's folder with <c>READY.json</c> written last, naming every file with its size and
 /// SHA-256, so the controller takes nothing half-copied or changed in transit.
 /// </summary>
-public sealed class WorkerShare(string root, string role = WorkerConfig.ProbeRole)
+public sealed class WorkerShare(string root, string role = WorkerConfig.ProbeRole, string? name = null)
 {
     public string Root { get; } = root;
 
@@ -27,14 +27,26 @@ public sealed class WorkerShare(string root, string role = WorkerConfig.ProbeRol
     public string Role { get; } = role is WorkerConfig.ProbeRole or WorkerConfig.SearchRole
         ? role : throw new ArgumentException($"a worker's role is {WorkerConfig.ProbeRole} or {WorkerConfig.SearchRole}, not '{role}'", nameof(role));
 
+    /// <summary>Decision 0115: which of several search workers' files these are; null for the only one, which needs no name.</summary>
+    public string? Name { get; } = name is null || role == WorkerConfig.SearchRole && WorkerConfig.IsName(name)
+        ? name : throw new ArgumentException($"only a search worker has a name, of {WorkerConfig.NameRule}, not '{name}'", nameof(name));
+
     private bool IsSearch => Role == WorkerConfig.SearchRole;
     public string Control => Path.Combine(Root, "control");
-    /// <summary>The search worker's own folder (decision 0115). Hand jobs (<c>jobs\</c>, <c>out\NNN-…</c>) may sit beside.</summary>
-    public string SearchDir => Path.Combine(Root, "search");
+    /// <summary>The search worker's own folder (decision 0115): <c>search\</c>, or <c>search\workers\&lt;name&gt;\</c> for a named
+    /// one. Hand jobs (<c>jobs\</c>, <c>out\NNN-…</c>) may sit beside.</summary>
+    public string SearchDir => Name is null ? Path.Combine(Root, "search") : Path.Combine(NamedSearchers(Root), Name);
+    private static string NamedSearchers(string root) => Path.Combine(root, "search", "workers");
+
+    /// <summary>Every search worker, unnamed or named, that was ever assigned something on this share.</summary>
+    public static IEnumerable<WorkerShare> SearchersSeen(string root) =>
+        (Directory.Exists(NamedSearchers(root)) ? Directory.GetDirectories(NamedSearchers(root)) : []).Select(d => Path.GetFileName(d))
+            .Where(WorkerConfig.IsName).Prepend(null).Select(n => new WorkerShare(root, WorkerConfig.SearchRole, n)).Where(s => File.Exists(s.AssignmentsFile));
+
     public string AssignmentsFile => IsSearch ? Path.Combine(SearchDir, "assigned.tsv") : Path.Combine(Root, "accessions", "assigned.tsv");
     /// <summary>Where packages are handed back: a probe worker's <c>deposits\</c>, a search worker's <c>search\out\</c>.</summary>
     public string Deposits => IsSearch ? Path.Combine(SearchDir, "out") : Path.Combine(Root, "deposits");
-    public string HeartbeatFile => Path.Combine(Root, "status", IsSearch ? "search.json" : "status.json");
+    public string HeartbeatFile => Path.Combine(Root, "status", !IsSearch ? "status.json" : Name is null ? "search.json" : $"search-{Name}.json");
     /// <summary>Decision 0115: per assigned deposit, what only the controller knows and the search needs (<c>facts.json</c>).</summary>
     public string AssignmentFactsDir => Path.Combine(SearchDir, "assignments");
     /// <summary>This role's package schema.</summary>

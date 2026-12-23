@@ -144,7 +144,9 @@ public sealed record Machine(
             string role = (wt.OptionalString("role") ?? WorkerConfig.ProbeRole).ToLowerInvariant();
             if (role is not (WorkerConfig.ProbeRole or WorkerConfig.SearchRole))
                 throw new ConfigException(file, $"'worker.role' must be \"{WorkerConfig.ProbeRole}\" or \"{WorkerConfig.SearchRole}\", not \"{role}\"");
-            worker = new WorkerConfig(wt.RequiredString("share"), Here(wt.RequiredString("run_root")), Here(wt.RequiredString("state_dir")), role);
+            worker = new WorkerConfig(wt.RequiredString("share"), Here(wt.RequiredString("run_root")), Here(wt.RequiredString("state_dir")), role, wt.OptionalString("name"));
+            if (worker.Name is { } name && (role != WorkerConfig.SearchRole || !WorkerConfig.IsName(name)))
+                throw new ConfigException(file, $"'worker.name' = '{name}': only a search worker has a name, of {WorkerConfig.NameRule}");
             wt.RefuseUnknownKeys();
         }
         WorkersConfig? workers = null;
@@ -155,7 +157,9 @@ public sealed record Machine(
             workers = new WorkersConfig(ws.RequiredString("share"), checked((int)(ws.OptionalInteger("window") ?? 6)),
                 ws.OptionalNumber("quiet_hours") ?? 2, ws.OptionalNumber("assignment_hours") ?? 24, checked((int)(ws.OptionalInteger("gap") ?? 5)),
                 checked((int)(ws.OptionalInteger("search_window") ?? 0)), ws.OptionalNumber("search_quiet_hours") ?? 2,
-                ws.OptionalNumber("search_assignment_hours") ?? 72);
+                ws.OptionalNumber("search_assignment_hours") ?? 72, ws.Has("search_workers") ? ws.StringList("search_workers") : null);
+            if (workers.SearchWorkers is { } names && (names.Count == 0 || names.Distinct(StringComparer.Ordinal).Count() < names.Count || !names.All(WorkerConfig.IsName)))
+                throw new ConfigException(file, $"'workers.search_workers' must name each search worker once, by {WorkerConfig.NameRule} (its own [worker] name); it says [{string.Join(", ", names)}]");
             ws.RefuseUnknownKeys();
         }
         // v0.4.35 (the maintainer, 2026-11-02): a raw file is deleted as soon as MetaMorpheus has calibrated it (CalibratedRaws).
@@ -244,14 +248,20 @@ public sealed record Machine(
 /// (<c>gap</c>).
 /// </summary>
 public sealed record WorkersConfig(string Share, int Window = 6, double QuietHours = 2, double AssignmentHours = 24, int Gap = 5,
-    int SearchWindow = 0, double SearchQuietHours = 2, double SearchAssignmentHours = 72);
+    int SearchWindow = 0, double SearchQuietHours = 2, double SearchAssignmentHours = 72, IReadOnlyList<string>? SearchWorkers = null);
 
 /// <summary>
 /// The machine's <c>[worker]</c> (v0.4.26): the controller's share as this machine sees it, and this machine's own run
 /// root and state directory (the question it runs is the controller's copy, whose <c>[batch]</c> is the controller's).
 /// </summary>
-public sealed record WorkerConfig(string Share, string RunRoot, string StateDir, string Role = "probe")
+public sealed record WorkerConfig(string Share, string RunRoot, string StateDir, string Role = "probe", string? Name = null)
 {
+    /// <summary>What <see cref="IsName"/> asks, in words.</summary>
+    internal const string NameRule = "lower-case letters, digits and inner hyphens";
+
+    /// <summary>A search worker's name (decision 0115) is a folder and part of a file name on the share.</summary>
+    public static bool IsName(string name) => System.Text.RegularExpressions.Regex.IsMatch(name, @"\A[a-z0-9]([a-z0-9-]*[a-z0-9])?\z");
+
     /// <summary>Probes the deposits the controller assigns, and hands back a pass or a park (v0.4.26).</summary>
     public const string ProbeRole = "probe";
 

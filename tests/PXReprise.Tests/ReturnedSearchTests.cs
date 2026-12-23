@@ -94,11 +94,11 @@ public class ReturnedSearchTests
         public Task Go(CancellationToken ct) => Runner.RunAsync(new[] { new QueueEntry(Acc, "t", "human") }, ct);
     }
 
-    private static Controller MakeController(string librarySet = "")
+    private static Controller MakeController(string librarySet = "", string? name = null)
     {
         string root = Path.Combine(TestSupport.TempDir(), "share");
-        var share = new WorkerShare(root, WorkerConfig.SearchRole);
-        var box = MakeBox($"[workers]\nshare = '{root}'\ngap = 99\nsearch_window = 1\n");
+        var share = new WorkerShare(root, WorkerConfig.SearchRole, name);
+        var box = MakeBox($"[workers]\nshare = '{root}'\ngap = 99\nsearch_window = 1\n{(name is null ? "" : $"search_workers = ['{name}', 'beefyboy']\n")}");
         Directory.CreateDirectory(share.Control);
         WorkerShare.CopyTree(Path.Combine(box.Root, "db"), Path.Combine(share.DatabaseSets, "db-1"));
         Sha256Sums.Write(Path.Combine(share.DatabaseSets, "db-1"));
@@ -413,6 +413,31 @@ public class ReturnedSearchTests
         StillOut(refused);
         await Run(refused, () => refused.Did.Contains("search"));
         Assert.That(refused.Box.Log, Does.Not.Contain("assigned again"), "it is this machine's already");
+    }
+
+    // Taken back from labadmin when it went quiet and left to beefyboy, and then labadmin's package arrives.
+    [TestCase("a good search", null)]
+    [TestCase("another build", "it was searched by pxreprise 0.0.1")]
+    [TestCase("no search it can use", "it ran MetaMorpheus 1.1.10")]
+    [TestCase("a failed search", "BEEFY ended it as search_failed")]
+    public async Task APackageForADepositAnotherSearchWorkerHasByNowIsUsedOrLeavesItAlone(string what, string? why)
+    {
+        var c = MakeController(name: "labadmin");
+        new WorkerShare(c.Share.Root, WorkerConfig.SearchRole, "beefyboy").WriteHeartbeat(new JsonObject { ["state"] = "searching" });
+        Returned(c, what == "a failed search" ? "search_failed" : "searched", ready: r => { if (what == "another build") r["pxreprise"] = "0.0.1+other"; },
+            provenance: p => { if (what == "no search it can use") p["tools"]!["MetaMorpheus"]!["expected_release"] = "1.1.10"; });
+        c.Runner.Record(Acc, (BatchRunner.SearchWorkerKey, "beefyboy"));
+        string before = c.Entry["assigned_utc"]!.GetValue<string>();
+        await Run(c, () => why is null ? c.Status == "searched" : c.Box.Log.Contains("SEARCH PACKAGE NOT USED"));
+        Assert.That(c.Did, Is.Empty);
+        Assert.That(c.Share.ReadyPackages(), Is.Empty);
+        if (why is null) return;
+        Assert.Multiple(() =>
+        {
+            Assert.That(c.Box.Log, Does.Contain(why).And.Contain("the deposit is left to the search worker beefyboy still"));
+            Assert.That((c.Status, c.Entry["assigned_utc"]!.GetValue<string>(), (int)c.Entry["worker_attempt"]!, c.Entry[BatchRunner.SearchHereKey]),
+                Is.EqualTo((BatchRunner.SearchAssignedStatus, before, 1, (JsonNode?)null)));
+        });
     }
 
     // Something is in the way of the move: the package stays where it is, and the next look takes it in.

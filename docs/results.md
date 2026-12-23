@@ -73,7 +73,7 @@ spend time on them again.
 | `assigned_to_worker` | Since 0.4.26, with a probing machine (`[workers]`): waiting for that machine's probe. | no |
 | `probed_by_worker` | The probing machine passed it, or the search worker's assignment was taken back. It is fetched whole and searched here, after this machine's own duplicate screen, ahead of the deposits still to be probed here (since 0.4.29). | no |
 | `worker_fallback` | Taken back from the probing machine: it went quiet, its package was refused, or it came from another version. Probed here. | no |
-| `assigned_to_search_worker` | With a machine that runs whole searches (`[workers] search_window`, decision 0115): it passed its probe, and that machine fetches it whole and searches it. Taken back, it becomes `probed_by_worker` and is searched here. | no |
+| `assigned_to_search_worker` | With a machine that runs whole searches (`[workers] search_window`, decision 0115): it passed its probe, and that machine fetches it whole and searches it. With several, `search_worker` names the one. Taken back, it becomes `probed_by_worker` and is searched here, or left to another. | no |
 | `returned_by_search_worker` | The search worker's finished search is here and is being made this machine's: its paths, the next library version, then delivery as `searched`. A batch that stops meanwhile goes on with it at its next start. | no |
 | `handed_off` | On the probing machine (`[worker]`): its package is on the share for the delivering machine. | yes |
 | `assigned_for_search` | On a search worker (`[worker] role = "search"`, decision 0115): taken from its assignment, before its whole fetch. | no |
