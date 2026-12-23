@@ -23,7 +23,8 @@ public sealed record QcFileResult(
     string? IsobaricKit = null,   // v0.4.34: under an isobaric profile, the kit's modification id (IsobaricReporters.ModificationId)
     bool? SpsMs3 = null,          //   and whether its reporters are read in MS3 (null: not an isobaric profile)
     IReadOnlyList<string>? IsobaricChannels = null,   // v0.4.41: the channels that show a sample (IsobaricReporters.Kit), when a kit was read
-    TagEvidence? IsobaricTag = null);                  // v0.4.48 (G108): a TMT kit's reagent, TMT or TMTpro, from the labelled lysine's y1
+    TagEvidence? IsobaricTag = null,                   // v0.4.48 (G108): a TMT kit's reagent, TMT or TMTpro, from the labelled lysine's y1
+    double? HcdEnergy = null);                         // decision 0151: the mean HCD energy the MS2 scan filters state; a DIA library is chosen by it
 
 /// <summary>
 /// What the raw file says about its own acquisition, recorded while the file still exists: the search's
@@ -134,7 +135,16 @@ public static class SpectraQc
         }
         return new QcFileResult(reasons.Count == 0, reasons, scans.Count, ms2.Count, Search.SearchMetrics.PyRound(frac, 4), pairs,
             Search.SearchMetrics.PyRound(runMinutes, 2), charges, Reporters: reporters, IsobaricKit: kit, SpsMs3: spsMs3, IsobaricChannels: channels,
-            IsobaricTag: tag);
+            IsobaricTag: tag, HcdEnergy: MeanHcdEnergy(ms2.Select(s => s.ScanFilter)));
+    }
+
+    /// <summary>The mean normalized HCD energy a Thermo run's MS2 scan filters state (<c>... 372.0000@hcd27.50 [...]</c>), or null
+    /// when none does. A stepped energy's filter states the mean of its steps.</summary>
+    internal static double? MeanHcdEnergy(IEnumerable<string?> ms2Filters)
+    {
+        var stated = ms2Filters.Select(f => System.Text.RegularExpressions.Regex.Match(f ?? "", @"@hcd(\d+(?:\.\d+)?)"))
+            .Where(m => m.Success).Select(m => double.Parse(m.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture)).ToList();
+        return stated.Count == 0 ? null : Search.SearchMetrics.PyRound(stated.Average(), 2);
     }
 
     /// <summary>Counts by value, most common first; ties keep first-seen order (Python's Counter.most_common).</summary>

@@ -161,7 +161,7 @@ Only one batch runs per question at a time; a second `run` is refused while the 
 ```
 pxreprise library list   --machine my-machine.toml
 pxreprise library repair mouse --machine my-machine.toml --reason "why" [--databases a.xml,b.xml]
-pxreprise library dia human --machine my-machine.toml --databases a.xml,b.xml --nce 27 --out <folder> [--version N]
+pxreprise library dia human --machine my-machine.toml --databases a.xml,b.xml --nce 35 --out <folder> [--version N]
 ```
 
 - `list` shows each organism's current spectral library: its version, how many spectra it holds, and how many versions
@@ -188,7 +188,9 @@ pxreprise library dia human --machine my-machine.toml --databases a.xml,b.xml --
     Chronologer predicts the times and Prosit2026MetaMorpheusPTM the spectra. A target is left out when it, its decoy or
     one of the benchmark's two further permutations cannot be predicted. The record counts each reason.
 
-  Use the collision energy the deposit was measured at. The permutations and times are made once, however many energies are
+  Build at about 7 above the instrument's setting: runs set to 27 to 30 are predicted best at about 35
+  ([decision 0151](decisions/0151-the-batch-searches-dia-deposits.md)). For the batch, name the library in the machine file under
+  that energy. The permutations and times are made once, however many energies are
   named. The spectrum model's weights ship with neither PXReprise nor mzLib: download `Prosit2026MetaMorpheusPTM.dat` (14 MB, CC BY
   4.0) from [Zenodo](https://doi.org/10.5281/zenodo.25064622) and name it in the machine file's `prosit_weights`. Another
   file's sha256 is refused. `--version` builds an earlier version. A path holding "contaminant" or "crap" is refused, and an

@@ -68,6 +68,8 @@ public static class QcStage
                     ["run_minutes"] = r.RunMinutes,
                     ["charge_states"] = Obj(r.ChargeStates!),
                 };
+            // Decision 0151: a DIA deposit's library is chosen by its runs' collision energy.
+            if (Search.DiaSearch.IsDia(profile)) report[Path.GetFileName(f)]![Search.DiaLibraryChoice.ReportKey] = r.HcdEnergy;
             // D32 (G24): the file's fragmentation from its own MS2 headers, written into its <raw>.toml at search time.
             if (profile.Fragmentation == "per_file" && r.Ms2AnalyzerDissociation is { } pairs)
             {

@@ -27,6 +27,9 @@ public enum ManifestWrite
 /// </summary>
 public static class ManifestEntry
 {
+    /// <summary>The flag of a DIA delivery: its amounts are not to be used yet (decision 0151).</summary>
+    public const string DiaAmountsProvisional = "dia_amounts_provisional";
+
     /// <summary>
     /// A new question's manifest, written the first time a deposit is delivered: the header dataRepo requires
     /// (<c>work_root</c>, <c>store</c>, <c>datasets</c>). An existing manifest (aging's, written by hand) is never touched.
@@ -230,6 +233,12 @@ public static class ManifestEntry
         if (qcFlags.Count > 0)
             // A note, not a manifest flag: QC reporting is not a property of the data dataRepo stores (05_qc is not ingested).
             notes.Add($"QC REPORT: the qc-payload stage recorded {string.Join(", ", qcFlags)}; see 05_qc/provenance.json. The search and its results are unaffected.");
+        if (Search.DiaSearch.IsDia(profile))
+        {
+            // Decision 0151: the identifications stand, the amounts failed the accuracy test of 2026-11-30.
+            flags.Add(DiaAmountsProvisional);
+            notes.Add("DIA AMOUNTS ARE PROVISIONAL: MetaMorpheus's DIA amounts failed our accuracy test, so no differential statistics were run. What was identified stands. The deposit is to be searched again when the amounts are fixed.");
+        }
         notes.Add($"Searched by PXReprise under profile {profile.Key}" + (extras.Count > 0 ? $", with extra databases {string.Join(", ", extras)}" : "") + ".");
         notes.Add($"{Capitalise(e.Organism)}; {Uncapitalise(profile.Description)}. Raw spectra were deleted after the search; {repository}{(fetch?["massive_accession"]?.GetValue<string>() is { Length: > 0 } msv ? $" ({msv})" : "")} is the source of truth and the fetch provenance holds every SHA-256.");
         if (reSearch)

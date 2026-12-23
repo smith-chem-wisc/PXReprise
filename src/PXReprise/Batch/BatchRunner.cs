@@ -458,6 +458,10 @@ public sealed partial class BatchRunner
             return "";
         if (s is IsobaricDesignStatus or MassiveDesignStatus && entry0?["design_stamp"]?.GetValue<string>() != DesignStamp(acc))
             return "";
+        // Decision 0151: a DIA deposit no library fitted gets another look once the machine names one that does.
+        if (s == DiaLibraryChoice.WaitingStatus && entry0?["dia_energies"] is JsonObject set && entry0["organism"]?.GetValue<string>() is { } organism
+            && DiaLibraryChoice.Choose(_m.DiaLibraries, organism, set.ToDictionary(kv => kv.Key, kv => kv.Value?.GetValue<double>())).Library is not null)
+            return "";
         return s is not null && (s is "fetch_failed" or "probe_fetch_failed" or "search_failed"
                                  || s.StartsWith("deferred_", StringComparison.Ordinal) || s.StartsWith("skipped_", StringComparison.Ordinal)
                                  || s.StartsWith("excluded_", StringComparison.Ordinal) || s.StartsWith("waiting_", StringComparison.Ordinal))
@@ -1501,8 +1505,31 @@ public sealed partial class BatchRunner
             Experiment(acc, xr, IsobaricDesignStatus, noDesign);
             return null;
         }
-        Experiment(acc, xr, "probed", $"to be searched under {profile.Key}");
-        return profile;
+        // A worker's machine file names no libraries, so the controller asks this of the worker's pass (<see cref="ScreenWorkerPassAsync"/>).
+        bool waits = _m.Worker is null && ParkedForDiaLibrary(e, profile, report);
+        Experiment(acc, xr, waits ? DiaLibraryChoice.WaitingStatus : "probed", waits ? "no DIA library here fits its collision energy" : $"to be searched under {profile.Key}");
+        return waits ? null : profile;
+    }
+
+    /// <summary>
+    /// Decision 0151: true when a DIA deposit has to wait because none of the machine's libraries fits its runs' collision
+    /// energy. The energies are recorded, so a library named later gives it another look (<see cref="Settled(string)"/>).
+    /// </summary>
+    internal bool ParkedForDiaLibrary(QueueEntry e, Profile profile, JsonObject qcReport)
+    {
+        if (!DiaSearch.IsDia(profile)) return false;
+        var energies = DiaLibraryChoice.Energies(qcReport);
+        var choice = DiaLibraryChoice.Choose(_m.DiaLibraries, e.Organism, energies);
+        if (choice.Library is { } library)
+        {
+            Log($"{e.Accession} DIA LIBRARY {library.Path} ({choice.Reason})");
+            return false;
+        }
+        Log($"{e.Accession} WAITING ({DiaLibraryChoice.WaitingStatus}): {choice.Reason}");
+        var read = new JsonObject();
+        foreach (var (file, energy) in energies) read[file] = energy;
+        Record(e.Accession, ("status", DiaLibraryChoice.WaitingStatus), ("detail", choice.Reason), ("dia_energies", read), ("organism", e.Organism));
+        return true;
     }
 
     /// <summary>
@@ -1952,6 +1979,9 @@ public sealed partial class BatchRunner
             Record(acc, ("qc_excluded", new JsonArray(excl.Select(n => (JsonNode?)n).ToArray())), ("qc_excluded_of", report.Count));
         }
 
+        // Every run's energy, now that every run is here: the probe read a few files' only.
+        if (ParkedForDiaLibrary(e, profile, report)) return;
+        string? diaLibrary = DiaSearch.IsDia(profile) ? DiaLibraryChoice.Choose(_m.DiaLibraries, e.Organism, DiaLibraryChoice.Energies(report)).Library!.Path : null;
         var chainsOff = LibraryChainsOff;
         Log($"{acc} SEARCH starting (profile={profile.Key}, organism={e.Organism}, library=True{(chainsOff.Count == 0 ? "" : $" except {string.Join(", ", chainsOff)}")})");
         Record(acc, ("status", "searching"));
@@ -1983,7 +2013,7 @@ public sealed partial class BatchRunner
             Path.Combine(d, "02b_qc"), overlays, excl, _runDate, acc, LibraryChainsOff: chainsOff,
             CuratedDesign: curated, DesignConditionColumns: _q.Designs is { ConditionColumns.Count: > 0 } ds ? ds.ConditionColumns : null, Chemistry: chemistry,
             ProbePrecursorOffsets: profile.PrecursorWindow == "probe" ? ProbeOffsets(acc) : null,
-            LibraryRouteClasses: LibraryRouteClasses(acc), LibraryReadOnly: IsSearchWorker);
+            LibraryRouteClasses: LibraryRouteClasses(acc), DiaLibrary: diaLibrary, LibraryReadOnly: IsSearchWorker);
         string runtimeRoot = Search.DotnetRuntimes.Root(_m.DotnetRoot);
         var runtimesBefore = Search.DotnetRuntimes.Snapshot(runtimeRoot);
         SearchOutcome outcome;
@@ -2088,7 +2118,7 @@ public sealed partial class BatchRunner
         if (!_m.Differential) return;
         if (DifferentialOff(acc) is { } why)
         {
-            Log($"{acc} DIFFERENTIAL not run: the question keeps the stage off this deposit ({why})");
+            Log($"{acc} DIFFERENTIAL not run: {(_q.ExceptionFor(acc) is { Differential: false } ? $"the question keeps the stage off this deposit ({why})" : why)}");
             Record(acc, ("differential_off", why));
             return;
         }
@@ -2133,7 +2163,10 @@ public sealed partial class BatchRunner
     /// <c>differential = false</c> for this deposit, else null. Such a deposit gets no stage, and a stage already on disk is
     /// not registered.
     /// </summary>
-    internal string? DifferentialOff(string acc) => _q.ExceptionFor(acc) is { Differential: false } e ? e.Reason : null;
+    internal string? DifferentialOff(string acc) =>
+        _q.ExceptionFor(acc) is { Differential: false } e ? e.Reason
+        : Entry(acc) is { } entry && ProfileOf(entry) is { } p && DiaSearch.IsDia(p) ? "a DIA search's amounts are provisional (decision 0151)"
+        : null;
 
     /// <summary>How long one registration may take. It copies the stage into the store: on aging's, 1 MB for a stage that
     /// analysed nothing, up to 342 MB for an isobaric one.</summary>
@@ -3888,7 +3921,7 @@ public sealed partial class BatchRunner
             Record(acc, ("status", IsobaricDesignStatus), ("detail", noDesign), ("design_stamp", DesignStamp(acc)));
             return false;
         }
-        return true;
+        return WorkerProbeQc(acc) is not { } diaQc || !ParkedForDiaLibrary(e, passed, diaQc);
     }
 
     /// <summary>The probe QC report a worker's package brought (<c>02b_qc_probe/qc_report.json</c>), or null when it has none

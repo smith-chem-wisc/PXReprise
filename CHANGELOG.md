@@ -22,7 +22,8 @@ MetaMorpheus wrote no SDRF of its search.
 
 **MetaMorpheus:** unchanged (1.1.17, as `label-free-dda@19`).
 
-**Machine file:** one new optional key, `prosit_weights`, for `library dia` alone (below). Nothing to change.
+**Machine file:** nothing has to change. To have the batch search DIA deposits, add `[dia_libraries.human]` (or another organism) with
+each library's path under its collision energy. `prosit_weights` is a second new optional key, for `library dia` alone.
 
 **Databases:** `label-free-dda@20` and `tmt-dda@10` need the agingPTM-v12 files in the machine's `database_dir` (UniProt 2026_04;
 their record is `data/ptm-db/agingPTM-v12`). A question with isoform overlays names the v12 ones beside them.
@@ -47,15 +48,19 @@ their record is `data/ptm-db/agingPTM-v12`). A question with isoform overlays na
   `BuildPtmDb.cs --peptidoform-1pct require` applies the rule. The default builds as before.
 - **`dia@2`: `dia@1` on MetaMorpheus 1.1.17 and agingPTM-v12, with protein groups from the library's own protein names**
   (`ProteinGroupsFromLibrary`; [decision 0148](docs/decisions/0148-dia-protein-groups-come-from-the-library.md)). A DIA profile
-  states its task's settings in the new `[metamorpheus_settings.dia_library_search]`. It is pending: `pxreprise search` runs it by
-  hand, and the batch routes no DIA deposit to it. Its amounts are provisional, since the DIA accuracy test failed.
+  states its task's settings in the new `[metamorpheus_settings.dia_library_search]`.
+- **The batch searches DIA deposits** when the question names `dia@2` ([decision 0151](docs/decisions/0151-the-batch-searches-dia-deposits.md)).
+  It reads the runs' collision energy and takes the library that fits from the machine file's `[dia_libraries]`. With none, the
+  deposit waits as `waiting_dia_library` until one is named. **Use what a DIA search identifies, not its amounts:** they failed our
+  accuracy test, so no differential statistics are run and the delivery is flagged `dia_amounts_provisional`. A deposit an earlier
+  release parked as `waiting_dia` needs `pxreprise batch retry`.
 - **The batch takes deposits MassIVE hosts** ([decision 0150](docs/decisions/0150-the-batch-takes-deposits-massive-hosts.md)). Queue one by its
   ProteomeXchange accession and organism, with its SDRF in the question's `[designs]` folder; it is then screened, sized, fetched, searched
   and delivered like any other. Without the SDRF it waits as `waiting_massive_sdrf`; with no `.raw` run, as `waiting_massive_format`. A
   MassIVE deposit an earlier release settled as `waiting_other_repository` gets one more look by itself.
 - **`library dia` now makes a library a DIA search can use:** each target with one permuted decoy, and every spectrum and time
   predicted on this computer ([decision 0149](docs/decisions/0149-dia-libraries-are-predicted-on-this-computer.md)). It asked
-  Koina for times before, and made no decoys. It needs `--nce`, the deposit's collision energy, and the machine file's
+  Koina for times before, and made no decoys. It needs `--nce`, about 7 above the instrument's setting, and the machine file's
   `prosit_weights` ([docs/commands.md](docs/commands.md#library)). `--dissociation` is gone: the spectra are HCD.
 - **Statistics keep each sample's individual when MetaMorpheus wrote no SDRF.** `pxreprise differential` reads
   `characteristics[individual]`, and the strata, from the search's `experiment.sdrf.tsv`. MetaMorpheus refuses to write it

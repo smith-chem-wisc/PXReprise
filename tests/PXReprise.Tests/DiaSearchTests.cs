@@ -96,7 +96,7 @@ public class DiaSearchTests
     {
         static List<string> Settings(string name) => File.ReadAllLines(Path.Combine(TestSupport.ProfilesDir, name))
             .Where(l => l.Length > 0 && !l.StartsWith('#'))
-            .Where(l => !System.Text.RegularExpressions.Regex.IsMatch(l, @"^(id|version|description) = ")).ToList();
+            .Where(l => !System.Text.RegularExpressions.Regex.IsMatch(l, @"^(id|version|description|status) = ")).ToList();
         var one = Settings("dia-1.toml").Select(l => l.Replace("agingPTM-v10", "agingPTM-v12").Replace("metamorpheus = \"1.1.16\"", "metamorpheus = \"1.1.17\"")).ToList();
         int at = one.IndexOf("[deposit]");
         Assert.That(Settings("dia-2.toml"), Is.EqualTo(one.Take(at)
@@ -104,7 +104,7 @@ public class DiaSearchTests
             .Concat(one.Skip(at))), "nothing else differs from @1");
 
         var two = Shipped["dia@2"];
-        Assert.That((DiaSearch.IsDia(two), two.MetaMorpheus, two.Status), Is.EqualTo((true, "1.1.17", ProfileStatus.Pending)));
+        Assert.That((DiaSearch.IsDia(two), two.MetaMorpheus, two.Status), Is.EqualTo((true, "1.1.17", ProfileStatus.Available)));
         Assert.That(two.Databases.Values.Select(d => d.Proteome), Is.EqualTo(Shipped["label-free-dda@20"].Databases.Values.Select(d => d.Proteome)));
 
         string Fixture(string release) => File.ReadAllText(Path.Combine(TestContext.CurrentContext.TestDirectory, "Fixtures", release, "DiaLibrarySearchTask.toml"));
@@ -532,7 +532,8 @@ public class DiaSearchTests
             Assert.That(entry, Does.Contain("    search_results: 04_search/mm/Task1DiaLibrarySearchTask\n"));
             Assert.That(entry, Does.Contain("    acquisition: DIA\n    quant_method: label-free\n    metamorpheus: \"1.1.16\"\n"));
             Assert.That(entry, Does.Contain("    files: 2\n"));
-            Assert.That(entry, Does.Contain("    flags: [no_output_sdrf]\n"));
+            Assert.That(entry, Does.Contain("    flags: [no_output_sdrf, dia_amounts_provisional]\n"));
+            Assert.That(entry, Does.Contain("DIA AMOUNTS ARE PROVISIONAL"));
         });
     }
 
