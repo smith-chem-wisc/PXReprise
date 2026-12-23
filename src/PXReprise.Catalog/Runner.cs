@@ -158,8 +158,10 @@ public static class Runner
     /// <summary>The artefacts of <paramref name="all"/> a build serves (<see cref="Serves(ArtefactRef)"/>), and the ones it
     /// skips. Both lists keep <paramref name="all"/>'s order.</summary>
     /// <remarks>An artefact of an older served schema is also skipped when its engine was re-run on the same inputs under a
-    /// newer schema the build serves: the re-run replaces it. Two artefacts of one schema for the same inputs are left for the
-    /// caller, which refuses them as before. Which one a catalog serves is then the operator's decision.</remarks>
+    /// newer schema the build serves: the re-run replaces it. Of artefacts of one schema, definition and set of inputs, only the
+    /// newest is returned, and the others are in neither list: their ids differ only by the software release (mzLib's version), so a
+    /// release that moves mzLib writes them all again (1.3.0, 2026-12-23: the first publish after it was refused). Two artefacts
+    /// for one slot whose inputs or definition differ are left for the caller, which refuses them: that choice is the operator's.</remarks>
     public static (List<ArtefactRef> Served, List<ArtefactRef> Skipped) ServedArtefacts(IEnumerable<ArtefactRef> all)
     {
         var list = all.ToList();
@@ -171,7 +173,10 @@ public static class Runner
         var skipped = new List<ArtefactRef>();
         foreach (var a in list)
             (Serves(a) && System.Version.Parse(a.SchemaVersion) == newest[Key(a)] ? served : skipped).Add(a);
-        return (served, skipped);
+        static string Text(ArtefactRef a, string key) => SourcesPy.Str(SourcesPy.Get(a.Record, key, ""));
+        var latest = served.GroupBy(a => Key(a) + "\n" + Text(a, "definition_id"), StringComparer.Ordinal)
+            .Select(same => same.OrderBy(a => Text(a, "written_utc"), StringComparer.Ordinal).ThenBy(a => a.ArtefactId, StringComparer.Ordinal).Last()).ToHashSet();
+        return (served.Where(latest.Contains).ToList(), skipped);
     }
 
     /// <summary>The artefacts of <paramref name="all"/> that no other of them replaces, in its order. Which one replaces which is

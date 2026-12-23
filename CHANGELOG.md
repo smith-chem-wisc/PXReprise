@@ -15,6 +15,12 @@ A new version of the engine never changes a finished result. Methods live in ver
 
 ## Unreleased
 
+**MetaMorpheus:** no change. **Machine file:** no change. **Safe mid-batch?** Yes. **Adopting:** a swap only.
+
+- **A release that moves mzLib no longer stops the catalog build on any engine's results.** 1.4.0 fixed this for ptmQtl's pools. The GO, Reactome,
+  gene and other engines have the same rule now: of results with the same inputs and definition, the newest is served. Results that differ in
+  either are still refused.
+
 ## 1.4.0 (2026-12-23)
 
 Several machines can run whole searches for one batch. A search whose sheet names ring-opened N-ethylmaleimide no longer fails, and
