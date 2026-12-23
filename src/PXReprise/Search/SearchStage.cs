@@ -363,6 +363,7 @@ public static class SearchStage
             ? r.Chemistry ?? throw new UsageException($"{p.Key} reads each deposit's chemistry (G19), and none was given for this search")
             : null;
         if (chem?.Park is { } park) throw new SearchSetupException($"the deposit's chemistry cannot be searched as read ({park})");
+        chem = CustomModificationFile.Named(p, chem);
         int? window = PrecursorWindow(p, r.ProbePrecursorOffsets, prov);
         var artifacts = ArtifactMods(p, chem);
         var remnants = ProteaseMods(p, chem);
@@ -1137,7 +1138,7 @@ public static class SearchStage
             // read Carbamidomethyl), so a GG site on K can be read against it.
             ["alkylation_reagent"] = Labels.DepositLabeller.Reagent(c.Alkylation),
             ["cysteine_mods"] = new JsonArray(c.CysMods.Select(m => (JsonNode?)new JsonObject
-                { ["name"] = m.Name, ["unimod"] = m.CustomId is null ? m.Unimod : null, ["fixed"] = m.Fixed, ["metamorpheus"] = m.MetaMorpheusId }).ToArray()),
+                { ["name"] = m.Name, ["unimod"] = m.Unimod is "" ? null : m.Unimod, ["fixed"] = m.Fixed, ["metamorpheus"] = m.MetaMorpheusId }).ToArray()),
             ["label"] = Fact(c.Label),
             ["artifacts"] = new JsonArray(c.ArtifactsRead.Select(a => (JsonNode?)new JsonObject { ["kind"] = a.Kind, ["evidence"] = a.Evidence }).ToArray()),
             ["guessed"] = c.AnyGuessed,

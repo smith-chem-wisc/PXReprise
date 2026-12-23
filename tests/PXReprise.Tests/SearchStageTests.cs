@@ -2,6 +2,7 @@ using System.Text.Json.Nodes;
 using PXReprise.Batch;
 using PXReprise.Cli;
 using PXReprise.Config;
+using PXReprise.Discovery;
 using PXReprise.Search;
 
 namespace PXReprise.Tests;
@@ -159,6 +160,32 @@ public class SearchStageTests
 
     private static void QcFragmentation(Rig r, string a, string b) => TestSupport.WriteFile(r.Qc, "qc_report.json",
         """{"a.raw":{"pass":true,"ms2":20,"fragmentation":""" + a + """},"b.raw":{"pass":true,"ms2":20,"fragmentation":""" + b + "}}");
+
+    // PXD011740 (2026-12-23): the probe search asks for ring-opened NEM as the profile's own file names it, and installs the file.
+    [Test]
+    public async Task TheProbeSearchNamesACysteineModificationAsTheProfilesFileDoes()
+    {
+        const string file = "PXReprise_custom_modifications_v2.txt";
+        var r = Setup(library: false, depositChemistry: true);
+        File.AppendAllText(Path.Combine(r.Root, "MetaMorpheus-1.1.11", "Mods", "Mods.txt"),
+            string.Concat("STY".Select(x => $"ID   Phosphorylation\nTG   {x}\nMT   Common Biological\n//\n")));
+        File.Copy(Path.Combine(TestSupport.ProfilesDir, "lists", file), Path.Combine(Directory.CreateDirectory(Path.Combine(r.Root, "lists")).FullName, file));
+        string mods = Directory.CreateDirectory(Path.Combine(r.Machine.MetaMorpheusSettingsRoot, "1.1.11", "Mods")).FullName;
+        var chem = new DepositChemistry(new("trypsin", "test"), null, new("NEM", "test"), [new("Nethylmaleimide+water", "UNIMOD:320", false)], new("label-free", "test"), null);
+        string outDir = Path.Combine(r.Root, "probe");
+
+        Environment.SetEnvironmentVariable("FAKE_MM_SEARCH_KEYS", string.Join(',', ProbeSearch.FastSettings.Select(s => s.Key)
+            .Except(["UpdateSpectralLibrary", "WriteSpectralLibrary"]).Append("PrecursorMassTolerance")));
+        try
+        {
+            await ProbeSearch.RunAsync(r.Profile with { CustomModifications = file }, r.Machine, [Path.Combine(r.Spectra, "a.raw")], chem, null, outDir, default);
+        }
+        finally { Environment.SetEnvironmentVariable("FAKE_MM_SEARCH_KEYS", null); }
+
+        string task = File.ReadAllText(Path.Combine(outDir, "tasks", "probe_SearchTask.toml"));
+        Assert.That(task, Does.Contain(@"Common Artifact\tNethylmaleimide+water on C").And.Not.Contains("Unimod"));
+        Assert.That(File.Exists(Path.Combine(mods, file)), "MetaMorpheus reads the file from its settings folder");
+    }
 
     private const string OrbitrapCid = """{"dissociation_type":"CID","low_res":false}""";
     private const string IonTrapCid = """{"dissociation_type":"LowCID","low_res":true}""";

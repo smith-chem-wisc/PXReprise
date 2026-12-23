@@ -166,7 +166,7 @@ public static class ReagentProbe
     {
         var formOf = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var c in Candidates)
-            if (c.Variable.MetaMorpheusId is { } id) formOf[id.Replace('\t', ':')] = c.Form;
+            if (c.Variable.MetaMorpheusId is { } id) formOf[id.Split('\t')[^1]] = c.Form;   // by name: the profile's own file may give another category
         var keep = new Dictionary<string, Func<string, bool>> { ["Decoy/Contaminant/Target"] = c => c.Trim() == "T" };
         var rows = LightWeightSpectralMatchReader.ReadTsv(allPsms, out var warnings, keep);
         if (warnings.Count > 0) throw new InvalidDataException($"{Path.GetFileName(allPsms)}: mzLib could not read every row ({warnings[0]})");
@@ -184,7 +184,7 @@ public static class ReagentProbe
             var run = perRun.TryGetValue(p.FileName, out var r) ? r : perRun[p.FileName] = new(StringComparer.Ordinal);
             foreach (int i in cs)
             {
-                string form = mods.TryGetValue(i, out var m) ? formOf.GetValueOrDefault(m, $"other: {m}") : UnmodifiedForm;
+                string form = mods.TryGetValue(i, out var m) ? formOf.GetValueOrDefault(m[(m.IndexOf(':') + 1)..], $"other: {m}") : UnmodifiedForm;
                 run[form] = run.GetValueOrDefault(form) + 1;
                 total[form] = total.GetValueOrDefault(form) + 1;
             }

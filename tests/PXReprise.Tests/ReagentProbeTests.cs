@@ -66,6 +66,14 @@ public class ReagentProbeTests
     public void EveryCandidateResolvesToAMetaMorpheusModificationOnC() =>
         Assert.That(ReagentProbe.Candidates.Where(c => c.Variable.MetaMorpheusId is null).Select(c => c.Form), Is.Empty);
 
+    [TestCase("Unimod")]
+    [TestCase("Common Artifact")]   // as PXReprise's own modification file types it
+    public void AFormIsCountedUnderEitherCategory(string category)
+    {
+        string psms = ProbeSearchTests.Psms(new[] { ProbeSearchTests.Row("a", "PEPCK", full: $"PEPC[{category}:Nethylmaleimide+water on C]K") });
+        Assert.That(ReagentProbe.CountForms(psms).Forms, Is.EquivalentTo(new Dictionary<string, int> { ["NEM, ring-opened"] = 1 }));
+    }
+
     // The count: target rows with one candidate sequence and one or two C; each C is one observation.
     [Test]
     public void TheCountTakesEachCysteinesFormFromTheTargetsWithOneOrTwoC()
