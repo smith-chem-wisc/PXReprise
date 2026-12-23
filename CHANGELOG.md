@@ -15,6 +15,11 @@ A new version of the engine never changes a finished result. Methods live in ver
 
 ## Unreleased
 
+## 1.4.1 (2026-12-23)
+
+Two faults that stopped or slowed a batch in 1.4.0 are fixed: a site build refused after a re-search was queued, and a deposit held back by
+a search that had already ended.
+
 **MetaMorpheus:** no change. **Machine file:** no change. **Safe mid-batch?** Yes. **Adopting:** a swap only.
 
 - **A release that moves mzLib no longer stops the catalog build on any engine's results.** 1.4.0 fixed this for ptmQtl's pools. The GO, Reactome,
