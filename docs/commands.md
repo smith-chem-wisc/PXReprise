@@ -210,16 +210,25 @@ machine runs, reading the library set the release names and writing no library, 
 library set (`worker release --database-set`, `--library-set`) and its own copies match them. It never ingests,
 publishes, runs the differential stage or builds a library.
 
+**Several machines can run whole searches for one delivering machine.** Give each a name: `name = "labadmin"` in its `[worker]`
+table, and `search_workers = ["labadmin", "beefyboy"]` in the delivering machine's `[workers]`. A name is lower-case letters, digits
+and inner hyphens, and no two machines may share one. A named worker has its own `assigned.tsv`, `assignments\` and `out\` in
+`search\workers\<name>\` and its own heartbeat, `status\search-<name>.json`. The release, databases, library sets, question and
+`control\STOP` are shared. A single search worker needs no name and uses `search\` itself.
+
 The delivering machine leaves it deposits when `[workers] search_window` is above 0 (the default, 0, leaves it none):
 
-- **What it is assigned:** a deposit that passed its probe, on either machine, while fewer than `search_window` are out.
+- **What it is assigned:** a deposit that passed its probe, on either machine, while fewer than `search_window` are out. With several
+  search workers the window is each one's, and the one with the most room gets the next deposit (the first named, when equal).
   The delivering machine writes `facts.json`, then the deposit's row in `assigned.tsv`, and fetches nothing more of it.
 - **What stays on the delivering machine:** a deposit under a DIA profile, one whose raw files beyond the probe's are there
   already, every deposit while the worker is quiet or the share's release is not the delivering machine's build, and
   every deposit while STOP drains.
 - **Taken back:** every assigned deposit when the worker's heartbeat is older than `search_quiet_hours` (2) or says it
   stopped, and one assigned longer ago than `search_assignment_hours` (72). It is fetched and searched here with no second
-  probe. One whose time ran out is not assigned again.
+  probe. One whose time ran out is not assigned again. With several search workers, a quiet one loses only its own
+  deposits, and another with room may get them. A worker taken out of `search_workers` loses its deposits too, so name a
+  worker that had no name only when nothing is assigned to it.
 - **Taken in:** a finished search in `search\out\` is checked (every file by its SHA-256, the build, question, database set,
   MetaMorpheus and raw files), moved into the deposit's folder, and finished like one run here: the library chain's next
   version from its PSMs, the QC payload, the differential stage, delivery. Its `provenance.json` names this machine's files,

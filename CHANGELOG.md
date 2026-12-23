@@ -13,6 +13,17 @@ One release holds the engine (`pxreprise`) and `datarepo`, under one version, fo
 A new version of the engine never changes a finished result. Methods live in versioned profiles
 (`label-free-dda@2`), and every result's `provenance.json` records the PXReprise version that made it.
 
+## Unreleased
+
+**MetaMorpheus:** no change. **Machine file:** two new optional keys, `[worker] name` and `[workers] search_workers`; without them nothing
+changes. **Safe mid-batch?** Yes. **Adopting:** a swap only.
+
+- **Several machines can run whole searches for one batch** ([decision 0115](docs/decisions/0115-a-search-worker-reads-a-frozen-library.md)).
+  Until now there was room for one: a second would have read the first one's list and overwritten its heartbeat. Name each in its
+  own `[worker] name` and list them in the delivering machine's `[workers] search_workers`. Each gets its own list, outbox
+  (`search\workers\<name>\`) and heartbeat (`status\search-<name>.json`), and up to `search_window` deposits. When one goes quiet, only its
+  deposits are taken back, and another with room may get them. Every search worker must run this release before it is named.
+
 ## 1.3.0 (2026-12-23)
 
 The batch searches DIA deposits, and takes deposits that MassIVE hosts. `dia@2` identifies peptides and proteins against a

@@ -44,6 +44,9 @@ library version it read.
 * Good, because the worker needs no write access to anything of the controller's except its own outbox.
 * Bad, because a worker's search reads an older library version than the controller would at that moment. How often the
   frozen copy is refreshed (at each release, or on a schedule) is still to be set.
+* Good, because any number of search workers can read the same frozen copy. Several are told apart by name
+  (`[worker] name`, `[workers] search_workers`, 2026-12-23), each with its own assignments, outbox and heartbeat; the
+  controller stays the one writer, and finishes their returned searches one at a time.
 * Neutral: `LibraryFromPsms` was written for ion-trap chains. Before a returned Orbitrap search grows a chain, a trial
   checks that it rebuilds a version as MetaMorpheus's own update does. If it does not, the controller either adds no
   spectra from worker searches, or takes MetaMorpheus's update file from the worker and merges it.

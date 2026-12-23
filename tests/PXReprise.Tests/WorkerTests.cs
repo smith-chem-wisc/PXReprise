@@ -249,6 +249,30 @@ public class WorkerTests
             Assert.That((set.SearchWindow, set.SearchQuietHours, set.SearchAssignmentHours), Is.EqualTo((2, 4.0, 96.0)));
             Assert.That(Assert.Throws<ConfigException>(() => Machine.Load(M("[workers]\nshare = 'T'\nsearch_window = -1\n")))!.Message, Does.Contain("'workers.search_window'"));
             Assert.That(Assert.Throws<ConfigException>(() => Machine.Load(M("[workers]\nshare = 'T'\nsearch_assignment_hours = 0\n")))!.Message, Does.Contain("search_assignment_hours"));
+            Assert.That((set.SearchWorkers, Machine.Load(M(Worker)).Worker!.Name), Is.EqualTo(((IReadOnlyList<string>?)null, (string?)null)), "one search worker needs no name");
+            Assert.That(Machine.Load(M("[workers]\nshare = 'T'\nsearch_workers = ['labadmin', 'beefy-boy2']\n")).Workers!.SearchWorkers, Is.EqualTo(new[] { "labadmin", "beefy-boy2" }));
+            Assert.That(Machine.Load(M(Worker + "role = 'search'\nname = 'labadmin'\n")).Worker!.Name, Is.EqualTo("labadmin"));
+            foreach (string bad in new[] { "[]", "['a', 'a']", "['a', 'LabAdmin']", "['a\\b']", "['-a']", "['..']" })
+                Assert.That(Assert.Throws<ConfigException>(() => Machine.Load(M($"[workers]\nshare = 'T'\nsearch_workers = {bad}\n")), bad)!.Message, Does.Contain("'workers.search_workers'"));
+            foreach (string bad in new[] { "name = 'labadmin'\n", "role = 'search'\nname = 'Lab Admin'\n" })
+                Assert.That(Assert.Throws<ConfigException>(() => Machine.Load(M(Worker + bad)), bad)!.Message, Does.Contain("'worker.name'"));
+        });
+    }
+
+    [Test]
+    public void ANamedSearchWorkersFilesAreItsOwnAndTheRestIsShared()
+    {
+        string root = TestSupport.TempDir(), home = Path.Combine(root, "search", "workers", "labadmin");
+        var only = new WorkerShare(root, WorkerConfig.SearchRole);
+        var lab = new WorkerShare(root, WorkerConfig.SearchRole, "labadmin");
+        Assert.Multiple(() =>
+        {
+            Assert.That((lab.AssignmentsFile, lab.AssignmentFactsDir, lab.Deposits, lab.HeartbeatFile), Is.EqualTo((Path.Combine(home, "assigned.tsv"),
+                Path.Combine(home, "assignments"), Path.Combine(home, "out"), Path.Combine(root, "status", "search-labadmin.json"))));
+            Assert.That((lab.Control, lab.Software, lab.DatabaseSets, lab.LibrarySets, lab.QuestionDir),
+                Is.EqualTo((only.Control, only.Software, only.DatabaseSets, only.LibrarySets, only.QuestionDir)));
+            Assert.That(() => new WorkerShare(root, WorkerConfig.SearchRole, "../evil"), Throws.ArgumentException);
+            Assert.That(() => new WorkerShare(root, WorkerConfig.ProbeRole, "labadmin"), Throws.ArgumentException);
         });
     }
 

@@ -40,7 +40,7 @@ public class SearchAssignmentTests
 
     /// <summary>The gap keeps every probe here, so only whole searches can leave. <paramref name="workers"/> replaces the
     /// <c>[workers]</c> table; the release on the share is this build's unless told otherwise.</summary>
-    private static Batch Controller(int window = 1, bool alive = true, string? release = null, string? workers = null, string question = "")
+    private static Batch Controller(int window = 1, bool alive = true, string? release = null, string? workers = null, string question = "", string names = "")
     {
         string dir = TestSupport.TempDir(), root = Path.Combine(dir, "share");
         var share = new WorkerShare(root, WorkerConfig.SearchRole);
@@ -48,7 +48,7 @@ public class SearchAssignmentTests
         File.WriteAllText(share.CurrentFile, $"generation = 1\npxreprise = \"{release ?? Self}\"\n");
         if (alive) share.WriteHeartbeat(new JsonObject { ["state"] = "waiting for assignments" });
         var machine = Machine.Load(TestSupport.WriteFile(dir, "machine.toml", $"work_root = '{dir}'\nmin_free_gb = 0\n[metamorpheus]\n\"1.1.11\" = 'C:/nowhere/CMD.exe'\n"
-            + (workers ?? $"[workers]\nshare = '{root}'\ngap = 99\nsearch_window = {window}\n")));
+            + (workers ?? $"[workers]\nshare = '{root}'\ngap = 99\nsearch_window = {window}\n{names}")));
         var runner = new BatchRunner(QuestionLoader.Load(TestSupport.WriteFile(dir, "question.toml", Question + question)), Profiles, machine, new Files(), new FakeSearch(), "2026-12-15")
         {
             WorkerPoll = TimeSpan.FromMilliseconds(50),
@@ -75,6 +75,18 @@ public class SearchAssignmentTests
             await Task.Delay(20, ct);
         }
     }
+
+    private const string TwoNames = "search_workers = ['labadmin', 'beefyboy']\n";
+
+    /// <summary>A named search worker's side of the share, alive.</summary>
+    private static WorkerShare Alive(Batch b, string name)
+    {
+        var share = new WorkerShare(b.Share.Root, WorkerConfig.SearchRole, name);
+        share.WriteHeartbeat(new JsonObject { ["state"] = "waiting for assignments" });
+        return share;
+    }
+
+    private static string[] Of(WorkerShare share) => share.ReadAssignments().Select(a => a.Accession).ToArray();
 
     private static CancellationTokenSource Limit() => new(TimeSpan.FromSeconds(30));
 
@@ -271,6 +283,83 @@ public class SearchAssignmentTests
         Assert.That(b.Did, Does.Contain("fetch PXD000961").And.Contain("search PXD000961"));
         Assert.That(b.Share.ReadAssignments(), Is.Empty);
         Assert.That(b.Log, Does.Not.Contain("ASSIGNED").And.Contain(logged));
+    }
+
+    [Test]
+    public async Task EachOfTwoSearchWorkersIsFilledToTheWindowTheOneWithMoreRoomFirst()
+    {
+        var b = Controller(window: 2, names: TwoNames);
+        var lab = Alive(b, "labadmin");
+        var beefy = Alive(b, "beefyboy");
+        using var cts = Limit();
+        var run = b.Run(cts.Token, "PXD000991", "PXD000992", "PXD000993", "PXD000994", "PXD000995");
+        await Until(() => b.Has("search PXD000995") && b.Log.Contains("waiting on the search worker beefyboy for 2 deposit(s) (PXD000992, PXD000994)"), cts.Token);
+        b.Stop();
+        await run;
+        Assert.Multiple(() =>
+        {
+            Assert.That(Of(lab), Is.EqualTo(new[] { "PXD000991", "PXD000993" }), "the first named takes the first when both have room");
+            Assert.That(Of(beefy), Is.EqualTo(new[] { "PXD000992", "PXD000994" }));
+            Assert.That(b.Did.Where(d => !d.StartsWith("probe")), Is.EqualTo(new[] { "fetch PXD000995", "search PXD000995" }), "both are full, so the fifth runs here");
+            Assert.That(b.Entry("PXD000992")["search_worker"]!.GetValue<string>(), Is.EqualTo("beefyboy"));
+            Assert.That((beefy.ReadAssignmentFacts("PXD000992"), lab.ReadAssignmentFacts("PXD000992")), Is.Not.EqualTo(((JsonObject?)null, (JsonObject?)null)));
+            Assert.That(lab.ReadAssignmentFacts("PXD000992"), Is.Null, "each worker finds only its own facts");
+            Assert.That(File.Exists(b.Share.AssignmentsFile), Is.False, "no list for a worker with no name");
+            Assert.That(b.Log, Does.Contain("left to each of the search workers labadmin, beefyboy").And.Contain("the search worker labadmin is alive")
+                .And.Contain("PXD000992 ASSIGNED to the search worker beefyboy (attempt 1"));
+        });
+    }
+
+    [Test]
+    public async Task OneQuietSearchWorkersDepositsGoToTheOtherWhichKeepsItsOwn()
+    {
+        var b = Controller(window: 2, names: TwoNames);
+        var lab = Alive(b, "labadmin");
+        var beefy = Alive(b, "beefyboy");
+        using var cts = Limit();
+        var run = b.Run(cts.Token, "PXD000991", "PXD000992");
+        await Until(() => Of(lab).Length == 1 && Of(beefy).Length == 1, cts.Token);
+        string before = b.Entry("PXD000992")["assigned_utc"]!.GetValue<string>();
+        b.Runner.Record("PXD000992", ("search_worker_raws", new JsonObject { ["another.raw"] = 5 }));   // or the duplicate screen takes the one for the other
+        lab.WriteHeartbeat(new JsonObject { ["state"] = "stopped: STOP" });
+        await Until(() => Of(beefy).Length == 2, cts.Token);
+        b.Stop();
+        await run;
+        Assert.Multiple(() =>
+        {
+            Assert.That(b.Did, Is.EqualTo(new[] { "probe PXD000991", "probe PXD000992" }), "nothing is probed twice, nor fetched here");
+            Assert.That(Of(lab), Is.Empty);
+            Assert.That(b.Entry("PXD000992")["assigned_utc"]!.GetValue<string>(), Is.EqualTo(before), "the other's work is not touched");
+            Assert.That(b.Log, Does.Contain("no whole search is left to it until it is back").And.Not.Contain("PXD000992 taken back")
+                .And.Contain("PXD000991 taken back from the search worker labadmin (the search worker labadmin is quiet): left to another search worker with room"));
+        });
+    }
+
+    // The machine file changed between two drivers: from one worker with no name to two named, then one of those was dropped.
+    [Test]
+    public void WhatAWorkerNoLongerNamedHasIsTakenBackAndItsListEmptied()
+    {
+        var b = Controller(names: "search_workers = ['labadmin']\n");
+        var lab = Alive(b, "labadmin");
+        var beefy = Alive(b, "beefyboy");
+        foreach (var (acc, name) in new[] { ("PXD000991", "labadmin"), ("PXD000992", "beefyboy") })
+        {
+            Assigned(b, acc);
+            b.Runner.Record(acc, (BatchRunner.SearchWorkerKey, name));
+        }
+        Assigned(b, "PXD000993");   // an entry of a driver that knew no names
+        foreach (var share in new[] { beefy, b.Share }) share.WriteAssignments(new[] { new WorkerShare.Assignment("PXD000992", "human", 1, "2026-12-15T00:00:00Z", "t") });
+        Directory.CreateDirectory(Path.Combine(b.Share.Root, "search", "workers", "Not a worker's"));
+
+        b.Runner.TendSearchWorker();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That((Of(lab), Of(beefy).Length, Of(b.Share).Length), Is.EqualTo((new[] { "PXD000991" }, 0, 0)));
+            foreach (string acc in new[] { "PXD000992", "PXD000993" }) Assert.That(b.Entry(acc)["status"]!.GetValue<string>(), Is.EqualTo(BatchRunner.ProbedByWorkerStatus));
+            Assert.That(b.Log, Does.Contain("PXD000992 taken back from the search worker beefyboy (this machine's search_workers does not name it)")
+                .And.Contain("PXD000993 taken back from the search worker (this machine's search_workers does not name it)"));
+        });
     }
 
     // PXD042302 (PXD042301 deposited again) was screened seconds after PXD042301's search started. One that is searched on the

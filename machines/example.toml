@@ -135,6 +135,8 @@ min_free_gb = 50
 # search_window = 0
 # search_quiet_hours = 2
 # search_assignment_hours = 72
+# Several machines that run whole searches: each one's [worker] name. search_window is then each one's.
+# search_workers = ["searcher-1", "searcher-2"]
 #
 # On the machine that probes, [worker] names the same folder, seen from there, and that machine's own run root and
 # state directory. It runs the delivering machine's copy of the question, which that machine's batch publishes at each
@@ -146,6 +148,7 @@ min_free_gb = 50
 # state_dir = "E:/pxreprise/state"
 # role = "probe"    # or "search" (decision 0115): search whole the deposits assigned, reading the release's library set,
 #                     # copied into this machine's spectral_library_root; it starts only once the release names both sets
+# name = "searcher-1"   # only with role = "search", and only when there are several: as in [workers] search_workers
 
 # OPTIONAL (unreleased; decision 0096). ptmQtl's engines, run by the batch with no one asking: `ptmqtl.site_pairs` on each
 # label-free deposit as it is delivered, and before each publish `ptmqtl.pool_pairs` over every deposit paired so far
