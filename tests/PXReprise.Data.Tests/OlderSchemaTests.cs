@@ -305,8 +305,8 @@ public class OlderSchemaTests
         });
 
     /// <summary>An artefact of an older schema is served when the build serves that schema and every core table it wrote is
-    /// unchanged since. A re-run of its engine on the same inputs under a newer served schema replaces it. Two of one schema
-    /// for the same inputs are both served, and the caller refuses them as before.</summary>
+    /// unchanged since. A re-run of its engine on the same inputs under a newer served schema replaces it. Of two of one
+    /// schema, definition and set of inputs (a release moved mzLib), the newest is served.</summary>
     [Test]
     public void AnOlderArtefactIsServedWhenItsTablesAreUnchangedAndNotReRun()
     {
@@ -318,17 +318,24 @@ public class OlderSchemaTests
         var unknown = Artefact("a5", "logs.resolve_genes", "?", "w", "gene_resolutions");
         var twinA = Artefact("a6", "go.annotate_databases", now, "v");
         var twinB = Artefact("a7", "go.annotate_databases", now, "v");
-        ArtefactRef[] all = [current, olderSame, olderOther, olderGenes, unknown, twinA, twinB];
+        // The same engine, inputs and definition written again by a release on another mzLib, and one under another definition.
+        static ArtefactRef Written(ArtefactRef a, string utc, string definition) =>
+            a with { Record = new Dictionary<string, object?>(a.Record) { ["written_utc"] = utc, ["definition_id"] = definition } };
+        twinA = Written(twinA, "2026-12-23T00:00:00Z", "v2");
+        twinB = Written(twinB, "2026-11-01T00:00:00Z", "v2");
+        var otherDefinition = Written(Artefact("a8", "go.annotate_databases", now, "v"), "2026-10-01T00:00:00Z", "v1");
+        ArtefactRef[] all = [current, olderSame, olderOther, olderGenes, unknown, twinA, twinB, otherDefinition];
 
         static string[] Ids(IEnumerable<ArtefactRef> list) => list.Select(a => a.ArtefactId).ToArray();
         var (served, skipped) = CatalogRunner.ServedArtefacts(all);
-        Assert.That(Ids(served), Is.EqualTo(new[] { "a1", "a6", "a7" }), "only the schema in force");
+        Assert.That(Ids(served), Is.EqualTo(new[] { "a1", "a6", "a8" }),
+            "only the schema in force; a6 was written after a7; a8 is of another definition, so the caller still refuses it beside a6");
         Assert.That(Ids(skipped), Is.EqualTo(new[] { "a2", "a3", "a4", "a5" }));
 
         using (SchemaContract.ServingOlder("0.0.16"))
         {
             (served, skipped) = CatalogRunner.ServedArtefacts(all);
-            Assert.That(Ids(served), Is.EqualTo(new[] { "a1", "a3", "a6", "a7" }));
+            Assert.That(Ids(served), Is.EqualTo(new[] { "a1", "a3", "a6", "a8" }));
             Assert.That(Ids(skipped), Is.EqualTo(new[] { "a2", "a4", "a5" }),
                 "a2 was re-run as a1; gene_resolutions gained a column in 0.0.17; '?' is no version");
             Assert.That(CatalogRunner.Serves(olderSame), Is.True, "served, until a re-run replaces it");
