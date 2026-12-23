@@ -335,13 +335,14 @@ public class ConfigTests
 
         var releases = File.ReadAllLines(Path.Combine(LibraryFromPsmsTests.RepoRoot(), "tests", "metamorpheus-output", "releases.tsv"))
             .Skip(1).Select(l => l.Split('\t')).ToDictionary(c => c[0], c => c);
-        Assert.That(releases.GetValueOrDefault("1.1.17")?[2], Does.Match("^[0-9a-f]{64}$"), "releases.tsv lists 1.1.17 with its CommandLine zip's sha256");
+        foreach (string release in new[] { "1.1.17", "1.1.18" })
+            Assert.That(releases.GetValueOrDefault(release)?[2], Does.Match("^[0-9a-f]{64}$"), $"releases.tsv lists {release} with its CommandLine zip's sha256");
     }
 
     /// <summary>
     /// label-free-dda@20 is @19 with GPTMD also trying each database modification at the peptide's other residues
     /// (AddAlternativeSitesForDatabaseMods, MetaMorpheus #2913; D136, decision 0136), on the agingPTM-v12 proteomes (D147,
-    /// decision 0147), and nothing else. Lines, not parsed fields. The key must reach the GPTMD task file MetaMorpheus writes, and no other task's.
+    /// decision 0147) and MetaMorpheus 1.1.18, and nothing else. Lines, not parsed fields. The key must reach the GPTMD task file MetaMorpheus writes, and no other task's.
     /// </summary>
     [Test]
     public void LabelFreeDda20IsAt19WithAlternativeSitesForDatabaseModsOnAgingPtmV12()
@@ -351,7 +352,7 @@ public class ConfigTests
             .Where(l => l.Length > 0 && !l.StartsWith('#'))
             .Where(l => !System.Text.RegularExpressions.Regex.IsMatch(l, @"^(id|version|description) = "))
             .ToList();
-        var nineteen = Settings("label-free-dda-19.toml").Select(OnAgingPtmV12).ToList();
+        var nineteen = Settings("label-free-dda-19.toml").Select(OnAgingPtmV12And1118).ToList();
         var twenty = Settings("label-free-dda-20.toml");
         int at = nineteen.IndexOf("[metamorpheus_settings.search]");
         Assert.That(at, Is.GreaterThan(0));
@@ -361,7 +362,7 @@ public class ConfigTests
 
         var all = ProfileLoader.LoadDirectory(TestSupport.ProfilesDir);
         var p20 = all["label-free-dda@20"];
-        Assert.That(p20.MetaMorpheus, Is.EqualTo(all["label-free-dda@19"].MetaMorpheus));
+        Assert.That(p20.MetaMorpheus, Is.EqualTo("1.1.18"));
         Assert.That(p20.MetaMorpheusSettings!.Where(s => s.Scope == "gptmd"),
             Is.EqualTo(new[] { new MetaMorpheusSetting("gptmd", "AddAlternativeSitesForDatabaseMods", "true") }));
         Assert.That(all.Where(kv => kv.Value.MetaMorpheusSettings?.Any(s => s.Key == "AddAlternativeSitesForDatabaseMods") == true).Select(kv => kv.Key),
@@ -379,11 +380,12 @@ public class ConfigTests
                 .Select(s => s.Key), Does.Not.Contain("AddAlternativeSitesForDatabaseMods"), file);
     }
 
-    /// <summary>A profile's proteome line moved from agingPTM-v11 to agingPTM-v12; any other line as it is.</summary>
-    private static string OnAgingPtmV12(string line) => line.StartsWith("proteome = ", StringComparison.Ordinal)
+    /// <summary>A profile's proteome line moved from agingPTM-v11 to agingPTM-v12, its MetaMorpheus from 1.1.17 to 1.1.18; any other line as it is.</summary>
+    private static string OnAgingPtmV12And1118(string line) => line == "metamorpheus = \"1.1.17\"" ? "metamorpheus = \"1.1.18\""
+        : line.StartsWith("proteome = ", StringComparison.Ordinal)
         ? line.Replace("_all_genecentric_2026_04_agingPTM-v11.xml\"", "_all_genecentric_2026_04_agingPTM-v12.xml\"") : line;
 
-    /// <summary>tmt-dda@10 is @9 on the agingPTM-v12 proteomes (D147, decision 0147), and nothing else. Lines, not parsed fields.</summary>
+    /// <summary>tmt-dda@10 is @9 on the agingPTM-v12 proteomes (D147, decision 0147) and MetaMorpheus 1.1.18, and nothing else. Lines, not parsed fields.</summary>
     [Test]
     public void TmtDda10IsAt9OnAgingPtmV12()
     {
@@ -393,8 +395,8 @@ public class ConfigTests
             .Where(l => !System.Text.RegularExpressions.Regex.IsMatch(l, @"^(id|version|description) = "))
             .ToList();
         var nine = Settings("tmt-dda-9.toml");
-        Assert.That(Settings("tmt-dda-10.toml"), Is.EqualTo(nine.Select(OnAgingPtmV12)), "nothing else differs from @9");
-        Assert.That(nine.Count(l => OnAgingPtmV12(l) != l), Is.EqualTo(3), "each organism's proteome moves");
+        Assert.That(Settings("tmt-dda-10.toml"), Is.EqualTo(nine.Select(OnAgingPtmV12And1118)), "nothing else differs from @9");
+        Assert.That(nine.Count(l => OnAgingPtmV12And1118(l) != l), Is.EqualTo(4), "the release, and each organism's proteome");
     }
 
     [Test]

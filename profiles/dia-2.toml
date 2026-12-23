@@ -1,8 +1,8 @@
-# dia/2 (2026-12-22; decision 0148): dia/1 on MetaMorpheus 1.1.17, with protein groups from the library's own protein names.
+# dia/2 (2026-12-22; decision 0148): dia/1 on MetaMorpheus 1.1.18, with protein groups from the library's own protein names.
 #  - ProteinGroupsFromLibrary = true: a precursor's proteins are the ones its library entry names, not the ones an in-silico
 #    digest of the protein databases finds. The library's targets carry accessions from their own searches, and each decoy its
 #    target's (DECOY_<accession>_f1), so target and decoy groups are built alike.
-#  - WriteDecoys = true and FilterThreshold = 0.01 are 1.1.17's defaults, written out so a later default cannot move them.
+#  - WriteDecoys = true and FilterThreshold = 0.01 are its defaults (1.1.17's and 1.1.18's), written out so a later default cannot move them.
 #    MetaMorpheus's DIA task filters on its q-values at FilterThreshold and reads no IdentificationFilter, so none is set.
 #  - The library is chosen for each deposit by its collision energy (`pxreprise search --dia-library`): its spectra are
 #    predicted at one energy. Its peptides are 7 to 40 residues long.
@@ -14,7 +14,7 @@
 id = "dia"
 version = 2
 status = "available"
-description = "Label-free DIA, high-resolution HCD with MS2 read in the Orbitrap; MetaMorpheus 1.1.17's DIA library search against one spectral library each search is given, protein groups from the library's own protein names; UniProt 2026_04 canonical proteomes with agingPTM-v12 sites and the contaminant panel without UPS"
+description = "Label-free DIA, high-resolution HCD with MS2 read in the Orbitrap; MetaMorpheus 1.1.18's DIA library search against one spectral library each search is given, protein groups from the library's own protein names; UniProt 2026_04 canonical proteomes with agingPTM-v12 sites and the contaminant panel without UPS"
 
 [accepts]
 acquisition = ["dia"]
@@ -23,7 +23,7 @@ instrument = ["orbitrap_hcd_only", "orbitrap_hybrid"]
 file_types = [".raw"]
 
 [engine]
-metamorpheus = "1.1.17"
+metamorpheus = "1.1.18"
 tasks = ["DiaLibrarySearch"]
 
 [databases.human]

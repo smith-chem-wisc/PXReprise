@@ -1,6 +1,6 @@
 # label-free-dda/20 (2026-12-21; D136, decision 0136): label-free-dda/19 with GPTMD also trying each database modification
 # at the peptide's other residues (AddAlternativeSitesForDatabaseMods = true, MetaMorpheus #2913, in every release since
-# 1.1.13), and on agingPTM-v12 (D147, decision 0147, moved to it before its release); nothing else changes (the guard test
+# 1.1.13), on agingPTM-v12 (D147, decision 0147) and on MetaMorpheus 1.1.18 (both moved to before its release); nothing else changes (the guard test
 # checks it line by line). The user, 2026-12-21: "the gptmd phase of new
 # searches for pxreprise should check also 'Try database modifications at other residues'".
 #  - What it does: a match to a peptide carrying a modification the database lists (a UniProt phosphoserine, say) leaves
@@ -20,6 +20,8 @@
 #  - It says nothing about whether a moved site is the right residue; entrapment measures sites put on wrong proteins.
 #  - agingPTM-v12 (2026-12-22; data/ptm-db/agingPTM-v12): agingPTM-v11, on the same evidence and UniProt release, less the
 #    GPTMD sites that no peptidoform at 1% carries. A question's isoform overlays are aging_isoforms_union_<org>_agingPTM-v12.xml.
+#  - MetaMorpheus 1.1.18 (released 2026-12-22; moved to it before this version's release): the same tables as 1.1.17 on a
+#    label-free, a TMT and a DIA deposit (PXReprise results/mm118-against-117_2026-12-23).
 #
 # label-free-dda/19 (2026-12-15; MetaMorpheus 1.1.17 released 2026-12-21; D122, decision 0122): label-free-dda/18 on MetaMorpheus 1.1.17 and agingPTM-v11; nothing else changes
 # (the guard test checks it line by line).
@@ -246,7 +248,7 @@
 id = "label-free-dda"
 version = 20
 status = "available"
-description = "Label-free DDA, high-resolution HCD with MS2 read in the Orbitrap; a short probe search first (species, cysteine share, enrichment); MetaMorpheus 1.1.17 Calibrate/GPTMD/Search with cleavage-blocking modifications respected, FlashLFQ with MBR and an SDRF design; protease and cysteine chemistry read from each deposit; UniProt 2026_04 canonical proteomes, their own PTM sites kept only where non-enriched data see them, with agingPTM-v11 sites, cumulative (no GPTMD hydroxy-P/K or malonyl-K); NBF-Cl modelled by a shipped modification (G40); ring-opened NEM and gel propionamide offered to GPTMD where the chemistry makes them likely; ubiquitin's GG and the SUMO remnants offered to GPTMD only where the deposit's protease leaves them; GPTMD adds a site only where it improves the match's score, also tries each database modification at the peptide's other residues, offers formyl on S/T and not malonyl-K; no individual-file tables; the PEP q-value at 1% in every task; the curated SDRF passed to the search"
+description = "Label-free DDA, high-resolution HCD with MS2 read in the Orbitrap; a short probe search first (species, cysteine share, enrichment); MetaMorpheus 1.1.18 Calibrate/GPTMD/Search with cleavage-blocking modifications respected, FlashLFQ with MBR and an SDRF design; protease and cysteine chemistry read from each deposit; UniProt 2026_04 canonical proteomes, their own PTM sites kept only where non-enriched data see them, with agingPTM-v12 sites, cumulative (no GPTMD hydroxy-P/K or malonyl-K); NBF-Cl modelled by a shipped modification (G40); ring-opened NEM and gel propionamide offered to GPTMD where the chemistry makes them likely; ubiquitin's GG and the SUMO remnants offered to GPTMD only where the deposit's protease leaves them; GPTMD adds a site only where it improves the match's score, also tries each database modification at the peptide's other residues, offers formyl on S/T and not malonyl-K; no individual-file tables; the PEP q-value at 1% in every task; the curated SDRF passed to the search"
 
 [accepts]
 acquisition = ["dda"]
@@ -260,7 +262,7 @@ file_types = [".raw"]
 # identified PTMs / quantification, protocol text) and searched with, or the deposit waits.
 chemistry = "deposit"
 custom_modifications = "PXReprise_custom_modifications_v2.txt"   # G40, under lists/; v2 adds the two artifacts (/9)
-metamorpheus = "1.1.17"
+metamorpheus = "1.1.18"
 probe_search = true       # /7: see the header; probe_search_minutes stays at its default, 60
 tasks = ["Calibration", "Gptmd", "Search"]
 gptmd_extra_mods = ["Less Common\tFormylation on S", "Less Common\tFormylation on T"]   # /13: formyl on S/T; /18: GG moved to [protease_mods]

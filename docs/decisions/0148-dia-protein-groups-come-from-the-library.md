@@ -39,3 +39,5 @@ Chosen option: "A new profile version, `dia@2`, that states the setting".
 
 * Good, because target and decoy proteins are named in one way, by the library.
 * Bad, because a library entry without an accession joins no protein group. The library build counts those in its record.
+
+Amended 2026-12-23, before its release: `dia@2` runs MetaMorpheus 1.1.18, whose DIA task writes the same default settings as 1.1.17.

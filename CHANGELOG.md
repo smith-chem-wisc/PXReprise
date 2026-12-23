@@ -13,16 +13,18 @@ One release holds the engine (`pxreprise`) and `datarepo`, under one version, fo
 A new version of the engine never changes a finished result. Methods live in versioned profiles
 (`label-free-dda@2`), and every result's `provenance.json` records the PXReprise version that made it.
 
-## Unreleased
+## 1.3.0 (2026-12-23)
 
-A new profile version, `label-free-dda@20`, has GPTMD also try each modification the database already lists at the
-peptide's other residues. It and a new `tmt-dda@10` search the agingPTM-v12 databases, which leave out sites that no peptide
-at 1% carries. The differential statistics no longer lose which samples come from one individual when
+The batch searches DIA deposits, and takes deposits that MassIVE hosts. `dia@2` identifies peptides and proteins against a
+predicted library; its amounts are provisional. A new `label-free-dda@20` has GPTMD also try each modification the database
+already lists at the peptide's other residues. It and a new `tmt-dda@10` search the agingPTM-v12 databases, which leave out sites
+that no peptide at 1% carries. The differential statistics no longer lose which samples come from one individual when
 MetaMorpheus wrote no SDRF of its search.
 
-**MetaMorpheus:** unchanged (1.1.17, as `label-free-dda@19`).
+**MetaMorpheus:** 1.1.18 for the three new profile versions (`label-free-dda@20`, `tmt-dda@10`, `dia@2`); 1.1.17 and earlier for the
+others, as before. Add `"1.1.18"` to the machine file's `[metamorpheus]` table to use them.
 
-**Machine file:** nothing has to change. To have the batch search DIA deposits, add `[dia_libraries.human]` (or another organism) with
+**Machine file:** nothing has to change for the profiles you run now. To have the batch search DIA deposits, add `[dia_libraries.human]` (or another organism) with
 each library's path under its collision energy. `prosit_weights` is a second new optional key, for `library dia` alone.
 
 **Databases:** `label-free-dda@20` and `tmt-dda@10` need the agingPTM-v12 files in the machine's `database_dir` (UniProt 2026_04;
@@ -30,7 +32,7 @@ their record is `data/ptm-db/agingPTM-v12`). A question with isoform overlays na
 
 **Safe mid-batch?** Yes. A question takes `label-free-dda@20` or `tmt-dda@10` by naming it; deposits already searched keep their version.
 
-**Adopting:** a swap only. A finished `06_differential` is not run again by itself: see the last item for which to rerun.
+**Adopting:** a swap only. A finished `06_differential` is not run again by itself: "Statistics keep each sample's individual", below, says which to rerun.
 
 - **`label-free-dda@20`: `@19` with MetaMorpheus's "Try database modifications at other residues"**
   (`AddAlternativeSitesForDatabaseMods`, MetaMorpheus #2913;
@@ -46,7 +48,7 @@ their record is `data/ptm-db/agingPTM-v12`). A question with isoform overlays na
   2,171 of the 18,215 sites agingPTM-v11 added had no peptide at 1% behind them. agingPTM-v12 is agingPTM-v11 without them.
   `label-free-dda@20` and the new `tmt-dda@10` (`@9` on these files, nothing else) search it; `@19` and `tmt-dda@9` keep v11.
   `BuildPtmDb.cs --peptidoform-1pct require` applies the rule. The default builds as before.
-- **`dia@2`: `dia@1` on MetaMorpheus 1.1.17 and agingPTM-v12, with protein groups from the library's own protein names**
+- **`dia@2`: `dia@1` on MetaMorpheus 1.1.18 and agingPTM-v12, with protein groups from the library's own protein names**
   (`ProteinGroupsFromLibrary`; [decision 0148](docs/decisions/0148-dia-protein-groups-come-from-the-library.md)). A DIA profile
   states its task's settings in the new `[metamorpheus_settings.dia_library_search]`.
 - **The batch searches DIA deposits** when the question names `dia@2` ([decision 0151](docs/decisions/0151-the-batch-searches-dia-deposits.md)).
@@ -70,6 +72,9 @@ their record is `data/ptm-db/agingPTM-v12`). A question with isoform overlays na
   `datarepo` registers such a stage by the search record's inputs. A recorded SDRF that is gone or changed stops the stage.
   **Which to rerun:** a deposit whose `06_differential/provenance.json` says `the search wrote no SDRF` and whose SDRF gives
   one individual several samples.
+- **MetaMorpheus 1.1.18 and mzLib 1.0.603.** On a label-free, a TMT and a DIA deposit, 1.1.18 gives the same tables as 1.1.17. Two fixes matter to a
+  batch: a TMT search writes its SDRF when the input SDRF leaves out unused channels (MetaMorpheus #3088), and two searches started
+  together no longer cost one of them matches (mzLib #1685). The engine and datarepo use mzLib 1.0.603 too.
 
 ## 1.2.0 (2026-12-21)
 

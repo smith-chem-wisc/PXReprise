@@ -80,7 +80,7 @@ public class DiaLibraryChoiceTests
     }
 
     private static Machine MachineWith(string dir, string libraries) => Machine.Load(TestSupport.WriteFile(dir, "machine.toml",
-        $"work_root = '{dir}'\nmin_free_gb = 0\n[metamorpheus]\n\"1.1.17\" = 'C:/nowhere/CMD.exe'\n{libraries}"));
+        $"work_root = '{dir}'\nmin_free_gb = 0\n[metamorpheus]\n\"1.1.18\" = 'C:/nowhere/CMD.exe'\n{libraries}"));
 
     [Test]
     public void TheMachineFileNamesEachLibraryByOrganismAndEnergy()
