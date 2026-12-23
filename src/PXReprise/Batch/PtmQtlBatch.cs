@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using PXReprise.Config;
 
@@ -58,6 +60,62 @@ public static partial class PtmQtlBatch
         }
         throw new InvalidDataException($"{manifest} names no store");
     }
+
+    /// <summary>
+    /// The deposits <c>pool_pairs</c> takes: those the site serves. The state alone cannot say, since a retry or a re-search
+    /// clears a deposit's record while its bundle is still served; pools that lose such a deposit and gain a new one do not
+    /// nest, and the catalog build refuses the two. So:
+    /// <list type="bullet">
+    /// <item><paramref name="recorded"/>, the deposits the state calls paired, less those whose manifest entry is not
+    /// <c>include</c> (a deposit split into groups, an exclusion);</item>
+    /// <item>and each <c>include</c> entry whose newest bundle has a <c>site_pairs</c> artefact under these lists and the
+    /// newest definition: the engine refuses the whole pool for one member without.</item>
+    /// </list>
+    /// </summary>
+    public static List<string> PoolMembers(string manifest, IEnumerable<string> recorded, PtmQtlConfig c)
+    {
+        var included = new Dictionary<string, bool>(StringComparer.Ordinal);
+        foreach (string entry in EntryStart().Split(ManifestEntry.ReadLf(manifest)).Skip(1))
+            included[EntryKey().Match(entry).Groups["key"].Value] = EntryIncluded().IsMatch(entry);
+        var members = recorded.Where(a => included.GetValueOrDefault(a, true)).ToHashSet(StringComparer.Ordinal);
+
+        string store = StoreOf(manifest), engine = Path.Combine(store, "_engine", SitePairs);
+        if (!Directory.Exists(engine)) return Sorted(members);
+        var lists = new Dictionary<string, string> { ["enrichment"] = Sha(c.Enrichment), ["cysteine"] = Sha(c.Cysteine) };
+        if (c.CaptureRuns is { } runs) lists["capture_runs"] = Sha(runs);
+        var pairs = new List<(string Bundle, string? Definition, string? Written)>();
+        foreach (string run in Directory.EnumerateDirectories(engine).Select(d => Path.Combine(d, "run.json")).Where(File.Exists))
+        {
+            using var record = JsonDocument.Parse(File.ReadAllBytes(run));
+            var inputs = record.RootElement.GetProperty("inputs");
+            if (new[] { "enrichment", "cysteine", "capture_runs" }.All(r => Text(inputs, r) == lists.GetValueOrDefault(r)) && Text(inputs, "bundle") is { } bundle)
+                pairs.Add((bundle, Text(record.RootElement, "definition_id"), Text(record.RootElement, "written_utc")));
+        }
+        string? definition = pairs.MaxBy(p => p.Written, StringComparer.Ordinal).Definition;
+        var paired = pairs.Where(p => p.Definition == definition).Select(p => p.Bundle).ToHashSet(StringComparer.Ordinal);
+        members.UnionWith(included.Where(e => e.Value && NewestBundle(Path.Combine(store, e.Key)) is { } b && paired.Contains(b)).Select(e => e.Key));
+        return Sorted(members);
+
+        static List<string> Sorted(IEnumerable<string> a) => a.Order(StringComparer.Ordinal).ToList();
+        static string Sha(string path) => Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(path)));
+        static string? Text(JsonElement o, string name) => o.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+        // The store's newest-written rule, which --latest follows.
+        static string? NewestBundle(string dir) => !Directory.Exists(dir) ? null
+            : Directory.EnumerateDirectories(dir).Where(b => File.Exists(Path.Combine(b, "bundle.json"))).Select(b =>
+            {
+                using var record = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(b, "bundle.json")));
+                return (Id: Path.GetFileName(b), Written: Text(record.RootElement, "written_utc"));
+            }).OrderBy(b => b.Written, StringComparer.Ordinal).ThenBy(b => b.Id, StringComparer.Ordinal).LastOrDefault().Id;
+    }
+
+    [GeneratedRegex(@"^(?=[ \t]*- accession:)", RegexOptions.Multiline)]
+    private static partial Regex EntryStart();
+
+    [GeneratedRegex(@"- accession:[ \t]*[""']?(?<key>[^\s""']+)")]
+    private static partial Regex EntryKey();
+
+    [GeneratedRegex(@"^[ \t]+status:[ \t]*[""']?include\b", RegexOptions.Multiline)]
+    private static partial Regex EntryIncluded();
 
     /// <summary>The artefacts a run wrote and the ones it found already written, from its stdout
     /// (<c>written  &lt;engine&gt; artefact &lt;id&gt;  &lt;path&gt;</c>, <c>done     &lt;engine&gt; artefact &lt;id&gt; already exists</c>).</summary>

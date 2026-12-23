@@ -24,6 +24,35 @@ public class PtmQtlBatchTests
         Assert.That(withRuns.TakeLast(2), Is.EqualTo(new[] { "--input", "capture_runs=E:/l/runs.tsv" }), "capture_runs only when the machine names it");
     }
 
+    /// <summary>The publish of 2026-12-23: deposits queued for a re-search left the pool while the site still served them.</summary>
+    [Test]
+    public void ThePoolTakesWhatIsServedNotWhatTheStateRemembers()
+    {
+        string dir = TestSupport.TempDir(), store = Path.Combine(dir, "store");
+        string enrichment = TestSupport.WriteFile(dir, "e.tsv", "e"), cysteine = TestSupport.WriteFile(dir, "c.tsv", "c"), runs = TestSupport.WriteFile(dir, "r.tsv", "r");
+        var c = new PtmQtlConfig(enrichment, runs, cysteine);
+        static string Sha(string s) => Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(s)));
+        void Bundle(string acc, string id, string utc) => TestSupport.WriteFile(Directory.CreateDirectory(Path.Combine(store, acc, id)).FullName, "bundle.json", $"{{\"written_utc\": \"{utc}\"}}");
+        void Pairs(string id, string bundle, string utc = "2026-12-22T00:00:00Z", string definition = "v4", string enriched = "e") =>
+            TestSupport.WriteFile(Directory.CreateDirectory(Path.Combine(store, "_engine", "ptmqtl.site_pairs", id)).FullName, "run.json",
+                $"{{\"definition_id\": \"{definition}\", \"written_utc\": \"{utc}\", \"inputs\": {{\"bundle\": \"{bundle}\", \"enrichment\": \"{Sha(enriched)}\", \"cysteine\": \"{Sha("c")}\", \"capture_runs\": \"{Sha("r")}\"}}}}");
+        var entries = new (string Acc, string Status)[]
+        {
+            ("PXD000001", "include"), ("PXD000002", "include"), ("PXD000003", "superseded"), ("PXD000004", "include"),
+            ("PXD000005", "include"), ("PXD000006", "include"), ("PXD000007", "include"), ("PXD000008", "exclude"),
+        };
+        string manifest = TestSupport.WriteFile(dir, "manifest.yaml", "manifest_version: 1\r\nstore: store\r\ndatasets:\r\n"
+            + string.Concat(entries.Select(e => $"  - accession: {e.Acc}\r\n    status: {e.Status}\r\n")));
+        Bundle("PXD000002", "b2", "2026-12-01T00:00:00+00:00"); Pairs("p2", "b2");                         // waits for a re-search, still served
+        Bundle("PXD000003", "b3", "2026-12-01T00:00:00+00:00"); Pairs("p3", "b3");                         // split into groups: no longer served
+        Bundle("PXD000004", "b4a", "2026-11-01T00:00:00+00:00"); Bundle("PXD000004", "b4b", "2026-12-01T00:00:00+00:00"); Pairs("p4", "b4a");   // paired before its newest bundle
+        Bundle("PXD000005", "b5", "2026-12-01T00:00:00+00:00"); Pairs("p5", "b5", enriched: "older list");
+        Bundle("PXD000006", "b6", "2026-12-01T00:00:00+00:00"); Pairs("p6", "b6", "2026-11-01T00:00:00Z", "v3");
+        Bundle("PXD000008", "b8", "2026-12-01T00:00:00+00:00"); Pairs("p8", "b8");                         // excluded
+
+        Assert.That(PtmQtlBatch.PoolMembers(manifest, ["PXD000003", "PXD000001"], c), Is.EqualTo(new[] { "PXD000001", "PXD000002" }));
+    }
+
     [TestCase(false)]
     [TestCase(true)]
     public void TheStoreIsTheManifestsOwn(bool quoted)

@@ -2615,7 +2615,8 @@ public sealed partial class BatchRunner
     /// <list type="number">
     /// <item>a bounded catch-up, <c>site_pairs</c> on at most <c>catch_up_per_publish</c> label-free deposits delivered
     /// with no <c>site_pairs</c> result recorded (those delivered before the engines ran);</item>
-    /// <item><c>pool_pairs</c> over every delivered deposit whose <c>site_pairs</c> succeeded. It writes one pooled
+    /// <item><c>pool_pairs</c> over every served deposit with <c>site_pairs</c> (<see cref="PtmQtlBatch.PoolMembers"/>), one waiting
+    /// for a re-search included. It writes one pooled
     /// artefact per species with two or more poolable members, and nothing when they are unchanged.</item>
     /// </list>
     /// A failure is logged and the publish goes on: the catalog serves the artefacts the store holds.
@@ -2634,10 +2635,8 @@ public sealed partial class BatchRunner
 
         var members = State()["datasets"]!.AsObject()
             .Where(kv => kv.Value is JsonObject o && Delivered(o) && o["ptmqtl_site_pairs_rc"] is JsonValue r && r.TryGetValue<int>(out int src) && src == 0)
-            .Select(kv => kv.Key).Order(StringComparer.Ordinal).ToList();
-        if (members.Count < 2)
-            Log($"PTMQTL pool_pairs not run: {members.Count} deposit(s) with site_pairs, and it pools two or more");
-        else await PtmQtlPoolAsync(manifest, c, members, ct).ConfigureAwait(false);
+            .Select(kv => kv.Key).ToList();
+        await PtmQtlPoolAsync(manifest, c, members, ct).ConfigureAwait(false);
         if (c.SiteTraits) await PtmQtlSiteTraitsAsync(manifest, c, ct).ConfigureAwait(false);
     }
 
@@ -2645,10 +2644,16 @@ public sealed partial class BatchRunner
 
     private Profile? ProfileOf(JsonObject o) => o["profile"] is JsonValue v && v.TryGetValue<string>(out var key) && _profiles.TryGetValue(key, out var p) ? p : null;
 
-    private async Task PtmQtlPoolAsync(string manifest, PtmQtlConfig c, IReadOnlyList<string> members, CancellationToken ct)
+    private async Task PtmQtlPoolAsync(string manifest, PtmQtlConfig c, IReadOnlyList<string> recorded, CancellationToken ct)
     {
         try
         {
+            var members = PtmQtlBatch.PoolMembers(manifest, recorded, c);
+            if (members.Count < 2)
+            {
+                Log($"PTMQTL pool_pairs not run: {members.Count} deposit(s) with site_pairs, and it pools two or more");
+                return;
+            }
             var argv = PtmQtlBatch.RunArgv(_m.DataRepo!, PtmQtlBatch.PoolPairs, members, PtmQtlBatch.StoreOf(manifest), c);
             var (exit, stdout, stderr) = await RunProcessFullAsync(argv, PtmQtlBatch.PoolPairsTimeout, ct).ConfigureAwait(false);
             string full = KeepOutput(OutputDir, _q.Name, "ptmqtl_pool_pairs", argv, exit, stdout, stderr, DateTime.UtcNow);
@@ -2657,7 +2662,8 @@ public sealed partial class BatchRunner
                 + (exit == 0 ? "" : $"\n{Tail((stdout + stderr).Trim())}"));
             RecordPublish(("ptmqtl_pool_rc", exit), ("ptmqtl_pool_artefacts", new JsonArray(written.Concat(done).Select(a => (JsonNode?)a).ToArray())), ("ptmqtl_pool_log", full));
         }
-        catch (Exception ex) when (ex is IOException or InvalidDataException or System.ComponentModel.Win32Exception or InvalidOperationException)
+        catch (Exception ex) when (ex is IOException or InvalidDataException or System.ComponentModel.Win32Exception or InvalidOperationException
+            or JsonException or KeyNotFoundException or UnauthorizedAccessException)
         {
             Log($"PTMQTL pool_pairs could not run ({ex.GetType().Name}: {ex.Message}); the publish goes on");
             RecordPublish(("ptmqtl_pool_rc", -1), ("ptmqtl_pool_log", ex.Message));

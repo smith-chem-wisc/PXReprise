@@ -20,6 +20,9 @@ A new version of the engine never changes a finished result. Methods live in ver
 - **A release that moves mzLib no longer stops the catalog build on any engine's results.** 1.4.0 fixed this for ptmQtl's pools. The GO, Reactome,
   gene and other engines have the same rule now: of results with the same inputs and definition, the newest is served. Results that differ in
   either are still refused.
+- **A deposit waiting for a re-search stays in ptmQtl's pool while the site still serves it.** The batch pooled only what its state called
+  delivered, and queueing a re-search clears that. The next pool then lost those deposits, and the catalog build refused it beside the earlier
+  one. The pool now takes every deposit the manifest includes whose newest bundle has pairs, and leaves out one that is no longer served.
 
 ## 1.4.0 (2026-12-23)
 
