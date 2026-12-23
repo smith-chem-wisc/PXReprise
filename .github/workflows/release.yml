@@ -15,7 +15,8 @@ name: Release
 #   4. publishes both programs self-contained for win-x64, linux-x64, osx-arm64 and osx-x64, stamped with the version and
 #      the commit, and runs each with no .NET on PATH, from its folder and again from its archive (binaries.yml);
 #   5. publishes the release "PXReprise <version>", with the CHANGELOG section as its notes and the four archives
-#      (pxreprise-<version>-<rid>, each holding a pxreprise/ and a datarepo/ folder).
+#      (pxreprise-<version>-<rid>, each holding a pxreprise/ and a datarepo/ folder). It waits for Windows and Linux only:
+#      GitHub's Mac machines can be hours away, so the two macOS archives are added to the release when they pass.
 # Nothing is published unless 1 to 4 are green. (A pushed tag stays even when it is red; no release is made from it.)
 on:
   push:
@@ -30,7 +31,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: release
+  group: release-${{ github.ref }}   # per tag: a release waiting for a Mac must not hold the next one
   cancel-in-progress: false
 
 jobs:
@@ -108,6 +109,19 @@ jobs:
     with:
       version: ${{ needs.check.outputs.version }}
       ref: ${{ needs.check.outputs.sha }}
+      platforms: >-
+        [{"os":"windows-latest","rid":"win-x64","exe":".exe"},
+        {"os":"ubuntu-latest","rid":"linux-x64","exe":""}]
+
+  binaries-mac:
+    needs: check
+    uses: ./.github/workflows/binaries.yml
+    with:
+      version: ${{ needs.check.outputs.version }}
+      ref: ${{ needs.check.outputs.sha }}
+      platforms: >-
+        [{"os":"macos-latest","rid":"osx-arm64","exe":""},
+        {"os":"macos-15-intel","rid":"osx-x64","exe":""}]
 
   publish:
     name: publish the release
@@ -126,14 +140,14 @@ jobs:
           path: notes
       - uses: actions/download-artifact@v4
         with:
-          pattern: pxreprise-*
+          pattern: pxreprise-*-x64
           path: dist
           merge-multiple: true
-      - name: Four archives, one per platform
+      - name: The Windows and Linux archives (a Mac's may be here already)
         run: |
           v="${{ needs.check.outputs.version }}"
           ls -l dist
-          for f in win-x64.zip linux-x64.tar.gz osx-arm64.tar.gz osx-x64.tar.gz; do
+          for f in win-x64.zip linux-x64.tar.gz; do
             test -f "dist/pxreprise-$v-$f" || { echo "::error::dist/pxreprise-$v-$f is missing"; exit 1; }
           done
       - name: Tag (when run by hand) and publish the release
@@ -144,4 +158,25 @@ jobs:
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             git tag "v$v" "${{ needs.check.outputs.sha }}" && git push origin "refs/tags/v$v"
           fi
-          gh release create "v$v" dist/* --title "PXReprise $v" --notes-file notes/notes.md --verify-tag
+          gh release create "v$v" "dist/pxreprise-$v-win-x64.zip" "dist/pxreprise-$v-linux-x64.tar.gz" --title "PXReprise $v" --notes-file notes/notes.md --verify-tag
+
+  publish-mac:
+    name: add the macOS archives
+    needs: [check, publish, binaries-mac]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: pxreprise-osx-*
+          path: dist
+          merge-multiple: true
+      - name: Add them to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          v="${{ needs.check.outputs.version }}"
+          gh release upload "v$v" "dist/pxreprise-$v-osx-arm64.tar.gz" "dist/pxreprise-$v-osx-x64.tar.gz"

@@ -25,6 +25,14 @@ on:
         description: "The commit to build (default: the caller's)"
         type: string
         default: ""
+      platforms:
+        description: "The platforms to build, as JSON (default: all four)"
+        type: string
+        default: >-
+          [{"os":"windows-latest","rid":"win-x64","exe":".exe"},
+          {"os":"ubuntu-latest","rid":"linux-x64","exe":""},
+          {"os":"macos-latest","rid":"osx-arm64","exe":""},
+          {"os":"macos-15-intel","rid":"osx-x64","exe":""}]
 
 permissions:
   contents: read
@@ -35,19 +43,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: windows-latest
-            rid: win-x64
-            exe: ".exe"
-          - os: ubuntu-latest
-            rid: linux-x64
-            exe: ""
-          - os: macos-latest       # arm64
-            rid: osx-arm64
-            exe: ""
-          - os: macos-15-intel     # x64
-            rid: osx-x64
-            exe: ""
+        include: ${{ fromJSON(inputs.platforms) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     env:
