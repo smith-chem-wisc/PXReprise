@@ -15,6 +15,7 @@
 // FAKE_MM_REPLAY=<dir> copies every file of <dir>, a real MetaMorpheus search task's folder as it wrote it, over the
 // search task's tables, so a test downstream of the search (datarepo's ingest, tests/PXReprise.Seam.Tests) reads
 // MetaMorpheus's own grammar. The release the banner names should be the one that wrote <dir>.
+// FAKE_MM_SEARCH_KEYS=<key>,<key> adds those settings to the default Search task (the probe search sets many of the real one's).
 // FAKE_MM_TEMP=1 writes Chronologer's weights file in the temporary folder it sees and names that folder in the output's
 // temp_folder.txt (G214).
 using System.Text;
@@ -36,7 +37,8 @@ if (args.Contains("-g"))
     string o = Arg("-o")!;
     Write(Path.Combine(o, "CalibrationTask.toml"), "TaskType = \"Calibrate\"\n\n[CommonParameters]\nMaxThreadsToUsePerFile = 63\nListOfModsFixed = \"Common Fixed\\tCarbamidomethyl on C\\t\\tCommon Fixed\\tCarbamidomethyl on U\"\nListOfModsVariable = \"Common Variable\\tOxidation on M\"\nProductMassTolerance = \"±20.0000 PPM\"\n\n[CommonParameters.DigestionParams]\nSpecificProtease = \"trypsin\"\nProtease = \"trypsin\"\n");
     Write(Path.Combine(o, "GptmdTask.toml"), "TaskType = \"Gptmd\"\n\n[GptmdParameters]\nListOfModsGptmd = \"Common Biological\\tAcetylation on K\\t\\t\"\n\n[CommonParameters]\nMaxThreadsToUsePerFile = 63\nListOfModsFixed = \"Common Fixed\\tCarbamidomethyl on C\\t\\tCommon Fixed\\tCarbamidomethyl on U\"\nListOfModsVariable = \"Common Variable\\tOxidation on M\"\n\n[CommonParameters.DigestionParams]\nSpecificProtease = \"trypsin\"\nProtease = \"trypsin\"\n");
-    Write(Path.Combine(o, "SearchTask.toml"), "TaskType = \"Search\"\n\n[SearchParameters]\nMatchBetweenRuns = false\nSearchType = \"Classic\"\nWriteSpectralLibrary = false\nUpdateSpectralLibrary = false\nWriteSdrf = false\n\n[CommonParameters]\nMaxThreadsToUsePerFile = 63\nListOfModsFixed = \"Common Fixed\\tCarbamidomethyl on C\\t\\tCommon Fixed\\tCarbamidomethyl on U\"\nListOfModsVariable = \"Common Variable\\tOxidation on M\"\n\n[CommonParameters.DigestionParams]\nSpecificProtease = \"trypsin\"\nProtease = \"trypsin\"\n");
+    Write(Path.Combine(o, "SearchTask.toml"), "TaskType = \"Search\"\n\n[SearchParameters]\nMatchBetweenRuns = false\nSearchType = \"Classic\"\nWriteSpectralLibrary = false\nUpdateSpectralLibrary = false\nWriteSdrf = false\n" + string.Concat((Environment.GetEnvironmentVariable("FAKE_MM_SEARCH_KEYS") ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries).Select(k => $"{k} = \"\"\n"))
+        + "\n[CommonParameters]\nMaxThreadsToUsePerFile = 63\nListOfModsFixed = \"Common Fixed\\tCarbamidomethyl on C\\t\\tCommon Fixed\\tCarbamidomethyl on U\"\nListOfModsVariable = \"Common Variable\\tOxidation on M\"\n\n[CommonParameters.DigestionParams]\nSpecificProtease = \"trypsin\"\nProtease = \"trypsin\"\n");
     // MetaMorpheus 1.1.16 adds the DIA library search's task file (decision 0072).
     if (Version.TryParse(Release, out var release) && release >= new Version(1, 1, 16))
         Write(Path.Combine(o, "DiaLibrarySearchTask.toml"), "TaskType = \"DiaLibrarySearch\"\n\n[Parameters]\nFragmentTolerancePpm = 20.0\n\n[CommonParameters]\nMaxThreadsToUsePerFile = 63\nIdentificationFilter = \"PepQValue\"\nFilterThreshold = 0.01\n");

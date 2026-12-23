@@ -69,6 +69,8 @@ public class CustomModificationTests
         var read = EveryCandidate;
         Assert.That(CustomModificationFile.Named(ProfileLoader.LoadDirectory(TestSupport.ProfilesDir)["label-free-dda@5"], read), Is.SameAs(read));
         Assert.That(CustomModificationFile.Named(V6, null), Is.Null);
+        var unknown = read with { CysMods = [new("not in UniMod", "UNIMOD:999999", false)] };
+        Assert.That(CustomModificationFile.Named(V6, unknown)!.CysMods, Is.EqualTo(unknown.CysMods), "one mzLib does not know stays unknown, and the deposit waits");
     }
 
     private static string LoadError(Func<string, string> edit)

@@ -108,7 +108,7 @@ public static class ProbeSearch
         pin.Check(banner, runner.Commit(), p.Key);
         string release = pin.Name;
         chem = CustomModificationFile.Named(p, chem);
-        var known = TaskFiles.KnownMods(Path.Combine(Path.GetDirectoryName(cmd)!, "Mods")).Union(CustomModificationFile.Known(p)).ToHashSet();
+        var known = TaskFiles.KnownMods(Path.Combine(Path.GetDirectoryName(cmd)!, "Mods"));
         string toml = Path.Combine(tasksDir, "probe_SearchTask.toml");
         File.WriteAllText(toml, TaskText(File.ReadAllText(Path.Combine(tasksDir, TaskFiles.FileName(TaskKind.Search))), m, chem, known, FilterSettings(p)));
 

@@ -59,12 +59,12 @@ public static class CustomModificationFile
     /// </summary>
     internal static Discovery.DepositChemistry? Named(Profile p, Discovery.DepositChemistry? chem)
     {
-        if (chem is null || Known(p) is not { Count: > 0 } known) return chem;
+        var known = Known(p);
+        if (chem is null || known.Count == 0) return chem;
         var idOf = known.ToDictionary(k => k.Name, k => $"{k.Category}\t{k.Name}", StringComparer.Ordinal);
         return chem with
         {
-            CysMods = chem.CysMods.Select(c => c.CustomId is null && c.MetaMorpheusId?.Split('\t')[^1] is { } name && idOf.TryGetValue(name, out var id)
-                ? c with { CustomId = id } : c).ToList(),
+            CysMods = chem.CysMods.Select(c => idOf.TryGetValue($"{c.MetaMorpheusId}".Split('\t')[^1], out var id) ? c with { CustomId = id } : c).ToList(),
         };
     }
 
