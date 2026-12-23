@@ -10,7 +10,7 @@
     <RootNamespace>PXReprise</RootNamespace>
     <!-- The release version, for the engine and datarepo alike (decision 0073): datarepo has none of its own. A release's
          pull request bumps it; the release workflow checks it against the release tag and stamps it on both programs. -->
-    <Version>1.2.0</Version>
+    <Version>1.3.0</Version>
     <!-- mzLib's FlashLFQ depends on Microsoft.ML, whose build targets refuse an executable built for any processor but
          x64 and x86. So the engine could not be published for osx-arm64, one of the release's four platforms (decision
          0073). The engine never runs FlashLFQ's engine or any Microsoft.ML code: MetaMorpheus quantifies, as its own
@@ -24,8 +24,9 @@
     <!-- 1.0.602 (2026-12-15): differential statistics by MSstats's method (`diff-1.2`, mzLib #1648), and the occupancy
          cells the MetaMorpheus release after 1.1.16 writes, which 1.0.601 cannot all parse (mzLib #1639). The same mzLib
          as that MetaMorpheus (#3054), and the version datarepo's projects here use. MetaMorpheus runs as its own
-         process, so a difference is never shared in one process. -->
-    <PackageReference Include="mzLib" Version="1.0.602" />
+         process, so a difference is never shared in one process.
+         1.0.603 (2026-12-23): MetaMorpheus 1.1.18's mzLib. -->
+    <PackageReference Include="mzLib" Version="1.0.603" />
     <PackageReference Include="Tomlyn" Version="2.10.1" />
   </ItemGroup>
 

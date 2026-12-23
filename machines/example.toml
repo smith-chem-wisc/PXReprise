@@ -169,7 +169,7 @@ min_free_gb = 50
 # (1.1.13 for label-free-dda-uniprot@1, the profile a new installation runs: its databases download by themselves) from
 # https://github.com/smith-chem-wisc/MetaMorpheus/releases/tag/1.1.13, unzip it anywhere, and point at CMD.dll (run as
 # `dotnet CMD.dll`, any OS) or, on Windows, CMD.exe. Several releases can sit side by side: 1.1.11 for the older
-# label-free-dda@2, 1.1.14 for tmt-dda@4 and @5, 1.1.15 for label-free-dda@15 and @16, label-free-dda-lowres@9 and @10, and tmt-dda@6 and @7, 1.1.16 for label-free-dda@17, label-free-dda-lowres@11 and @12, and tmt-dda@8, 1.1.17 for label-free-dda@19 and @20, label-free-dda-lowres@13, and tmt-dda@9 and @10 (which
+# label-free-dda@2, 1.1.14 for tmt-dda@4 and @5, 1.1.15 for label-free-dda@15 and @16, label-free-dda-lowres@9 and @10, and tmt-dda@6 and @7, 1.1.16 for label-free-dda@17, label-free-dda-lowres@11 and @12, and tmt-dda@8, 1.1.17 for label-free-dda@19, label-free-dda-lowres@13 and tmt-dda@9, 1.1.18 for label-free-dda@20, tmt-dda@10 and dia@2 (which
 # need the ageing project's databases, as every profile but those two does; see "Profiles" in the documentation).
 # This table must come LAST in the file.
 [metamorpheus]
@@ -178,6 +178,7 @@ min_free_gb = 50
 # "1.1.15" = "D:/tools/MetaMorpheus-1.1.15/CMD.dll"
 # "1.1.16" = "D:/tools/MetaMorpheus-1.1.16/CMD.dll"
 # "1.1.17" = "D:/tools/MetaMorpheus-1.1.17/CMD.dll"
+# "1.1.18" = "D:/tools/MetaMorpheus-1.1.18/CMD.dll"
 
 # The spectral libraries the batch searches DIA deposits against, by organism and by the collision energy each was built at
 # (`pxreprise library dia`). Runs set to 25 take the library at 32, runs set to 27 to 30 the one at 35. Without a library that

@@ -1,4 +1,4 @@
-# tmt-dda/10 (2026-12-22; D147, decision 0147): tmt-dda/9 on agingPTM-v12; nothing else changes (the guard test checks it line by line).
+# tmt-dda/10 (2026-12-22; D147, decision 0147): tmt-dda/9 on agingPTM-v12 and MetaMorpheus 1.1.18; nothing else changes (the guard test checks it line by line).
 # agingPTM-v12 is agingPTM-v11 less the GPTMD sites that no peptidoform at 1% carries (see label-free-dda/20's header).
 #
 # tmt-dda/9 (2026-12-15; MetaMorpheus 1.1.17 released 2026-12-21): tmt-dda/8 on MetaMorpheus 1.1.17 and agingPTM-v11; nothing else changes (the guard test checks it line by line).
@@ -57,7 +57,7 @@
 # Every other setting is /4's. Needs PXReprise v0.4.41 or later, as /4 does, and a machine file naming MetaMorpheus "1.1.14".
 id = "tmt-dda"
 version = 10
-description = "Isobaric-labelled DDA (TMT, iTRAQ), MS2 or SPS-MS3 reporters; the kit read from the spectra; MetaMorpheus 1.1.17 Calibrate/Search (no GPTMD) with cleavage-blocking modifications respected and a deposit's enriched PTM classes (phospho, acetyl-K, succinyl-K, GG) variable in every task with up to 3 modifications a peptide, reporter-ion quantification on a TmtDesign.txt, ±20 ppm precursors, LowCID for ion-trap MS2, CID or HCD; a spectral library per kit and fragmentation type, ion-trap ones read by the search and built from its PSMs; UniProt 2026_04 canonical proteomes, their own PTM sites kept only where non-enriched data see them, with agingPTM-v11 sites, cumulative; the PEP q-value at 1% in every task; the curated SDRF passed to the search"
+description = "Isobaric-labelled DDA (TMT, iTRAQ), MS2 or SPS-MS3 reporters; the kit read from the spectra; MetaMorpheus 1.1.18 Calibrate/Search (no GPTMD) with cleavage-blocking modifications respected and a deposit's enriched PTM classes (phospho, acetyl-K, succinyl-K, GG) variable in every task with up to 3 modifications a peptide, reporter-ion quantification on a TmtDesign.txt, ±20 ppm precursors, LowCID for ion-trap MS2, CID or HCD; a spectral library per kit and fragmentation type, ion-trap ones read by the search and built from its PSMs; UniProt 2026_04 canonical proteomes, their own PTM sites kept only where non-enriched data see them, with agingPTM-v12 sites, cumulative; the PEP q-value at 1% in every task; the curated SDRF passed to the search"
 
 [accepts]
 acquisition = ["dda"]
@@ -67,7 +67,7 @@ file_types = [".raw"]
 
 [engine]
 chemistry = "deposit"
-metamorpheus = "1.1.17"
+metamorpheus = "1.1.18"
 tasks = ["Calibration", "Search"]
 spectral_library = true   # the kit's own chain per fragmentation type (SpectralLibrary.Plan, decision 0092)
 ion_trap_library = true   # decision 0092: ion-trap MS2 reads its own chain; PXReprise builds the next version from the PSMs

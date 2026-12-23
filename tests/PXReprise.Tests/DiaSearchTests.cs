@@ -87,35 +87,35 @@ public class DiaSearchTests
     }
 
     /// <summary>
-    /// dia@2 (decision 0148) is dia@1 on MetaMorpheus 1.1.17 and the agingPTM-v12 proteomes, with its DIA task's settings
-    /// written out, and nothing else. Lines, not parsed fields. Each setting must reach the task file 1.1.17 itself writes
+    /// dia@2 (decision 0148) is dia@1 on MetaMorpheus 1.1.18 and the agingPTM-v12 proteomes, with its DIA task's settings
+    /// written out, and nothing else. Lines, not parsed fields. Each setting must reach the task file 1.1.18 itself writes
     /// (CMD -g), and 1.1.16's, which lacks the key, is refused.
     /// </summary>
     [Test]
-    public void Dia2IsAt1OnMetaMorpheus1117WithProteinGroupsFromTheLibrary()
+    public void Dia2IsAt1OnMetaMorpheus1118WithProteinGroupsFromTheLibrary()
     {
         static List<string> Settings(string name) => File.ReadAllLines(Path.Combine(TestSupport.ProfilesDir, name))
             .Where(l => l.Length > 0 && !l.StartsWith('#'))
             .Where(l => !System.Text.RegularExpressions.Regex.IsMatch(l, @"^(id|version|description|status) = ")).ToList();
-        var one = Settings("dia-1.toml").Select(l => l.Replace("agingPTM-v10", "agingPTM-v12").Replace("metamorpheus = \"1.1.16\"", "metamorpheus = \"1.1.17\"")).ToList();
+        var one = Settings("dia-1.toml").Select(l => l.Replace("agingPTM-v10", "agingPTM-v12").Replace("metamorpheus = \"1.1.16\"", "metamorpheus = \"1.1.18\"")).ToList();
         int at = one.IndexOf("[deposit]");
         Assert.That(Settings("dia-2.toml"), Is.EqualTo(one.Take(at)
             .Concat(new[] { "[metamorpheus_settings.dia_library_search]", "ProteinGroupsFromLibrary = true", "WriteDecoys = true", "FilterThreshold = 0.01" })
             .Concat(one.Skip(at))), "nothing else differs from @1");
 
         var two = Shipped["dia@2"];
-        Assert.That((DiaSearch.IsDia(two), two.MetaMorpheus, two.Status), Is.EqualTo((true, "1.1.17", ProfileStatus.Available)));
+        Assert.That((DiaSearch.IsDia(two), two.MetaMorpheus, two.Status), Is.EqualTo((true, "1.1.18", ProfileStatus.Available)));
         Assert.That(two.Databases.Values.Select(d => d.Proteome), Is.EqualTo(Shipped["label-free-dda@20"].Databases.Values.Select(d => d.Proteome)));
 
         string Fixture(string release) => File.ReadAllText(Path.Combine(TestContext.CurrentContext.TestDirectory, "Fixtures", release, "DiaLibrarySearchTask.toml"));
-        var (text, applied) = TaskFiles.ApplySettings(Fixture("mm-1.1.17"), TaskKind.DiaLibrarySearch, two.MetaMorpheusSettings);
-        var changed = text.ReplaceLineEndings("\n").Split('\n').Zip(Fixture("mm-1.1.17").ReplaceLineEndings("\n").Split('\n'))
+        var (text, applied) = TaskFiles.ApplySettings(Fixture("mm-1.1.18"), TaskKind.DiaLibrarySearch, two.MetaMorpheusSettings);
+        var changed = text.ReplaceLineEndings("\n").Split('\n').Zip(Fixture("mm-1.1.18").ReplaceLineEndings("\n").Split('\n'))
             .Where(x => x.First != x.Second).Select(x => (x.Second, x.First));
-        Assert.That(changed, Is.EqualTo(new[] { ("ProteinGroupsFromLibrary = false", "ProteinGroupsFromLibrary = true") }), "the other two are 1.1.17's defaults");
+        Assert.That(changed, Is.EqualTo(new[] { ("ProteinGroupsFromLibrary = false", "ProteinGroupsFromLibrary = true") }), "the other two are 1.1.18's defaults");
         Assert.That(applied, Is.EqualTo(two.MetaMorpheusSettings), "every setting found its line");
         Assert.That(() => TaskFiles.ApplySettings(Fixture("mm-1.1.16"), TaskKind.DiaLibrarySearch, two.MetaMorpheusSettings),
             Throws.TypeOf<SearchSetupException>().With.Message.Contains("ProteinGroupsFromLibrary"));
-        Assert.That(TaskFiles.ApplySettings(Fixture("mm-1.1.17"), TaskKind.Search, two.MetaMorpheusSettings).Applied, Is.Empty, "no other task's");
+        Assert.That(TaskFiles.ApplySettings(Fixture("mm-1.1.18"), TaskKind.Search, two.MetaMorpheusSettings).Applied, Is.Empty, "no other task's");
     }
 
     [Test]
