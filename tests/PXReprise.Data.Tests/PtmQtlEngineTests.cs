@@ -1117,6 +1117,19 @@ public class PtmQtlEngineTests
                 new() { ["species"] = "rat" }, pooledRows);
             Assert.That(PXReprise.Catalog.CatalogBuilder.SelectArtefacts(store, bundles).Artefacts.Count(a => a.Engine == PtmQtlEngine.PoolPairsEngine), Is.EqualTo(1));
 
+            // The same pool written again by a release on another mzLib (2026-12-23): same inputs, a new id. The newest serves.
+            foreach (var (written, id) in new[] { ("2099-01-01T00:00:00Z", "feedfeedfeedfeed"), ("2000-01-01T00:00:00Z", "0ld00ld00ld00ld0") })
+            {
+                string again = Directory.CreateDirectory(Path.Combine(Path.GetDirectoryName(pool.Path)!, id)).FullName;
+                var record = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(Path.Combine(pool.Path, "run.json")))!;
+                record["artefact_id"] = id;
+                record["written_utc"] = written;
+                File.WriteAllText(Path.Combine(again, "run.json"), record.ToJsonString());
+                File.Copy(Path.Combine(pool.Path, "ptm_pairs.parquet"), Path.Combine(again, "ptm_pairs.parquet"));
+            }
+            Assert.That(PXReprise.Catalog.CatalogBuilder.SelectArtefacts(store, bundles).Artefacts.Where(a => a.Engine == PtmQtlEngine.PoolPairsEngine).Select(a => a.ArtefactId),
+                Is.EqualTo(new[] { "feedfeedfeedfeed" }));
+
             // D96: a second mouse pool on the same member does not nest in the first (equal members), so two candidates
             // stay, and the catalog refuses them rather than picking one.
             WriteArtefact(store, PtmQtlEngine.PoolPairsEngine, new() { ["site_pairs:PXD999999"] = artefact.ArtefactId, ["enrichment"] = "e1", ["capture_runs"] = "c2" },
