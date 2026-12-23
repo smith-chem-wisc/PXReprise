@@ -15,6 +15,11 @@ A new version of the engine never changes a finished result. Methods live in ver
 
 ## Unreleased
 
+## 1.4.0 (2026-12-23)
+
+Several machines can run whole searches for one batch. A search whose sheet names ring-opened N-ethylmaleimide no longer fails, and
+the first catalog build after a release that moves mzLib is no longer refused.
+
 **MetaMorpheus:** no change. **Machine file:** two new optional keys, `[worker] name` and `[workers] search_workers`; without them nothing
 changes. **Safe mid-batch?** Yes. **Adopting:** a swap only.
 
@@ -29,6 +34,8 @@ changes. **Safe mid-batch?** Yes. **Adopting:** a swap only.
   counts missed both; it now searches and counts them.
 - **A release change no longer stops the catalog build on ptmQtl's pools.** `ptmqtl.pool_pairs` under a new mzLib writes the same pool under
   a new id, and `build` refused the two. Of pools with the same inputs, the newest now serves; pools that differ in any input are still refused.
+- **A release no longer waits for GitHub's Mac machines.** The Windows and Linux archives are published when they pass; the two macOS
+  archives are added to the same release when theirs do, so they can appear later.
 
 ## 1.3.0 (2026-12-23)
 
