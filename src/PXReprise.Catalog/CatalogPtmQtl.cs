@@ -80,7 +80,11 @@ public static partial class CatalogBuilder
             // D96 (G134): the batch pools a species again as its deposits arrive, so the store keeps each earlier pool. A pool
             // whose members all sit in a larger pool on this catalog's datasets is that pool's earlier version, not a
             // candidate. Two pools that do not nest are still refused.
-            var candidates = NotSuperseded(group.ToList(), MembersOf);
+            // A pool of the same inputs is written again under a new id when a release moves mzLib (1.3.0, 2026-12-23: the
+            // first publish after the swap was refused): the newest serves. Same members under other lists are still two.
+            var latest = group.GroupBy(a => string.Join('\n', a.Inputs.OrderBy(kv => kv.Key, StringComparer.Ordinal).Select(kv => $"{kv.Key}={kv.Value}")), StringComparer.Ordinal)
+                .Select(same => same.MaxBy(a => SourcesPy.Str(SourcesPy.Get(a.Record, "written_utc", "")), StringComparer.Ordinal)!);
+            var candidates = NotSuperseded(latest.ToList(), MembersOf);
             if (candidates.Count > 1)
                 throw new CatalogException(
                     $"{Runner.PtmQtlPoolPairs}: {candidates.Count} pooled artefacts for {group.Key} rest on this catalog's datasets "

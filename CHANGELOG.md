@@ -27,6 +27,8 @@ changes. **Safe mid-batch?** Yes. **Adopting:** a swap only.
   one modification per name, so once the file was installed, a sheet's ring-opened NEM (UNIMOD:320) was an "Unrecognized mod" and the search
   failed (PXD011740). The reagent probe asked for ring-opened NEM and NBF in the same way and went on without them, so its
   counts missed both; it now searches and counts them.
+- **A release change no longer stops the catalog build on ptmQtl's pools.** `ptmqtl.pool_pairs` under a new mzLib writes the same pool under
+  a new id, and `build` refused the two. Of pools with the same inputs, the newest now serves; pools that differ in any input are still refused.
 
 ## 1.3.0 (2026-12-23)
 
