@@ -23,6 +23,10 @@ changes. **Safe mid-batch?** Yes. **Adopting:** a swap only.
   own `[worker] name` and list them in the delivering machine's `[workers] search_workers`. Each gets its own list, outbox
   (`search\workers\<name>\`) and heartbeat (`status\search-<name>.json`), and up to `search_window` deposits. When one goes quiet, only its
   deposits are taken back, and another with room may get them. Every search worker must run this release before it is named.
+- **A cysteine modification that PXReprise's own modification file also defines is searched under the file's name.** MetaMorpheus keeps
+  one modification per name, so once the file was installed, a sheet's ring-opened NEM (UNIMOD:320) was an "Unrecognized mod" and the search
+  failed (PXD011740). The reagent probe asked for ring-opened NEM and NBF in the same way and went on without them, so its
+  counts missed both; it now searches and counts them.
 
 ## 1.3.0 (2026-12-23)
 

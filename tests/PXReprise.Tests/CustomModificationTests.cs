@@ -1,5 +1,6 @@
 using PXReprise.Config;
 using PXReprise.Discovery;
+using PXReprise.Qc;
 using PXReprise.Search;
 
 namespace PXReprise.Tests;
@@ -37,6 +38,37 @@ public class CustomModificationTests
         Assert.That(warnings, Is.Empty);
         Assert.That(mods.Select(m => $"{m.ModificationType}\t{m.IdWithMotif}"), Is.EqualTo(new[] { Nbf }));
         Assert.That(mods.Single().MonoisotopicMass, Is.EqualTo(163.00179).Within(0.00001));
+    }
+
+    private static DepositChemistry EveryCandidate => ReagentProbe.SearchChemistry(
+        new DepositChemistry(new("trypsin", "test"), null, new("NEM", "test"), [], new("label-free", "test"), null));
+
+    /// <summary>PXD011740 (2026-12-23): in MetaMorpheus the file's entry replaces the UniMod one of the same name, so a
+    /// sheet's UNIMOD:320 must be asked for as the file names it, in the probe searches and in the search.</summary>
+    [TestCase("label-free-dda@20")]
+    [TestCase("label-free-dda-lowres@13")]   // ships the file and maps no side reaction to it
+    public void ACysteineModificationTheFileAlsoDefinesIsNamedAsTheFileNamesIt(string profile)
+    {
+        var p = ProfileLoader.LoadDirectory(TestSupport.ProfilesDir)[profile];
+        var read = EveryCandidate;
+        Assert.That(read.CysMods.Select(c => c.MetaMorpheusId), Does.Contain("Unimod\tNethylmaleimide+water on C"), "premise");
+        var named = CustomModificationFile.Named(p, read)!.CysMods;
+        var ids = named.ToDictionary(c => c.Name, c => c.CustomId);
+        Assert.That((ids["Nethylmaleimide+water"], ids["NBF"], ids["Propionamide"], ids["Carbamidomethyl"]),
+            Is.EqualTo(("Common Artifact\tNethylmaleimide+water on C", Nbf, (string?)null, (string?)null)), "mzLib has its own name for propionamide, so the file's does not replace it");
+        Assert.That(named.Select(c => c with { CustomId = null }), Is.EqualTo(read.CysMods), "only the name MetaMorpheus is given changes");
+
+        string settings = TestSupport.TempDir();
+        Directory.CreateDirectory(Path.Combine(settings, "Mods"));
+        Assert.That(File.Exists(CustomModificationFile.Install(p, settings, ids.Values.OfType<string>().ToList(), () => { })), "every profile that ships the file can install it");
+    }
+
+    [Test]
+    public void AProfileWithoutAFileLeavesTheChemistryAsRead()
+    {
+        var read = EveryCandidate;
+        Assert.That(CustomModificationFile.Named(ProfileLoader.LoadDirectory(TestSupport.ProfilesDir)["label-free-dda@5"], read), Is.SameAs(read));
+        Assert.That(CustomModificationFile.Named(V6, null), Is.Null);
     }
 
     private static string LoadError(Func<string, string> edit)

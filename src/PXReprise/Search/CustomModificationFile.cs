@@ -19,11 +19,11 @@ public static class CustomModificationFile
     /// </summary>
     public static string Install(Profile p, string settingsDir, IReadOnlyCollection<string> needed, Action seed)
     {
-        var modelled = (p.ThiolReagents?.Values ?? Enumerable.Empty<string>()).Concat(p.ChemistryArtifacts?.Values ?? Enumerable.Empty<string>()).ToHashSet(StringComparer.Ordinal);
-        if (p.CustomModifications is not { } name || modelled.Count == 0)
+        if (p.CustomModifications is not { } name)
             throw new SearchSetupException($"the deposit's chemistry needs {Describe(needed)}, and {p.Key} ships no custom modifications");
         // The chemistry is cached per deposit; read under another profile, it may name a modification this one lacks.
-        var missing = needed.Where(id => !modelled.Contains(id)).ToList();
+        var defined = Known(p).Select(k => $"{k.Category}\t{k.Name}").ToHashSet(StringComparer.Ordinal);
+        var missing = needed.Where(id => !defined.Contains(id)).ToList();
         if (missing.Count > 0)
             throw new SearchSetupException($"{p.Key} does not model {Describe(missing)}: the deposit's chemistry was read under another profile");
 
@@ -51,6 +51,22 @@ public static class CustomModificationFile
     public static IReadOnlySet<(string Category, string Name)> Known(Profile p) => p.CustomModifications is not { } name
         ? new HashSet<(string, string)>()
         : Omics.Modifications.IO.ModificationLoader.ReadModsFromFile(p.ListPath(name), out _).Select(m => (m.ModificationType, m.IdWithMotif)).ToHashSet();
+
+    /// <summary>
+    /// The chemistry with each cysteine modification that <paramref name="p"/>'s file also defines named as the file names it.
+    /// MetaMorpheus keeps one modification per name ("Nethylmaleimide+water on C"), and the installed file's replaces the
+    /// UniMod one, so the UniMod id ("Unimod\t...") is then an "Unrecognized mod" (PXD011740, 2026-12-23).
+    /// </summary>
+    internal static Discovery.DepositChemistry? Named(Profile p, Discovery.DepositChemistry? chem)
+    {
+        if (chem is null || Known(p) is not { Count: > 0 } known) return chem;
+        var idOf = known.ToDictionary(k => k.Name, k => $"{k.Category}\t{k.Name}", StringComparer.Ordinal);
+        return chem with
+        {
+            CysMods = chem.CysMods.Select(c => c.CustomId is null && c.MetaMorpheusId?.Split('\t')[^1] is { } name && idOf.TryGetValue(name, out var id)
+                ? c with { CustomId = id } : c).ToList(),
+        };
+    }
 
     private static string Describe(IEnumerable<string> ids) => string.Join(", ", ids.Select(i => i.Replace('\t', ' ')));
 }

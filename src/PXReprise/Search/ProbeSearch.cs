@@ -107,7 +107,8 @@ public static class ProbeSearch
         var pin = MetaMorpheusPin.Parse(p.MetaMorpheus);
         pin.Check(banner, runner.Commit(), p.Key);
         string release = pin.Name;
-        var known = TaskFiles.KnownMods(Path.Combine(Path.GetDirectoryName(cmd)!, "Mods"));
+        chem = CustomModificationFile.Named(p, chem);
+        var known = TaskFiles.KnownMods(Path.Combine(Path.GetDirectoryName(cmd)!, "Mods")).Union(CustomModificationFile.Known(p)).ToHashSet();
         string toml = Path.Combine(tasksDir, "probe_SearchTask.toml");
         File.WriteAllText(toml, TaskText(File.ReadAllText(Path.Combine(tasksDir, TaskFiles.FileName(TaskKind.Search))), m, chem, known, FilterSettings(p)));
 
