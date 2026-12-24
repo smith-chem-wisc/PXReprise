@@ -200,7 +200,7 @@ public class DocsTests
             var check = Datarepo("mcp", "--catalog", "catalog.duckdb", "--check");
             Assert.That(check.Code, Is.EqualTo(0), check.Stderr);
             // A table added since the page's release is one more with no rows, so that count waits with the ids.
-            foreach (var line in check.Stdout.Split('\n').Where(l => l.Contains("PSMs at 1%") || (idsAreThisBuilds && l.Contains("table(s) present")) || l.Contains("tools ")))
+            foreach (var line in check.Stdout.Split('\n').Where(l => l.Contains("PSMs at 1%") || (catalogIsThisBuilds && l.Contains("table(s) present")) || l.Contains("tools ")))
                 Assert.That(page, Does.Contain(line.TrimEnd() + "\n"), $"the page's `mcp --check` output lacks '{line.TrimEnd()}'");
         }
         finally
