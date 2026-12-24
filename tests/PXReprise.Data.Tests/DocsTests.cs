@@ -106,6 +106,13 @@ public class DocsTests
         if (!BundleWriter.PackageVersion.Contains("-dev", StringComparison.Ordinal))
             Assert.That(statedPath.Groups[1].Value, Is.EqualTo(BundleWriter.IngesterVersion),
                 "a release build: the page's ingest path must be this build's. Rerun the tutorial and update its output");
+        // The catalog's format moves ahead in the same way, and with it the catalog's id and the number of checks.
+        var statedFormat = Regex.Match(page, @"\(catalog format (\d+)\)");
+        Assert.That(statedFormat.Success, "getting-started.md no longer says which catalog format its catalog id hashes");
+        var catalogIsThisBuilds = idsAreThisBuilds && statedFormat.Groups[1].Value == CatalogBuilder.CatalogVersion;
+        if (!BundleWriter.PackageVersion.Contains("-dev", StringComparison.Ordinal))
+            Assert.That(statedFormat.Groups[1].Value, Is.EqualTo(CatalogBuilder.CatalogVersion),
+                "a release build: the page's catalog format must be this build's. Rerun the tutorial and update its output");
         if (idsAreThisBuilds)
             Assert.That(page, Does.Contain($"datarepo {version}  schema {SchemaContract.Version}\n"), "the page's `doctor` output names another schema");
 
@@ -142,7 +149,9 @@ public class DocsTests
                 "--purpose", "how a tutorial fixture behaves");
             Assert.That(publish.Code, Is.EqualTo(0), publish.Stderr);
             var printed = Regex.Match(publish.Stdout, @"id\s+([0-9a-f]{16})").Groups[1].Value;
-            Assert.That(publish.Stdout, Does.Contain("checks   74 run, all passed"));
+            var checks = Regex.Match(publish.Stdout, @"checks   \d+ run, all passed").Value;
+            Assert.That(checks, Is.Not.Empty, publish.Stdout);
+            if (catalogIsThisBuilds) Assert.That(page, Does.Contain(checks));
             Assert.That(publish.Stdout, Does.Contain("wrote    36 files, 1 dataset page"));
 
             // The id a release build of the page's version prints for these bundles. First prove the recomputation
@@ -160,8 +169,11 @@ public class DocsTests
             if (idsAreThisBuilds)
             {
                 Assert.That(quotedBundles, Is.EquivalentTo(new[] { bundle }), $"page quotes bundle(s) {string.Join(", ", quotedBundles)}, the program wrote {bundle}");
-                Assert.That(quotedCatalogs, Is.EquivalentTo(new[] { catalog }),
-                    $"page quotes catalog(s) {string.Join(", ", quotedCatalogs)}; datarepo {version} builds {catalog}");
+                if (catalogIsThisBuilds)
+                    Assert.That(quotedCatalogs, Is.EquivalentTo(new[] { catalog }),
+                        $"page quotes catalog(s) {string.Join(", ", quotedCatalogs)}; datarepo {version} builds {catalog}");
+                else
+                    Assert.That(quotedCatalogs, Has.Count.EqualTo(1), "the page quotes one catalog throughout");
                 Assert.That(page, Does.Contain($"The bundle's name, `{bundle}`"));
             }
             else

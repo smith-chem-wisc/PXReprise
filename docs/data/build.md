@@ -76,6 +76,7 @@ accession from two datasets would be indistinguishable.
 | View | Rule |
 |---|---|
 | `peptidoforms_1pct` | target, and the search's own filter, as `datasets.confidence_rule` names it, at or below 0.01: `best_q_value` and `best_q_value_notch` (where there is one) under `q_value_and_notch`; `best_q_value_notch` (else `best_q_value`) under `q_value_notch`; `best_q_value` under `q_value`; `best_pep_q_value` under `pep_q_value`; the PEP q-value where it is in [0, 1], else the notch, under `pep_q_value_or_notch`; `peptide_q_value` under `dia_q_value` (a DIA search, catalog format 19); any other rule passes nothing (catalog format 17, D78) |
+|  | `n_psms_1pct` beside `n_psms` (catalog format 20): the peptidoform's spectra that pass that filter themselves. `n_psms` counts every spectrum, failures included. A build is refused when a dataset's sum exceeds its `dataset_overview.n_psms_1pct` |
 | `precursors_1pct` | a DIA search's target precursors: run and global q-value ≤ 0.01 (catalog format 19) |
 | `protein_groups_1pct` | anything not a decoy — **contaminants count** — with `q_value` ≤ 0.01 |
 

@@ -282,8 +282,10 @@ public static partial class CatalogBuilder
     /// <c>reactome_pathways</c>, <c>reactome_hierarchy</c>, <c>reactome_ancestors</c>, <c>reactome_membership</c>,
     /// <c>reactome_species</c> and <c>kegg_gene_links</c>, and <c>protein_reactome</c>, <c>reactome_group_status</c> and
     /// <c>reactome_group_pathways</c> are derived from them and go's member resolution; the nine tables are in every catalog,
-    /// empty when no Reactome release is served.</remarks>
-    public static string CatalogVersion => SchemaContract.IsPython0320 ? "8" : "19";
+    /// empty when no Reactome release is served. "19" was released in PXReprise 1.2.0. "20" adds <c>peptidoforms_1pct.n_psms_1pct</c>, the
+    /// spectra of a peptidoform that pass the search's own rule (<c>CatalogPeptidoformPsms.cs</c>; aging REQ-DATAREPO-9), with a check,
+    /// and fills <c>differential_results.genes</c> from <c>protein_groups</c> where mzLib wrote none.</remarks>
+    public static string CatalogVersion => SchemaContract.IsPython0320 ? "8" : "20";
 
     /// <summary>Bundle tables a catalog does not hold. PSMs are archived per deposit, never in a catalog (PXReprise's
     /// public-data contract, rule 3; D48 step 2): they are 82% of a store's bytes, and nothing served from a catalog
@@ -1393,7 +1395,13 @@ public static partial class CatalogBuilder
             + "where the `count_mismatch` finding says so. The producer's `results.txt` number, in "
             + "`metrics`, stays canonical.",
             new Dictionary<string, string>(StringComparer.Ordinal)),
-        ["peptidoforms_1pct"] = new(PeptidoformsOnePercentDoc, new Dictionary<string, string>(StringComparer.Ordinal)),
+        ["peptidoforms_1pct"] = new(PeptidoformsOnePercentDoc, new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["n_psms"] = EverySpectrumDoc,
+            ["n_psms_1pct"] = "The peptidoform's spectra that pass the search's own 1% rule themselves, counted as `dataset_overview.n_psms_1pct` is. "
+                + "0 is a real answer: the peptide passed on its own q-value and none of its spectra did, which is weaker evidence. "
+                + "NULL in a DIA dataset, which has no spectra to count.",
+        }),
         [PrecursorsOnePercentView] = new(PrecursorsOnePercentDoc, new Dictionary<string, string>(StringComparer.Ordinal)),
         ["protein_groups_1pct"] = new(
             "`protein_groups` at 1% group-level FDR: anything not a decoy -- CONTAMINANTS ARE "
@@ -2242,6 +2250,7 @@ public static partial class CatalogBuilder
                     .. CheckDia(con),
                     .. derivedChecks,
                     .. ModificationCategoryCheck(con),
+                    .. PeptidoformPsmCheck(con),
                 ];
                 Lap("checks: bundles");
                 checks.AddRange(CheckStudy(con, study));
@@ -3012,6 +3021,11 @@ public static partial class CatalogBuilder
         Exec(con, $"CREATE TABLE dataset_overview AS {OverviewSelect(psmCounts)}");
         if (psmCounts is not null) Exec(con, $"DROP TABLE {psmCounts}");
         lap("derived: overview");
+        if (!SchemaContract.IsPython0320)
+        {
+            AddPeptidoformPsms(con, bundles);
+            lap("derived: peptidoform PSMs");
+        }
         Exec(con, $"CREATE TABLE protein_datasets AS {ProteinDatasetsSelect}");
         lap("derived: protein_datasets");
         Exec(con, $"CREATE TABLE protein_index AS {ProteinIndexSelect}");

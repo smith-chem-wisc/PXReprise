@@ -206,7 +206,7 @@ site     site
 
 `publish` does two things:
 
-- **It builds the catalog.** That is one DuckDB file holding every ingested dataset, with 74
+- **It builds the catalog** (catalog format 19). That is one DuckDB file holding every ingested dataset, with 74
   integrity checks run on the result. Any failed check would have stopped it.
 - **It writes the site.** That is a static website with one page per dataset, an `llms.txt` for
   agents, and JSON for programs. Beside the 36 files is a hidden `.datarepo-site.json`, the marker

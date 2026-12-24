@@ -30,7 +30,7 @@ public static partial class CatalogBuilder
     /// <summary>The per-deposit files, in the order they are written.</summary>
     private static readonly string[] DepositFiles =
         ["dataset_overview", "protein_datasets", "protein_partials", "search_modifications_placed", "peptide_partials", "reconciliation_terms",
-         ModificationCategoriesTable];
+         ModificationCategoriesTable, PeptidoformsOnePercentView];
 
     /// <summary>The bundle tables the per-deposit SQL reads.</summary>
     private static readonly string[] DepositInputs =
@@ -105,7 +105,7 @@ public static partial class CatalogBuilder
             + $"threshold/{PyFormat.FloatRepr(Identifications.ProducerThreshold)}\n");
         foreach (var (name, body) in CatalogedAcceptedViews) text.Append($"view/{name}\n{body}\n");
         foreach (var sql in new[] { OverviewSelect(DepositPsmCounts), ProteinDatasetsSelect, ProteinPartialSelect, ModificationsPlacedSelect, PeptidePartialSelect, ReconciliationTermsSql,
-                     ModificationCategoriesSelect })
+                     ModificationCategoriesSelect, DepositPeptidoformsSelect })
             text.Append(sql).Append('\n');
         return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(text.ToString())))[..16];
     }
@@ -156,6 +156,8 @@ public static partial class CatalogBuilder
         Exec(con, $"CREATE VIEW search_modifications_placed AS SELECT * FROM read_parquet({Files("search_modifications_placed")}, union_by_name = true)");
         // Copied: one row per dataset and name, joined by a view over every site.
         Exec(con, $"CREATE TABLE {ModificationCategoriesTable} AS SELECT * FROM read_parquet({Files(ModificationCategoriesTable)}, union_by_name = true)");
+        // The accepted rows with their passing-spectra count (CatalogPeptidoformPsms.cs), in place of the view over every row.
+        Exec(con, $"CREATE OR REPLACE VIEW {PeptidoformsOnePercentView} AS SELECT * FROM read_parquet({Files(PeptidoformsOnePercentView)}, union_by_name = true)");
         CreateGrainViews(con);
         lap("derived: per-deposit tables");
         Exec(con, $"CREATE TABLE protein_index AS {ProteinIndexFromPartials.Replace("{files}", Files("protein_partials"))}");
@@ -239,6 +241,7 @@ public static partial class CatalogBuilder
                 Write("peptide_partials", PeptidePartialSelect);
                 Write("reconciliation_terms", ReconciliationTermsSql);
                 Write(ModificationCategoriesTable, ModificationCategoriesSelect);
+                Write(PeptidoformsOnePercentView, DepositPeptidoformsSelect);
 
                 var record = new SortedDictionary<string, object?>(StringComparer.Ordinal)
                 {

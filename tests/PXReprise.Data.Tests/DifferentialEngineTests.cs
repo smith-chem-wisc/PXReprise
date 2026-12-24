@@ -583,7 +583,7 @@ public class DifferentialEngineTests
             Is.EqualTo(new[] { $"differential.register|{artefact.ArtefactId}" }));
         Assert.That(built.Checks.Where(c => c.Name.StartsWith($"differential.register/{artefact.ArtefactId}/", StringComparison.Ordinal)).Select(c => c.Ok).ToList(),
             Has.Count.EqualTo(7).And.All.True, "each of the artefact's tables whole");
-        Assert.That(Rows(built.Path, "SELECT catalog_version FROM catalog_meta").Single(), Is.EqualTo("19"));
+        Assert.That(Rows(built.Path, "SELECT catalog_version FROM catalog_meta").Single(), Is.EqualTo("20"));
 
         var folder = Build(Path.Combine(_root, "folder"));
         Assert.That(Rows(folder.Path, "SELECT count(*) FROM differential_results").Single(), Is.EqualTo("12"), "the folder layout's view reads the artefact's file");
@@ -593,6 +593,43 @@ public class DifferentialEngineTests
         var copied = RegisterElsewhere(bundle, Stage(bundle, "one_condition")).Written.Single();
         CopyTree(copied.Path, Path.Combine(Path.GetDirectoryName(artefact.Path)!, copied.ArtefactId));
         Assert.That(() => Build(Path.Combine(_root, "two.duckdb")), Throws.TypeOf<CatalogException>().With.Message.Contains("the stage was registered more than once"));
+    }
+
+    /// <summary>Format 20: a protein-group row mzLib gave no gene name has its group's, in either layout. A name mzLib wrote is kept, and a row
+    /// with no such group, or of another grain, stays blank. No row is added or lost.</summary>
+    [Test]
+    public void ABlankGeneIsFilledFromTheProteinGroup()
+    {
+        var bundle = Ingest();
+        var plain = Build(Path.Combine(_root, "plain.duckdb"));
+        var group = Rows(plain.Path, "SELECT split_part(protein_group_id, ':', 2), array_to_string(genes, ';') FROM protein_groups WHERE len(genes) > 0 ORDER BY len(genes) DESC, 1 LIMIT 1")
+            .Single().Split('|');
+        Register(bundle, Stage(bundle, edit: stage =>
+        {
+            var file = Path.Combine(stage, "mbr_kept", "DifferentialResults.tsv");
+            var lines = File.ReadAllLines(file);
+            var header = lines[0].Split('\t').ToList();
+            int accessions = header.IndexOf("feature_accessions"), genes = header.IndexOf("genes"), grain = header.IndexOf("grain");
+            for (var i = 1; i < lines.Length; i++)
+            {
+                var cells = lines[i].Split('\t');
+                if (i <= 3) cells[accessions] = group[0];
+                if (i == 2) cells[genes] = "mzLibs";
+                if (i == 3) cells[grain] = "peptidoform";
+                lines[i] = string.Join('\t', cells);
+            }
+            File.WriteAllLines(file, lines);
+        }));
+        foreach (var output in new[] { "genes.duckdb", "genes-folder" })
+        {
+            var built = Build(Path.Combine(_root, output));
+            Assert.Multiple(() =>
+            {
+                Assert.That(Rows(built.Path, "SELECT genes FROM differential_results WHERE genes IS NOT NULL ORDER BY genes = 'mzLibs'"),
+                    Is.EqualTo(new[] { group[1], "mzLibs" }), output);
+                Assert.That(Rows(built.Path, "SELECT count(*) FROM differential_results").Single(), Is.EqualTo("12"), output);
+            });
+        }
     }
 
     [Test]

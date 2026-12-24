@@ -19,6 +19,15 @@ A new version of the engine never changes a finished result. Methods live in ver
   every restricted dataset in the catalog: on aging's store, 3,683 characters about datasets the question did not touch, and readers stopped reading them.
   Now `datarepo mcp` gives the reasons for the datasets that the query or its rows name, the widest ban first, and one sentence that counts the others and
   says how to list them. The same holds for excluded runs. Only the query tool changes: no rebuild is needed.
+- **A peptidoform at 1% says how many of its spectra pass 1%** (`peptidoforms_1pct.n_psms_1pct`; catalog format 20). `n_psms` beside it counts
+  every spectrum the search assigned to the peptidoform, failures included, and nothing said so: on aging's store it summed to more than the
+  dataset's own count at 1% in 238 of 315 datasets. The new count uses the search's own rule, as `dataset_overview.n_psms_1pct` does, and a build is
+  refused when the sum exceeds it. It can be 0: the peptide passed, and none of its spectra did.
+- **`differential_results.genes` is filled.** mzLib was given no gene names, so every row was blank. A protein-group row now has its group's
+  names from `protein_groups`; a name mzLib does write is kept.
+- **Adopting the spectra count and the gene names:** a swap and a catalog rebuild. Nothing is ingested again and no bundle id moves. The first publish derives every deposit's
+  rows once more, and a catalog folder grows by the accepted peptidoforms (about 1 GB on aging's 315 datasets). In return, a query over
+  many of them reads the accepted rows alone: summing a column over 13 of aging's datasets took 0.06 s against 0.8 s.
 
 ## 1.4.2 (2026-12-23)
 

@@ -366,6 +366,9 @@ public class McpParityTests
         // Format 19 also leaves a flag about the machine out of n_open_findings, and says so.
         (new Regex(Regex.Escape(CatalogBuilder.LowCoreUseDoc), RegexOptions.CultureInvariant), ""),
         (new Regex(Regex.Escape(CatalogBuilder.ReagentSitesDoc), RegexOptions.CultureInvariant), ""),
+        // Format 20 says which spectra peptidoforms_1pct.n_psms counts, where Python said nothing: the whole text is removed.
+        (new Regex(" -- " + Regex.Escape(CatalogBuilder.EverySpectrumDoc), RegexOptions.CultureInvariant), ""),
+        (new Regex(@",\s*""means"": """ + Regex.Escape(CatalogBuilder.EverySpectrumDoc) + @"""", RegexOptions.CultureInvariant), ""),
         // Schema 0.0.19 says whose q-value each one is: the peptide's, or a spectrum's. Both were called the supporting PSMs'.
         .. new[]
         {
