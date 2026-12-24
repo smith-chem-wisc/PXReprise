@@ -15,6 +15,11 @@ A new version of the engine never changes a finished result. Methods live in ver
 
 ## Unreleased
 
+- **Isobaric (TMT, iTRAQ) datasets can have GO, compartments and Reactome.** `go.resolve_members` refused them, because such a search writes no
+  `AllQuantifiedProteinGroups.tsv`. It now reads their `AllProteinGroups.tsv` (go GO-D14). On aging's store that is 139 datasets.
+  **Adopting:** a swap, `datarepo run go.resolve_members` on each isobaric dataset, and a publish. Nothing is ingested again, and what exists for
+  other datasets stays valid. A DIA search is still refused.
+
 ## 1.4.3 (2026-12-24)
 
 The other machines of a batch are looked after whatever the delivering machine is doing, and an update no longer throws away their work.

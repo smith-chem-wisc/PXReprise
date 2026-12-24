@@ -293,7 +293,7 @@ and go's five header counters (D26) are counts there at `q_value <= 0.01`.
 A search is served GO when it has its `go.resolve_members` artefact and each of its target files has its
 `go.annotate_databases` artefact; otherwise three `catalog_checks` rows of kind `engine-coverage`, which always pass,
 name what is missing, and also count any retired `go.annotate_groups` artefacts left in the store. An isobaric search
-writes no `AllQuantifiedProteinGroups.tsv` and is not annotated (GO-D14). `catalog_checks` fail the build if a member of
+writes no `AllQuantifiedProteinGroups.tsv`, so its groups are read from `AllProteinGroups.tsv` (go GO-D14). `catalog_checks` fail the build if a member of
 a served search's groups has no `go_group_members` row (dataRepo 028), if an entry a member takes is not in the
 search's database tables, if a database term is not a term of the release, if an artefact used another go.obo, or if
 an artefact's rows are not all copied. [querying.md](querying.md) has the queries for "the GO terms of a protein" and
