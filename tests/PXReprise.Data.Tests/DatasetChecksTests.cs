@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using PXReprise.Bundle;
 using PXReprise.Catalog;
@@ -167,6 +168,39 @@ public class DatasetChecksTests
     [TestCase("PXD1\tb\tindividuals\tpass\t\t\t\t\t\t\t\ts\t\nPXD1\tb\tindividuals\tfail\t\t\t\t\t\t\t\ts\t\n", ":3: PXD1 has this check, comparison, tissue and method twice (also on line 2)")]
     public void AMalformedRowIsRefused(string rows, string message) =>
         Assert.That(() => Write(Registered, Header + rows).Checks(), Throws.TypeOf<ManifestException>().With.Message.Contains(message));
+
+    [Test]
+    public void TheManifestCommandReadsTheChecksAndExitsOneOnAMalformedOne()
+    {
+        Write(Registered, Header + "PXD1\tb\tindividuals\tpass\t\t\t\t\t\t\t\ts\t\n");
+        var ok = Datarepo("manifest", ManifestPath);
+        Assert.That(ok.Code, Is.EqualTo(0), ok.Stderr);
+        Assert.That(ok.Stdout, Does.Contain("checks   age_channel_order, age_run_order, individuals\n     1 result(s) for 1 dataset(s) in "));
+        Write(Registered, Header + "PXD1\tb\tindividuals\tgood\t\t\t\t\t\t\t\ts\t\n");
+        var bad = Datarepo("manifest", ManifestPath);
+        Assert.That((bad.Code, bad.Stdout.Contains("checks   REFUSED ")), Is.EqualTo((1, true)));
+        Assert.That(bad.Stderr, Does.Contain("dataset_checks is malformed; build would refuse it"));
+    }
+
+    private static (int Code, string Stdout, string Stderr) Datarepo(params string[] argv)
+    {
+        var (stdout, stderr) = (new StringWriter(), new StringWriter());
+        var (oldOut, oldErr, oldCulture) = (Console.Out, Console.Error, CultureInfo.CurrentCulture);
+        Console.SetOut(stdout);
+        Console.SetError(stderr);
+        CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
+        try
+        {
+            var code = PXReprise.DataCli.Cli.Run(argv);
+            return (code, stdout.ToString().Replace("\r\n", "\n"), stderr.ToString().Replace("\r\n", "\n"));
+        }
+        finally
+        {
+            Console.SetOut(oldOut);
+            Console.SetError(oldErr);
+            CultureInfo.CurrentCulture = oldCulture;
+        }
+    }
 
     [Test]
     public void ARegisteredCheckNeedsNoFile() =>
