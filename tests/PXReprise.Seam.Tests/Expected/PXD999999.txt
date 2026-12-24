@@ -72,7 +72,7 @@ catalog_engine_artefacts: 0
 catalog_meta: 1
 catalog_reconciliation: 5
 catalog_study_bundles: 0
-catalog_tables: 98
+catalog_tables: 101
 clock_features: 0
 clock_models: 0
 curated_design_factors: 0
@@ -144,10 +144,13 @@ ptm_stoichiometry: 4
 quant_values: 37
 quantification_methods: 0
 reactome_ancestors: 0
+reactome_dataset_pathways: 0
 reactome_group_pathways: 0
 reactome_group_status: 0
 reactome_hierarchy: 0
 reactome_membership: 0
+reactome_pathway_size_range: 0
+reactome_pathway_sizes: 0
 reactome_pathways: 0
 reactome_species: 0
 release_changes: 0

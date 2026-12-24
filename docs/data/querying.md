@@ -520,6 +520,19 @@ GROUP BY ALL
 ORDER BY g.dataset_id, g.protein_group_id, area;
 ```
 
+**How much of a pathway was seen** (catalog format 22). A protein that was not measured is not one that did not change, so read this before calling a pathway
+unchanged. `reactome_dataset_pathways` has every pathway of each search's species, those with nothing identified included:
+
+```sql
+SELECT p.name, d.dataset_id, d.n_identified, d.n_identified_shared, d.n_entries
+FROM reactome_dataset_pathways d JOIN reactome_pathways p ON p.pathway_id = d.pathway_id
+WHERE p.name = 'Unfolded Protein Response (UPR)'
+ORDER BY d.dataset_id;
+```
+
+Give all three numbers: "58 of 93 identified, and 2 more only in shared groups". Every pathway under the row's own is included, so never add rows. The size depends on the
+databases searched; without a dataset, `reactome_pathway_size_range` gives the smallest and largest, with the human pathway's beside them.
+
 **Across species.** `reactome_pathways.human_equivalent_id` names the human pathway a mouse or rat one is (the same number
 and name); leave `in_disease` pathways out of any cross-species comparison, since disease is never inferred to other
 species. **KEGG** is link-outs only: `kegg_gene_links` holds the KEGG GENES ids UniProt lists for an entry of a file, with

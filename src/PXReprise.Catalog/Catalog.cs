@@ -288,7 +288,8 @@ public static partial class CatalogBuilder
     /// <c>dia_co_eluting_forms</c> and <c>precursors_1pct.co_elutes_with_unmodified</c> (<c>CatalogCoElutingForms.cs</c>; PXR-R101), and
     /// <c>differential_results.n_individuals_numerator</c> and <c>n_individuals_denominator</c> (mzLib #1711). Its
     /// <c>definitions</c> hold QuantProject's layout definitions (<c>CatalogFilterCounts.cs</c>). "21" was released in PXReprise 1.5.0. "22" adds <c>dataset_checks</c>,
-    /// <c>dataset_fitness</c> and <c>dataset_overview.checks</c> (<c>CatalogDatasetChecks.cs</c>; aging REQ-DATAREPO-8).</remarks>
+    /// <c>dataset_fitness</c> and <c>dataset_overview.checks</c> (<c>CatalogDatasetChecks.cs</c>; aging REQ-DATAREPO-8), and
+    /// <c>reactome_pathway_sizes</c>, <c>reactome_dataset_pathways</c> and <c>reactome_pathway_size_range</c> (<c>CatalogReactomeCounts.cs</c>; REQ-DATAREPO-12).</remarks>
     public static string CatalogVersion => SchemaContract.IsPython0320 ? "8" : "22";
 
     /// <summary>Bundle tables a catalog does not hold. PSMs are archived per deposit, never in a catalog (PXReprise's
@@ -350,6 +351,7 @@ public static partial class CatalogBuilder
     private static readonly IReadOnlyList<KeyValuePair<string, string>> RunViewBodies =
     [
         new(DatasetFitnessView, DatasetFitnessBody()),
+        new(ReactomePathwaySizeRangeView, ReactomePathwaySizeRangeBody),
         new(SharedRawFilesView,
             "WITH copies AS (SELECT sha256, count(*) AS n_copies FROM runs WHERE sha256 IS NOT NULL GROUP BY sha256 HAVING count(*) > 1) "
             + "SELECT r.sha256, r.dataset_id, split_part(r.dataset_id, '-', 1) AS accession, r.run_id, r.file_name, c.n_copies, "
@@ -1523,6 +1525,9 @@ public static partial class CatalogBuilder
         [QuantificationMethodsTable] = QuantificationMethodsDoc(),
         [CoElutingFormsTable] = CoElutingFormsDoc(),
         [DatasetChecksTable] = DatasetChecksDoc(),
+        [ReactomePathwaySizesTable] = ReactomePathwaySizesDoc(),
+        [ReactomeDatasetPathwaysTable] = ReactomeDatasetPathwaysDoc(),
+        [ReactomePathwaySizeRangeView] = ReactomePathwaySizeRangeDoc(),
         [DatasetFitnessView] = DatasetFitnessDoc(),
         [ModificationCategoriesTable] = new(
             "One row per dataset and modification name: the category MetaMorpheus wrote it under, read at build from "

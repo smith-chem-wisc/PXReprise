@@ -1,3 +1,5 @@
+using PXReprise.Catalog;
+
 namespace PXReprise.Mcp;
 
 /// <summary>The datasets that have no GO, compartments or Reactome in this catalog, said where their rows would be read (REQ-DATAREPO-11).</summary>
@@ -9,6 +11,7 @@ public sealed partial class CatalogServer
     {
         ["go_group_status"] = "go_group_status", ["go_group_members"] = "go_group_status", ["protein_localizations"] = "go_group_status",
         ["reactome_group_status"] = "reactome_group_status", ["reactome_group_pathways"] = "reactome_group_status", ["protein_reactome"] = "reactome_group_status",
+        [CatalogBuilder.ReactomeDatasetPathwaysTable] = "reactome_group_status",
     };
 
     private readonly Dictionary<string, IReadOnlyList<string>> _notAnnotated = new(StringComparer.Ordinal);
