@@ -76,8 +76,9 @@ accession from two datasets would be indistinguishable.
 | View | Rule |
 |---|---|
 | `peptidoforms_1pct` | target, and the search's own filter, as `datasets.confidence_rule` names it, at or below 0.01: `best_q_value` and `best_q_value_notch` (where there is one) under `q_value_and_notch`; `best_q_value_notch` (else `best_q_value`) under `q_value_notch`; `best_q_value` under `q_value`; `best_pep_q_value` under `pep_q_value`; the PEP q-value where it is in [0, 1], else the notch, under `pep_q_value_or_notch`; `peptide_q_value` under `dia_q_value` (a DIA search, catalog format 19); any other rule passes nothing (catalog format 17, D78) |
-|  | `n_psms_1pct` beside `n_psms` (catalog format 20): the peptidoform's spectra that pass that filter themselves. `n_psms` counts every spectrum, failures included. A build is refused when a dataset's sum exceeds its `dataset_overview.n_psms_1pct` |
+| `peptidoforms_1pct.n_psms_1pct` | beside `n_psms` (catalog format 20): the peptidoform's spectra that pass that filter themselves. `n_psms` counts every spectrum, failures included. A build is refused when a dataset's sum exceeds its `dataset_overview.n_psms_1pct` |
 | `precursors_1pct` | a DIA search's target precursors: run and global q-value ≤ 0.01 (catalog format 19) |
+| `precursors_1pct.co_elutes_with_unmodified` | the search's own warning that a modified precursor is probably its unmodified form's signal (catalog format 21); NULL when not assessed. It filters nothing |
 | `protein_groups_1pct` | anything not a decoy — **contaminants count** — with `q_value` ≤ 0.01 |
 
 A rule is not guessable, so it is applied once here rather than restated in every query.
@@ -219,6 +220,7 @@ protein", which is the question the repository exists for.
 | `run_exclusions` | 1/excluded run | runs the manifest's `excluded_runs` leaves out of analysis, with the reason; `run_id` joins `runs` |
 | `dataset_restrictions` | 1/dataset/use | uses the manifest's `restrictions` says the whole dataset is unfit for, with the reason; the same uses are listed on `dataset_overview.restrictions` (NULL when the manifest has no entry for the dataset) |
 | `quantification_methods` | 1/dataset | the search's own `QuantificationMethods.md` (MetaMorpheus #3019), as it wrote it, read from the bundle's copy (`sources/QuantificationMethods.md`), with the sha256 the bundle recorded; no row when the search wrote none (every MetaMorpheus up to 1.1.16). A `datarepo_sql` answer that reads `quant_values` names it, and so does `describe` of `quant_values` |
+| `dia_co_eluting_forms` | 1/run/flagged precursor | a DIA search's `AllDiaCoElutingModifiedForms.tsv` (MetaMorpheus #3017, from 1.1.17), read from the bundle's copy (catalog format 21): the modified precursors that are probably their unmodified form's signal, with the evidence |
 | `deposit_records` | 1/deposit fetched | from 1.5.0: whether PRIDE had a record (`found`), when it was fetched, its sha256 and the mzLib that read it; no row means never fetched |
 | `deposit_contacts` | 1/person/role | PRIDE's lab heads and submitters, every value as PRIDE wrote it, e-mail included (an empty string is NULL) |
 | `deposit_references` | 1/paper | PRIDE's citation line, PubMed id (NULL for PRIDE's 0) and DOI |

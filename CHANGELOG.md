@@ -23,6 +23,11 @@ A new version of the engine never changes a finished result. Methods live in ver
   and holds until a person asks for the deposit again, or the question changes what it says of the deposit or no longer names the profile.
 - **Adopting both:** a swap only. A probe assigned before the swap has no record of the release it was assigned under, so take in the worker's finished
   probes first.
+- **A DIA dataset says which modified precursors are probably their unmodified form's signal** (catalog format 21). MetaMorpheus 1.1.17 and later
+  list them, mostly deamidation. `precursors_1pct.co_elutes_with_unmodified` is the flag, NULL where nobody looked, and
+  `dia_co_eluting_forms` holds the evidence. Nothing is removed: every table, view and count keeps its rows.
+  **Adopting:** a swap and a catalog rebuild, whose first publish derives every deposit's rows once more. Only a DIA dataset searched by 1.1.17 or
+  later gets a new bundle id, and it has the flag once it is ingested again.
 - **A question can say which group a comparison puts on top.** `[group_orders.PXD012345]` with `numerator_first = ["old", "young"]` compares each
   group over every group after it: oldest first, and a control last. Until now the direction was the alphabet's, so `young` stood over `old` and `aged`
   under `young`: of the 2,052 comparisons in aging's catalog, 1,359 change direction. Nothing published is wrong, since every row names its two sides.

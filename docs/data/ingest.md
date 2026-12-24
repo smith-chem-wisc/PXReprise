@@ -330,6 +330,8 @@ quantity sits on a precursor where label-free's sits on a peptidoform.
     finite number, 0 or more; and, in a file that carries kinds, a row with neither a quantity nor a kind.
   - 1.1.16 writes none of these, so they are NULL and a blank quantity reads as `NotLooked`. `dia_quantity_kinds_absent`
     counts the blanks.
+- **`AllDiaCoElutingModifiedForms.tsv`** (from 1.1.17) is kept whole as a source when the search wrote it. The catalog serves it as
+  `dia_co_eluting_forms`; no row here is changed by it. One that lacks a column or names an unknown run refuses the ingest.
 - **`peptidoforms` come from both tables:** every passing precursor, and every row of `AllDiaPeptides.tsv`.
   - `best_q_value` is the lowest global precursor q-value.
   - `peptide_q_value` is the peptide table's `QValue_Peptide_Global`, NULL for a peptidoform with no peptide row.

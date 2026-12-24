@@ -72,7 +72,7 @@ catalog_engine_artefacts: 0
 catalog_meta: 1
 catalog_reconciliation: 5
 catalog_study_bundles: 0
-catalog_tables: 95
+catalog_tables: 96
 clock_features: 0
 clock_models: 0
 curated_design_factors: 0
@@ -89,6 +89,7 @@ deposit_contacts: 0
 deposit_records: 0
 deposit_references: 0
 deposits: 1
+dia_co_eluting_forms: 0
 differential_analyses: 0
 differential_decisions: 0
 differential_exclusions: 0
