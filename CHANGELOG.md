@@ -15,6 +15,16 @@ A new version of the engine never changes a finished result. Methods live in ver
 
 ## Unreleased
 
+- **A question can say which group a comparison puts on top.** `[group_orders.PXD012345]` with `numerator_first = ["old", "young"]` compares each
+  group over every group after it: oldest first, and a control last. Until now the direction was the alphabet's, so `young` stood over `old` and `aged`
+  under `young`: of the 2,052 comparisons in aging's catalog, 1,359 change direction. Nothing published is wrong, since every row names its two sides.
+  A group the order does not name stops the statistics of that dataset, with both lists; the search is kept and they can be run again. `pxreprise
+  validate` checks each order against the groups the dataset's statistics compared, where they are on this machine. With no order nothing changes, and
+  the log and `provenance.json` (`group_order`) say the direction is only alphabetical.
+- **`pxreprise differential --question question.toml --accession PXD012345`** gives a finished search the strata and the group order the batch would.
+- **Adopting group orders:** a swap. Existing comparisons keep their direction until their statistics are run again from the finished searches. Update
+  every machine of the batch before the question gets the table: an older version refuses a question that holds it.
+
 ## 1.4.3 (2026-12-24)
 
 The other machines of a batch are looked after whatever the delivering machine is doing, and an update no longer throws away their work.

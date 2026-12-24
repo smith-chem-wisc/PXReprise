@@ -66,7 +66,8 @@ public sealed record Question(
     IReadOnlyDictionary<string, IReadOnlyList<string>>? Splits = null,
     GateTerms? Gate = null,
     IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>>? Restrictions = null,
-    IReadOnlyDictionary<string, TraitSource>? TraitSources = null)
+    IReadOnlyDictionary<string, TraitSource>? TraitSources = null,
+    IReadOnlyDictionary<string, IReadOnlyList<string>>? GroupOrders = null)
 {
     /// <summary>
     /// v0.4.46: the uses a manifest <c>restrictions</c> entry may name, as datarepo 1.3.4+
@@ -78,6 +79,10 @@ public sealed record Question(
 
     /// <summary>The uses the question itself declares for one manifest key (<c>[restrictions.&lt;key&gt;]</c>), or null.</summary>
     public IReadOnlyDictionary<string, string>? RestrictionsFor(string key) => Restrictions?.GetValueOrDefault(key);
+
+    /// <summary>G163: the order of one search key's groups (<c>[group_orders.&lt;key&gt;]</c>), each compared over every group after
+    /// it, or null when the question names none.</summary>
+    public IReadOnlyList<string>? GroupOrderOf(string key) => GroupOrders?.GetValueOrDefault(key);
 
     /// <summary>
     /// The question's exception for one search key, or null: a deposit's <c>[exceptions]</c> entry, or for a split search

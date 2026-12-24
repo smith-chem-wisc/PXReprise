@@ -112,6 +112,14 @@ public static class Program
                 // whether validate reads it). Each design is checked against the deposit's files when it is searched.
                 if (q.Designs is { } dg && !Directory.Exists(dg.Dir))
                     throw new ConfigException(file, $"[designs] dir {dg.Dir} does not exist");
+                // G163: an order that does not name a dataset's groups would leave it without statistics, so it is refused here
+                // for every dataset whose stage is on this machine; the others are counted, and checked when their stage runs.
+                var orders = q.GroupOrders ?? new Dictionary<string, IReadOnlyList<string>>();
+                var stageGroups = orders.Keys.ToDictionary(k => k, k => q.Batch is { } qb
+                    ? Differential.DifferentialStage.GroupsOf(Path.Combine(qb.RunRoot, k, "06_differential")) : null);
+                var wrong = orders.Where(o => stageGroups[o.Key] is { } g && !g.ToHashSet(StringComparer.Ordinal).SetEquals(o.Value))
+                    .Select(o => $"group_orders.{o.Key}: the order names {string.Join(", ", o.Value.Select(x => $"'{x}'"))}; its groups are {string.Join(", ", stageGroups[o.Key]!.Select(x => $"'{x}'"))}").ToList();
+                if (wrong.Count > 0) throw new ConfigException(file, string.Join(" | ", wrong));
                 // A deprecated profile still loads, but takes no new search: say which ones the question still names.
                 var deprecated = PXReprise.Discovery.Router.DeprecatedProfiles(q, profiles);
                 foreach (string k in deprecated)
@@ -129,6 +137,10 @@ public static class Program
                         deposits = Directory.EnumerateFiles(d.Dir, "*.sdrf.tsv").Select(f => Path.GetFileName(f)[..^".sdrf.tsv".Length])
                             .OrderBy(x => x, StringComparer.Ordinal).ToList(),
                         condition_columns = d.ConditionColumns,
+                    },
+                    group_orders = orders.Count == 0 ? null : new
+                    {
+                        orders = orders.Count, not_checked = stageGroups.Where(s => s.Value is null).Select(s => s.Key).Order(StringComparer.Ordinal).ToList(),
                     },
                 };
             }
@@ -444,7 +456,8 @@ public static class Program
                 // D84 (QuantProject 155): mzLib's differential analysis of one finished search, with QuantProject's defaults.
                 // --strata: as a question's [exceptions] strata, in place of GR-5's default list (PXR-T40).
                 Positional(args, 0);
-                args.AllowOnly("search", "out", "sdrf", "threads", "strata");
+                // --question q.toml --accession KEY: the strata and the group order the question gives that search key, as the batch would.
+                args.AllowOnly("search", "out", "sdrf", "threads", "strata", "question", "accession");
                 string searchDir = args.Required("search"), outDir = args.Required("out");
                 if (!Directory.Exists(searchDir)) throw new UsageException($"--search {searchDir} does not exist");
                 int threads = -1;
@@ -453,7 +466,18 @@ public static class Program
                 IReadOnlyList<string>? strata = args.Option("strata") is { } st
                     ? (st.Trim() == "none" ? [] : st.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
                     : null;
-                var record = Differential.DifferentialStage.Run(searchDir, outDir, args.Option("sdrf"), threads, strata);
+                IReadOnlyList<string>? order = null;
+                if ((args.Option("question") is null) != (args.Option("accession") is null)) throw new UsageException("--question and --accession go together");
+                if (args.Option("question") is { } qf)
+                {
+                    if (strata is not null) throw new UsageException("--strata or --question, not both: the question names its own strata");
+                    var asked = QuestionLoader.Load(qf);
+                    string key = args.Required("accession");
+                    if (asked.ExceptionFor(key) is { Differential: false } off) throw new UsageException($"the question keeps the stage off {key}: {off.Reason}");
+                    strata = asked.ExceptionFor(key)?.Strata;
+                    order = asked.GroupOrderOf(key);
+                }
+                var record = Differential.DifferentialStage.Run(searchDir, outDir, args.Option("sdrf"), threads, strata, order);
                 return Differential.DifferentialStage.Summary(record, outDir);
             }
 
