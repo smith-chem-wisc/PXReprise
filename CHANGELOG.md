@@ -15,6 +15,11 @@ A new version of the engine never changes a finished result. Methods live in ver
 
 ## Unreleased
 
+- **An AI reader is told of the restricted datasets its answer names, not of every one.** A question about one dataset used to come back with
+  every restricted dataset in the catalog: on aging's store, 3,683 characters about datasets the question did not touch, and readers stopped reading them.
+  Now `datarepo mcp` gives the reasons for the datasets that the query or its rows name, the widest ban first, and one sentence that counts the others and
+  says how to list them. The same holds for excluded runs. Only the query tool changes: no rebuild is needed.
+
 ## 1.4.2 (2026-12-23)
 
 Search workers no longer stand idle beside deposits that are ready for them.

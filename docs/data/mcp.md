@@ -177,7 +177,9 @@ one row per dataset). `describe('quant_values')` names it too. A dataset with no
 When the statement reads numbers that the instance's operator has ruled on, the result also carries **`restricted_datasets`** (each
 use a whole dataset is unfit for, with the reason and the datasets) or **`excluded_runs`**. Neither takes a row out of the
 answer: leave the dataset or the run out yourself. Only a ruling that bears on what was read is listed, so a query of
-`quant_values` is not told which datasets have no usable occupancy.
+`quant_values` is not told which datasets have no usable occupancy. And only the datasets that the statement or its rows name are
+listed, the widest ban first. The others are counted in one sentence, **`other_restricted_datasets`** or **`other_excluded_runs`**,
+with the statement that lists them: an average over every dataset names none, and still took them in.
 
 Prefer the acceptance views — `peptidoforms_1pct`, `protein_groups_1pct`, and for a DIA dataset `precursors_1pct` — which apply
 a 1% rule once so no caller restates it. Each one states the rule it applies in its own `describe`.
@@ -255,7 +257,7 @@ are built so that "no data" stays distinguishable from "no", in four places:
 | `describe()` | `tables_empty` — every table present with zero rows |
 | `describe(table)` | per-column non-null counts, and `all_null` on a column that holds nothing |
 | `search()` | `searched` with each source's row count, `searched_but_empty`, the columns matched and which of them are entirely NULL |
-| `sql()` | `tables_touched`, `empty_tables` when any is empty, `study_tables_on_these_samples` when a sample table has curated study rows beside it, `datasets_without_protein_groups` when it reads protein groups that a DIA dataset has none of, and `restricted_datasets` and `excluded_runs` when it reads numbers the operator has ruled on, and `quantification_methods` when it reads `quant_values` and that table has a row |
+| `sql()` | `tables_touched`, `empty_tables` when any is empty, `study_tables_on_these_samples` when a sample table has curated study rows beside it, `datasets_without_protein_groups` when it reads protein groups that a DIA dataset has none of, and `restricted_datasets` and `excluded_runs` when it reads numbers the operator has ruled on and names the dataset (`other_restricted_datasets` and `other_excluded_runs` count those it does not name), and `quantification_methods` when it reads `quant_values` and that table has a row |
 
 The column-level half matters as much as the table-level half. `samples` holds 57 rows with
 `organism_part`, `cell_type`, `disease`, `condition` and `cell_line` NULL on every one, so a search
