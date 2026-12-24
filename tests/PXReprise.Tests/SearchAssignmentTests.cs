@@ -40,7 +40,7 @@ public class SearchAssignmentTests
 
     /// <summary>The gap keeps every probe here, so only whole searches can leave. <paramref name="workers"/> replaces the
     /// <c>[workers]</c> table; the release on the share is this build's unless told otherwise.</summary>
-    private static Batch Controller(int window = 1, bool alive = true, string? release = null, string? workers = null, string question = "", string names = "")
+    private static Batch Controller(int window = 1, bool alive = true, string? release = null, string? workers = null, string question = "", string names = "", string profiles = "")
     {
         string dir = TestSupport.TempDir(), root = Path.Combine(dir, "share");
         var share = new WorkerShare(root, WorkerConfig.SearchRole);
@@ -49,7 +49,7 @@ public class SearchAssignmentTests
         if (alive) share.WriteHeartbeat(new JsonObject { ["state"] = "waiting for assignments" });
         var machine = Machine.Load(TestSupport.WriteFile(dir, "machine.toml", $"work_root = '{dir}'\nmin_free_gb = 0\n[metamorpheus]\n\"1.1.11\" = 'C:/nowhere/CMD.exe'\n"
             + (workers ?? $"[workers]\nshare = '{root}'\ngap = 99\nsearch_window = {window}\n{names}")));
-        var runner = new BatchRunner(QuestionLoader.Load(TestSupport.WriteFile(dir, "question.toml", Question + question)), Profiles, machine, new Files(), new FakeSearch(), "2026-12-15")
+        var runner = new BatchRunner(QuestionLoader.Load(TestSupport.WriteFile(dir, "question.toml", (profiles == "" ? Question : Question.Replace("\"label-free-dda@1\"", profiles)) + question)), Profiles, machine, new Files(), new FakeSearch(), "2026-12-15")
         {
             WorkerPoll = TimeSpan.FromMilliseconds(50),
         };
@@ -315,6 +315,78 @@ public class SearchAssignmentTests
             Assert.That(File.Exists(b.Share.AssignmentsFile), Is.False, "no list for a worker with no name");
             Assert.That(b.Log, Does.Contain("left to each of the search workers labadmin, beefyboy").And.Contain("the search worker labadmin is alive")
                 .And.Contain("PXD000992 ASSIGNED to the search worker beefyboy (attempt 1"));
+        });
+    }
+
+    private static void Passed(Batch b, string acc) => b.Runner.Record(acc, ("status", BatchRunner.ProbedByWorkerStatus), ("probed_by", "WORKER"),
+        ("profile", Dda.Key), ("title", "t"), ("organism", "human"));
+
+    // 2026-12-23: 79 deposits a person had asked for were each to be probed here before any of the four that had passed already.
+    [Test]
+    public async Task APassIsLeftToASearchWorkerBeforeADepositAPersonAskedForIsProbed()
+    {
+        var b = Controller();
+        b.Runner.Record("PXD000901", ("status", "requeued_user"), ("title", "t"), ("organism", "human"));
+        Passed(b, "PXD000902");
+        b.Runner.ProbeForTest = (e, ct) =>
+        {
+            b.Note($"probe {e.Accession} with {string.Join(",", Of(b.Share))} left");
+            return Task.FromResult<Profile?>(Dda);
+        };
+        using var cts = Limit();
+        var run = b.Run(cts.Token, "PXD000901", "PXD000902");
+        await Until(() => b.Has("search PXD000901"), cts.Token);
+        b.Stop();
+        await run;
+        Assert.That(b.Did, Is.EqualTo(new[] { "probe PXD000901 with PXD000902 left", "fetch PXD000901", "search PXD000901" }), "the window is full, so the one asked for runs here");
+        Assert.That(Of(b.Share), Is.EqualTo(new[] { "PXD000902" }));
+    }
+
+    // One search slot is taken and the next deposit waits for it, fetched: hours, in a real batch.
+    [Test]
+    public async Task TheSearchWorkersAreStockedWhileADepositHereWaitsForASlot()
+    {
+        var b = Controller(window: 3, profiles: "\"label-free-dda@1\", \"dia@1\"");
+        foreach (string acc in new[] { "PXD000901", "PXD000902" }) b.Runner.Record(acc, (BatchRunner.SearchHereKey, "its assignment is older than 72 h"));
+        var release = new TaskCompletionSource();
+        b.Runner.ProbeForTest = (e, ct) =>
+        {
+            b.Note($"probe {e.Accession}");
+            // Asked for only now, so that the two searched here are taken first. The third is DIA, which no search worker takes.
+            if (e.Accession == "PXD000902") b.Runner.Record("PXD000905", ("status", "requeued_user"), ("title", "t"), ("organism", "human"));
+            return Task.FromResult<Profile?>(e.Accession == "PXD000903" ? Profiles["dia@1"] : Dda);
+        };
+        b.Runner.SearchForTest = async (e, p, ct) =>
+        {
+            b.Note($"search {e.Accession}");
+            if (e.Accession == "PXD000901") await release.Task.WaitAsync(ct);
+            b.Runner.Record(e.Accession, ("status", "skipped_test"));
+        };
+        using var cts = Limit();
+        var run = b.Run(cts.Token, "PXD000901", "PXD000902", "PXD000903", "PXD000904", "PXD000905");
+        await Until(() => Of(b.Share).Contains("PXD000904"), cts.Token);
+        string whileWaiting = string.Join("; ", b.Did);
+        string dia = b.Entry("PXD000903")["status"]!.GetValue<string>();
+        // Every deposit here lists the same files: without this the duplicate screen takes one for another.
+        void OtherFiles(string acc) => b.Runner.Record(acc, ("search_worker_raws", new JsonObject { [$"{acc}.raw"] = 5 }));
+        OtherFiles("PXD000904");
+        OtherFiles("PXD000905");
+        Passed(b, "PXD000906");   // the probe worker's, later: the next look finds it
+        await Until(() => Of(b.Share).Contains("PXD000906"), cts.Token);
+        OtherFiles("PXD000906");
+        bool stillWaiting = !b.Has("search PXD000902");
+        release.SetResult();
+        await Until(() => b.Has("search PXD000902") && b.Has("search PXD000903"), cts.Token);
+        b.Stop();
+        await run;
+        Assert.Multiple(() =>
+        {
+            Assert.That(stillWaiting, Is.True, "all of it happened with the slot taken, the one a person asked for first");
+            Assert.That(whileWaiting, Does.Contain("probe PXD000905; probe PXD000903; probe PXD000904").And.Not.Contain("search PXD000902"));
+            Assert.That(dia, Is.EqualTo(BatchRunner.ProbedByWorkerStatus), "probed, taken by no worker, and kept as a pass");
+            Assert.That(Of(b.Share), Is.EquivalentTo(new[] { "PXD000904", "PXD000905", "PXD000906" }));
+            Assert.That(b.Did.Count(d => d == "probe PXD000903"), Is.EqualTo(1), "searched here in its turn with no second probe");
+            Assert.That(b.Log, Does.Contain("PXD000904 probed now for a search worker with room, while the searches here run"));
         });
     }
 

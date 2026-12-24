@@ -221,6 +221,9 @@ The delivering machine leaves it deposits when `[workers] search_window` is abov
 - **What it is assigned:** a deposit that passed its probe, on either machine, while fewer than `search_window` are out. With several
   search workers the window is each one's, and the one with the most room gets the next deposit (the first named, when equal).
   The delivering machine writes `facts.json`, then the deposit's row in `assigned.tsv`, and fetches nothing more of it.
+- **When:** before the delivering machine picks a deposit for itself, so one that passed its probe goes ahead of those asked for with
+  `batch retry` or `batch research`. While all its search slots are taken, the delivering machine goes on taking in finished searches,
+  leaving ready deposits, and probing the next one for a worker with room. A long download still holds this up until it ends.
 - **What stays on the delivering machine:** a deposit under a DIA profile, one whose raw files beyond the probe's are there
   already, every deposit while the worker is quiet or the share's release is not the delivering machine's build, and
   every deposit while STOP drains.
