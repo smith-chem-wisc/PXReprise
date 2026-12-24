@@ -99,9 +99,12 @@ public static class DifferentialStage
     /// <param name="maxThreads">As <see cref="DifferentialAnalysis.Run"/>; the output does not depend on it.</param>
     /// <param name="strata">The question's strata for this deposit (<see cref="PlanStrata"/>): SDRF columns or
     /// <see cref="PlexStratum"/>; empty for none; null for GR-5's <see cref="DefaultStrata"/>.</param>
+    /// <param name="groupOrder">The question's order of this deposit's groups (<see cref="OrderedContrasts"/>): each is put over
+    /// every group after it. Null for every pair in mzLib's alphabetical direction.</param>
     /// <exception cref="InvalidDataException">A search folder whose tables cannot be read.</exception>
     /// <exception cref="UsageException">A corrected SDRF for a label-free search, or one that changes more than the sample type.</exception>
-    public static JsonObject Run(string searchDir, string outDir, string? correctedSdrf = null, int maxThreads = -1, IReadOnlyList<string>? strata = null)
+    public static JsonObject Run(string searchDir, string outDir, string? correctedSdrf = null, int maxThreads = -1, IReadOnlyList<string>? strata = null,
+        IReadOnlyList<string>? groupOrder = null)
     {
         string started = Now();
         searchDir = Path.GetFullPath(searchDir);
@@ -124,7 +127,7 @@ public static class DifferentialStage
         foreach (string d in OwnOutputs.Select(o => Path.Combine(outDir, o)).Where(Directory.Exists)) Directory.Delete(d, recursive: true);
         foreach (string f in OwnFiles.Select(o => Path.Combine(outDir, o)).Where(File.Exists)) File.Delete(f);
 
-        var run = new StageRun(searchDir, task, searchProv, Path.GetFullPath(outDir), maxThreads, strata);
+        var run = new StageRun(searchDir, task, searchProv, Path.GetFullPath(outDir), maxThreads, strata, groupOrder);
         run.Input(searchProvFile);
         try
         {
@@ -159,6 +162,7 @@ public static class DifferentialStage
             ["corrected_sdrf"] = run.Corrected,
             ["individuals"] = run.IndividualsRecord,
             ["strata"] = run.StrataRecord,
+            ["group_order"] = run.GroupOrderRecord,
             ["samples_left_out"] = run.LeftOut,
             ["lost_transfer_files"] = run.LostTransfers,
             ["analysed"] = run.Analyses.Count > 0,
@@ -294,6 +298,37 @@ public static class DifferentialStage
 
     /// <summary>One analysed sample's place in the SDRF: its id, a file it is in, and (isobaric) its channel and plex.</summary>
     internal readonly record struct SampleKey(string SampleId, string File, string? Channel = null, string? Plex = null);
+
+    /// <summary>The <c>group_order.source</c> of a deposit whose question names no order: which group is over which says
+    /// nothing but how their names are spelled.</summary>
+    public const string AlphabeticalDirection = "alphabetical";
+
+    /// <summary>
+    /// G163: every pair of the deposit's <paramref name="groups"/>, each group over every group after it in the question's
+    /// <paramref name="order"/> (oldest first, a control last, says aging's). A name with no group here (its samples were left
+    /// out) is passed over. A group the order does not name is refused: nothing says which side of a comparison it belongs on.
+    /// </summary>
+    internal static IReadOnlyList<DifferentialContrastRequest> OrderedContrasts(IReadOnlyList<string> order, IReadOnlyList<string> groups)
+    {
+        if (groups.Except(order, StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList() is { Count: > 0 } unnamed)
+            throw new StageRefusal("group_order_refused", $"the question's group order does not name {string.Join(", ", unnamed.Select(u => $"'{u}'"))}; "
+                + $"this deposit's groups are {string.Join(", ", groups.Select(g => $"'{g}'"))}, and the order names {string.Join(", ", order.Select(o => $"'{o}'"))}");
+        var present = order.Where(o => groups.Contains(o, StringComparer.Ordinal)).ToList();
+        return present.SelectMany((over, i) => present.Skip(i + 1).Select(under => DifferentialContrastRequest.Between(AnalysisSample.ConditionFactor, over, under))).ToList();
+    }
+
+    /// <summary>
+    /// The groups an earlier run of the stage compared, from its <c>provenance.json</c>: <c>validate</c> checks a question's
+    /// order against them. Null when there is no record, or it found nothing to group.
+    /// </summary>
+    internal static IReadOnlyList<string>? GroupsOf(string stageDir)
+    {
+        string file = Path.Combine(stageDir, "provenance.json");
+        if (!File.Exists(file) || JsonNode.Parse(File.ReadAllText(file)) is not JsonObject p) return null;
+        // Before group_order was written: the design's conditions, or those left once the strata were taken out of them.
+        var names = p["group_order"]?["groups"] ?? p["strata"]?["conditions"] ?? p["design"]?["conditions"];
+        return names is JsonArray a ? a.Select(x => x!.GetValue<string>()).Where(x => !IsReserved(x)).ToList() : null;
+    }
 
     /// <summary>What <see cref="PlanStrata"/> decided.</summary>
     /// <param name="Strata">The strata in effect: each name, the SDRF column read (or <see cref="PlexStratum"/>) and its levels.</param>
@@ -447,6 +482,7 @@ public static class DifferentialStage
             ["kind"] = f!["kind"]!.DeepClone(), ["detail"] = f["detail"]!.DeepClone(),
         }).ToArray()),
         ["samples_left_out"] = record["samples_left_out"]!.AsArray().Count,
+        ["group_order"] = record["group_order"]?["source"]?.DeepClone(),
         ["lost_transfer_files"] = new JsonArray(record["lost_transfer_files"]!.AsArray().Select(f => (JsonNode?)f!["file"]!.GetValue<string>()).ToArray()),
     };
 
@@ -623,13 +659,17 @@ public static class DifferentialStage
     }
 
     /// <summary>One run of the stage over one search folder.</summary>
-    private sealed class StageRun(string searchDir, string task, JsonObject searchProv, string outDir, int maxThreads, IReadOnlyList<string>? markedStrata)
+    private sealed class StageRun(string searchDir, string task, JsonObject searchProv, string outDir, int maxThreads, IReadOnlyList<string>? markedStrata,
+        IReadOnlyList<string>? groupOrder)
     {
         /// <summary>The columns the search built each sample's condition from (the corrected SDRF's, when it gives its own).</summary>
         private IReadOnlyList<string> _conditionColumns = searchProv["experimental_design"]?["condition_columns"] is JsonArray a
             ? a.Select(x => x!.GetValue<string>()).ToList() : [];
         private StrataPlan? _strata;
         public JsonObject StrataRecord { get; private set; } = new() { ["source"] = null };
+        /// <summary>Which group is over which, and who said so: the question's order, or the alphabet.</summary>
+        public JsonObject GroupOrderRecord { get; private set; } = new() { ["source"] = null };
+        private IReadOnlyList<DifferentialContrastRequest>? _contrasts;
         public JsonArray Analyses { get; } = new();
         public JsonArray Findings { get; } = new();
         public JsonArray LeftOut { get; } = new();
@@ -701,7 +741,7 @@ public static class DifferentialStage
                 {
                     throw new InvalidDataException($"{peptidesFile} does not fit {Path.GetFileName(designFile)}: {e.Message}", e);
                 }
-                Analyse(basis.ToMachineName(), new DifferentialRequest { Table = table, Samples = samples, Spec = Spec, Inputs = inputs, StratumSource = StratumSource });
+                Analyse(basis.ToMachineName(), new DifferentialRequest { Table = table, Samples = samples, Spec = Spec, Contrasts = _contrasts, Inputs = inputs, StratumSource = StratumSource });
             }
         }
 
@@ -807,7 +847,7 @@ public static class DifferentialStage
             bool ms3 = searchProv["isobaric"]?["sps_ms3"]?.GetValue<bool>() == true;
             string dir = Analyse(IsobaricFolder, new DifferentialRequest
             {
-                IsobaricTable = table, Samples = samples, Spec = Spec, Inputs = inputs, ReporterAcquisition = ms3 ? "ms3_sps" : "ms2",
+                IsobaricTable = table, Samples = samples, Spec = Spec, Contrasts = _contrasts, Inputs = inputs, ReporterAcquisition = ms3 ? "ms3_sps" : "ms2",
                 StratumSource = StratumSource,
             });
             WritePsms(Path.Combine(dir, IsobaricPsmsFileName), psms, tag);
@@ -883,7 +923,19 @@ public static class DifferentialStage
                 throw new StageRefusal("one_condition", $"{samples.Count} sample(s) in {byCondition.Count} condition(s) after {LeftOut.Count} left out: there is nothing to compare");
             if (byCondition.Count(g => g.Count() >= 2) < 2)
                 throw new StageRefusal("no_replicates", $"no two conditions have 2 samples each ({string.Join(", ", byCondition.Select(g => $"{g.Key}: {g.Count()}"))}): no comparison has a variance");
+
+            var groups = byCondition.Select(g => g.Key).Order(StringComparer.Ordinal).ToList();
+            GroupOrderRecord = new JsonObject
+            {
+                ["source"] = groupOrder is null ? AlphabeticalDirection : "question",
+                ["order"] = groupOrder is null ? null : Names(groupOrder),
+                ["groups"] = Names(groups),
+                ["not_in_the_data"] = groupOrder is null ? null : Names(groupOrder.Except(groups, StringComparer.Ordinal)),
+            };
+            _contrasts = groupOrder is null ? null : OrderedContrasts(groupOrder, groups);
             return samples;
+
+            static JsonArray Names(IEnumerable<string> names) => new(names.Select(n => (JsonNode?)n).ToArray());
         }
 
         /// <summary>The <c>StratumSource</c> mzLib writes on each stratum.</summary>

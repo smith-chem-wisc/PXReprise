@@ -97,3 +97,4 @@ Records marked *provisional* are good guesses, made fast on purpose. Each says w
 | [0149](0149-dia-libraries-are-predicted-on-this-computer.md) | A DIA library is predicted on this computer, one permuted decoy per target | accepted | 2026-12-22 |
 | [0150](0150-the-batch-takes-deposits-massive-hosts.md) | The batch takes deposits MassIVE hosts | accepted | 2026-12-22 |
 | [0151](0151-the-batch-searches-dia-deposits.md) | The batch searches DIA deposits against the library their collision energy fits | accepted | 2026-12-22 |
+| [0156](0156-a-question-orders-its-groups.md) | A question says which group a comparison puts on top (`[group_orders]`) | accepted | 2026-12-24 |

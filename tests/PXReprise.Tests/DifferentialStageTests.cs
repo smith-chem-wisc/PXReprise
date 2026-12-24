@@ -1073,6 +1073,126 @@ public class DifferentialStageTests
         Assert.That((prov["analysed"]!.GetValue<bool>(), prov["strata"]!["source"]!.GetValue<string>()), Is.EqualTo((true, "curated_marking")), prov.ToJsonString());
     }
 
+    // ------------------------------------------------------------------ G163: which group is on top
+
+    // The order turns a comparison round and changes nothing else: the same rows, the same p-values, the effect's sign.
+    [Test]
+    public void TheGroupOrderTurnsAComparisonRoundAndChangesNothingElse()
+    {
+        string search = LabelFree(new[] { "A", "A", "A", "B", "B", "B" }, mbr: false);
+        var plain = DifferentialStage.Run(search, Out(), maxThreads: 2);
+        Assert.That(plain["group_order"]!["source"]!.GetValue<string>(), Is.EqualTo(DifferentialStage.AlphabeticalDirection));
+        var turned = DifferentialStage.Run(search, Out(), maxThreads: 2, groupOrder: ["A", "gone", "B"]);
+        var record = turned["group_order"]!;
+        Assert.That((record["source"]!.GetValue<string>(), record["not_in_the_data"]!.ToJsonString(), record["groups"]!.ToJsonString()),
+            Is.EqualTo(("question", "[\"gone\"]", "[\"A\",\"B\"]")));
+
+        var (p, t) = (Rows(plain), Rows(turned));
+        var h = p[0].ToList();
+        string Of(string[] row, string column) => row[h.IndexOf(column)];
+        Assert.That(t, Has.Count.EqualTo(p.Count));
+        foreach (var (a, b) in p.Skip(1).Zip(t.Skip(1)))
+        {
+            Assert.That(Of(b, "feature_id"), Is.EqualTo(Of(a, "feature_id")));
+            Assert.That((Of(a, "numerator"), Of(a, "denominator")), Is.EqualTo(("condition=B", "condition=A")), "the alphabet's");
+            Assert.That((Of(b, "numerator"), Of(b, "denominator")), Is.EqualTo(("condition=A", "condition=B")), "the question's");
+            Assert.That(double.Parse(Of(b, "log2_effect"), Inv), Is.EqualTo(-double.Parse(Of(a, "log2_effect"), Inv)).Within(1e-9));
+            Assert.That(double.Parse(Of(b, "p_value"), Inv), Is.EqualTo(double.Parse(Of(a, "p_value"), Inv)).Within(1e-9));
+        }
+    }
+
+    // Each group over every group after it, in each tissue; the names are the groups the stage compares, without the tissue.
+    [Test]
+    public void TheGroupOrderHoldsInEveryStratum()
+    {
+        var rows = Rows(DifferentialStage.Run(TwoTissues(), Out(), maxThreads: 2, groupOrder: ["old", "young"]));
+        var h = rows[0].ToList();
+        Assert.That(rows.Skip(1).Select(r => (r[h.IndexOf("stratum")], r[h.IndexOf("numerator")], r[h.IndexOf("denominator")])).Distinct().Order(),
+            Is.EqualTo(new[] { ("organism part=kidney", "condition=old", "condition=young"), ("organism part=liver", "condition=old", "condition=young") }));
+        Assert.That(DifferentialStage.OrderedContrasts(["c", "a", "b"], ["a", "b", "c"]).Select(c => (c.Numerator, c.Denominator)),
+            Is.EqualTo(new[] { ("c", "a"), ("c", "b"), ("a", "b") }));
+    }
+
+    // A group the order does not name stops the stage with both lists; it is never compared in a guessed direction. From the
+    // verb, the question's order and strata are those of the key it is given.
+    [Test]
+    public async Task AGroupTheOrderDoesNotNameStopsTheStage()
+    {
+        string q = TestSupport.WriteFile(TestSupport.TempDir(), "q.toml", TestSupport.MinimalQuestion
+            + "\n[exceptions.PXD000003]\nreason = \"none\"\ndifferential = false\n"
+            + "[group_orders.PXD000001]\nnumerator_first = [\"A\", \"B\"]\n[group_orders.PXD000002]\nnumerator_first = [\"A\", \"b\"]\n");
+        string search = LabelFree(new[] { "A", "A", "B", "B" }, mbr: false);
+        var (exit, data) = await Verb("differential", "--search", search, "--out", Out(), "--question", q, "--accession", "PXD000001", "--threads", "2");
+        Assert.That((exit, data.GetProperty("analysed").GetBoolean(), data.GetProperty("group_order").GetString()), Is.EqualTo((0, true, "question")), data.ToString());
+        (exit, data) = await Verb("differential", "--search", search, "--out", Out(), "--question", q, "--accession", "PXD000002");
+        Assert.That((exit, data.GetProperty("analysed").GetBoolean()), Is.EqualTo((0, false)), data.ToString());
+        var finding = data.GetProperty("findings")[0];
+        Assert.That(finding.GetProperty("kind").GetString(), Is.EqualTo("group_order_refused"));
+        Assert.That(finding.GetProperty("detail").GetString(), Does.Contain("does not name 'B'").And.Contain("the order names 'A', 'b'"));
+
+        foreach (string[] bad in new[] { new[] { "--question", q }, ["--accession", "PXD000001"], ["--question", q, "--accession", "PXD000001", "--strata", "none"], ["--question", q, "--accession", "PXD000003"] })
+            Assert.That((await Verb(["differential", "--search", search, "--out", Out(), .. bad])).Exit, Is.EqualTo(2), string.Join(' ', bad));
+    }
+
+    [Test]
+    public void TheBatchStageTakesTheQuestionsOrderAndSaysWhenThereIsNone()
+    {
+        var (runner, dir) = Runner("", "[group_orders.PXD000001]\nnumerator_first = [\"A\", \"B\"]\n");
+        foreach (string acc in new[] { "PXD000001", "PXD000002" })
+        {
+            CopyDirectory(LabelFree(new[] { "A", "A", "B", "B" }, mbr: false), Path.Combine(dir, "runs", acc, "04_search"));
+            runner.Differential(acc);
+        }
+        JsonNode Order(string acc) => JsonNode.Parse(File.ReadAllText(Path.Combine(dir, "runs", acc, "06_differential", "provenance.json")))!["group_order"]!;
+        Assert.That((Order("PXD000001")["source"]!.GetValue<string>(), Order("PXD000002")["source"]!.GetValue<string>()), Is.EqualTo(("question", "alphabetical")));
+        var log = File.ReadAllLines(Path.Combine(dir, "state", "batch.log")).Where(l => l.Contains("direction=alphabetical")).ToList();
+        Assert.That(log, Has.Count.EqualTo(1));
+        Assert.That(log[0], Does.Contain("PXD000002 DIFFERENTIAL"));
+    }
+
+    [Test]
+    public void AGroupOrderIsReadStrictly()
+    {
+        string dir = TestSupport.TempDir();
+        Question Load(string key, string body) => QuestionLoader.Load(TestSupport.WriteFile(dir, "q.toml", TestSupport.MinimalQuestion + $"\n[group_orders.{key}]\n{body}\n"));
+        var q = Load("PXD011741-cortex", "numerator_first = [\"mutator, exercised\", \"wild type\"]");
+        Assert.That(q.GroupOrderOf("PXD011741-cortex"), Is.EqualTo(new[] { "mutator, exercised", "wild type" }));
+        Assert.That(q.GroupOrderOf("PXD011741"), Is.Null, "a split deposit's orders are its search keys'");
+        foreach (var (key, body, says) in new[]
+                 {
+                     ("cortex", "numerator_first = [\"a\", \"b\"]", "not a PXD accession"), ("PXD1", "numerator_first = [\"a\"]", "two groups or more"),
+                     ("PXD1", "numerator_first = [\"a\", \"a\"]", "twice"), ("PXD1", "numerator_first = [\"a\", \"b \"]", "ends with a space"),
+                     ("PXD1", "order = [\"a\", \"b\"]", "group_orders.PXD1"),
+                 })
+            Assert.That(Assert.Throws<ConfigException>(() => Load(key == "PXD1" ? "PXD000001" : key, body))!.Message, Does.Contain(says.Replace("PXD1", "PXD000001")));
+    }
+
+    // validate checks an order against the groups the dataset's stage compared, where this machine has it.
+    [Test]
+    public async Task ValidateChecksAnOrderAgainstTheStagesGroups()
+    {
+        string dir = TestSupport.TempDir();
+        async Task<(int Exit, JsonElement Data)> Validate(string order) => await Verb("validate", TestSupport.WriteFile(dir, "q.toml", TestSupport.MinimalQuestion
+            + "\n[batch]\nrun_root = \"runs\"\nstate_dir = \"state\"\nqueue = \"queue.json\"\n"
+            + $"[group_orders.PXD000001]\nnumerator_first = {order}\n[group_orders.PXD000002]\nnumerator_first = [\"x\", \"y\"]\n"), "--profiles", TestSupport.ProfilesDir);
+        string stage = Path.Combine(dir, "runs", "PXD000001", "06_differential");
+        DifferentialStage.Run(TwoTissues(), stage, maxThreads: 2);
+        var (exit, data) = await Validate("[\"old\", \"young\"]");
+        Assert.That(exit, Is.EqualTo(0), data.ToString());
+        Assert.That((data.GetProperty("group_orders").GetProperty("orders").GetInt32(), data.GetProperty("group_orders").GetProperty("not_checked")[0].GetString()), Is.EqualTo((2, "PXD000002")));
+        (exit, data) = await Validate("[\"old\", \"yuong\"]");
+        Assert.That((exit, data.ToString().Contains("yuong") && data.ToString().Contains("its groups are")), Is.EqualTo((2, true)), data.ToString());
+
+        // A stage written before group_order was recorded: its strata's conditions, or its design's without the unknown ones.
+        void Record(string json) => File.WriteAllText(Path.Combine(stage, "provenance.json"), json);
+        Record("""{"design":{"conditions":["old_liver","young_liver"]},"strata":{"conditions":["old","young"]}}""");
+        Assert.That(DifferentialStage.GroupsOf(stage), Is.EqualTo(new[] { "old", "young" }));
+        Record("""{"design":{"conditions":["A","B","not available"]},"strata":{"source":"default_list"}}""");
+        Assert.That(DifferentialStage.GroupsOf(stage), Is.EqualTo(new[] { "A", "B" }));
+        Record("""{"design":null}""");
+        Assert.That(DifferentialStage.GroupsOf(stage), Is.Null);
+    }
+
     private static (BatchRunner Runner, string Dir) Runner(string extraMachine, string extraQuestion = "")
     {
         string dir = TestSupport.TempDir();

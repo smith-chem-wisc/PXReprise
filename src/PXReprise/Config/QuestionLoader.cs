@@ -248,12 +248,34 @@ public static class QuestionLoader
             rx.RefuseUnknownKeys();
         }
 
+        // G163 (aging 582): [group_orders.<key>] numerator_first = ["old", "young"], each group over every group after it in the
+        // differential stage. Without one the direction is the alphabet's: 'young' over 'old', 'aged' under 'young'.
+        var groupOrders = new SortedDictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal);
+        if (root.OptionalTable("group_orders") is { } go)
+        {
+            foreach (string key in go.Keys.ToList())
+            {
+                if (!IsAccession(SearchKey.Accession(key)))
+                    throw new ConfigException(file, $"'group_orders' key '{key}' is not a PXD accession or a split search's key (PXD027754-rat)");
+                var t = go.RequiredTable(key);
+                var order = t.StringList("numerator_first");
+                if (order.Count < 2) throw new ConfigException(file, $"group_orders.{key}.numerator_first must name two groups or more, the one to put on top first");
+                if (order.FirstOrDefault(o => string.IsNullOrWhiteSpace(o) || o != o.Trim()) is { } blank)
+                    throw new ConfigException(file, $"group_orders.{key}.numerator_first holds '{blank}': a name that is blank, or starts or ends with a space, is no group's");
+                if (order.GroupBy(o => o, StringComparer.Ordinal).FirstOrDefault(g => g.Count() > 1) is { } repeated)
+                    throw new ConfigException(file, $"group_orders.{key}.numerator_first names '{repeated.Key}' twice");
+                t.RefuseUnknownKeys();
+                groupOrders[key] = order;
+            }
+            go.RefuseUnknownKeys();
+        }
+
         root.RefuseUnknownKeys();
         return new Question(name, description, file, profiles, keywords, organisms,
             new RelevanceRules(require, exclude, unless, decisions), overlays, requiredTraits, optionalTraits,
             traitsSource, holds, studyLayer, batch,
             new PublishSettings(manifest is null ? null : Abs(dir, manifest), command, everyHours, publishTimeout), designs,
-            new DiscoverLists(diseaseKeywords, watchKeywords), exceptions, splits, gate, restrictions, traitSources);
+            new DiscoverLists(diseaseKeywords, watchKeywords), exceptions, splits, gate, restrictions, traitSources, groupOrders);
     }
 
     /// <summary>

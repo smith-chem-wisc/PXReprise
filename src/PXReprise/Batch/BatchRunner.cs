@@ -2207,12 +2207,14 @@ public sealed partial class BatchRunner
         string d = Run(acc), outDir = Path.Combine(d, "06_differential");
         try
         {
-            var record = PXReprise.Differential.DifferentialStage.Run(Path.Combine(d, "04_search"), outDir, null, _m.MaxThreads, _q.ExceptionFor(acc)?.Strata);
+            var record = PXReprise.Differential.DifferentialStage.Run(Path.Combine(d, "04_search"), outDir, null, _m.MaxThreads, _q.ExceptionFor(acc)?.Strata, _q.GroupOrderOf(acc));
             var summary = PXReprise.Differential.DifferentialStage.Summary(record, outDir);
             var analyses = record["analyses"]!.AsArray();
             string findings = string.Join("; ", record["findings"]!.AsArray().Select(f => $"{f!["kind"]}: {f["detail"]}"));
             Log($"{acc} DIFFERENTIAL analyses={analyses.Count} rows={string.Join("/", analyses.Select(a => a!["rows"]))}"
-                + $" left_out={record["samples_left_out"]!.AsArray().Count}" + (findings.Length > 0 ? $" findings: {findings}" : ""));
+                + $" left_out={record["samples_left_out"]!.AsArray().Count}"
+                + (record["group_order"]!["source"]?.GetValue<string>() == PXReprise.Differential.DifferentialStage.AlphabeticalDirection
+                    ? " direction=alphabetical (the question's [group_orders] does not name this deposit)" : "") + (findings.Length > 0 ? $" findings: {findings}" : ""));
             Record(acc, ("differential", summary));
             var lost = record["lost_transfer_files"]!.AsArray();
             if (lost.Count > 0)
