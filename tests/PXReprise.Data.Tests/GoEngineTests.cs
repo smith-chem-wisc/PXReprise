@@ -5,6 +5,7 @@ using PXReprise.Catalog;
 using PXReprise.DataCli;
 using PXReprise.Ingest;
 using PXReprise.Ingest.Sources;
+using PXReprise.Mcp;
 using PXReprise.Runner;
 using Readers;
 using UsefulProteomicsDatabases.GeneOntology;
@@ -451,6 +452,25 @@ public class GoEngineTests
                 var rows = CatalogBuilder.RunQuery(built.Path, documented[i]).Rows;
                 if (i < 2) Assert.That(rows, Is.Not.Empty, documented[i]);
             }
+    }
+
+    /// <summary>REQ-DATAREPO-12: a GO term is found by its name or its id, one still in use before an obsolete one.</summary>
+    [Test]
+    public void SearchFindsAGoTermByNameAndById()
+    {
+        var bundle = IngestWithGo();
+        RunAll(bundle);
+        var catalog = Build(Path.Combine(_root, "catalog.duckdb")).Path;
+        var term = Rows(catalog, "SELECT go_id, go_name FROM go_terms WHERE NOT obsolete ORDER BY length(go_name) DESC, go_id LIMIT 1").Single().Split('|');
+        using var server = new CatalogServer(catalog);
+        foreach (var query in new[] { term[1], term[0].ToLowerInvariant() })
+        {
+            var hits = (List<Dictionary<string, object?>>)((Dictionary<string, object?>)server.Search(query)["hits"]!)["go_term"]!;
+            Assert.That((hits[0]["go_id"], hits[0]["go_name"]), Is.EqualTo(((object?)term[0], (object?)term[1])), query);
+        }
+        // Every term holds a letter: those in use come first, the shortest name first.
+        var all = (List<Dictionary<string, object?>>)((Dictionary<string, object?>)server.Search("a", "go_term", 200)["hits"]!)["go_term"]!;
+        Assert.That(all.Select(h => (Obsolete: (bool)h["obsolete"]!, ((string)h["go_name"]!).Length)), Is.Ordered);
     }
 
     /// <summary>The SQL blocks of <c>docs/data/querying.md</c> that read go's tables.</summary>
