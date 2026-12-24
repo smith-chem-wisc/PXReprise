@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using PXReprise.Catalog;
 
 namespace PXReprise.Mcp;
@@ -5,7 +6,9 @@ namespace PXReprise.Mcp;
 /// <summary>What the instance's operator has ruled about the data a statement reads: the uses a whole dataset is unfit for
 /// (<c>dataset_restrictions</c>), and the runs to leave out (<c>run_exclusions</c>).</summary>
 /// <remarks>Neither filters a row, so a query that does not ask for them never meets them. Each is therefore named in the answer
-/// itself, which cannot be skipped (D19).</remarks>
+/// itself, which cannot be skipped (D19). An answer names in full only what is ruled on the datasets it is about, and counts the rest:
+/// a one-number answer about one dataset once carried 3,683 characters on others, and readers stopped reading them (aging
+/// REQ-DATAREPO-10). The count is never left out, because an average does not say which datasets went into it.</remarks>
 public sealed partial class CatalogServer
 {
     /// <summary>The tables that hold a quantity, or something computed from quantities.</summary>
@@ -34,6 +37,31 @@ public sealed partial class CatalogServer
     /// <summary>The most reasons given for one use. An answer carries these every time, so past this it names the datasets and says where
     /// the reasons are.</summary>
     internal const int MostReasons = 3;
+
+    private IReadOnlyList<string>? _datasetIds;
+
+    private IReadOnlyList<string> DatasetIds => _datasetIds ??= Box.HasTable("datasets")
+        ? Box.Dicts("SELECT dataset_id FROM datasets ORDER BY dataset_id").Select(r => (string)r["dataset_id"]!).ToList() : [];
+
+    /// <summary>The datasets an answer is about, as far as it says: each one the statement or a returned value names, by its id, by an id
+    /// that starts with it (<c>PXD1:run</c>), or, for a split deposit's parts, by the deposit's accession.</summary>
+    internal static HashSet<string> NamedDatasets(string query, IEnumerable<IEnumerable<object?>> rows, IReadOnlyList<string> datasetIds)
+    {
+        var byName = datasetIds.Select(id => (Name: id, Id: id)).Concat(datasetIds.Where(id => id.Contains('-')).Select(id => (Name: id.Split('-')[0], Id: id)))
+            .ToLookup(x => x.Name, x => x.Id, StringComparer.OrdinalIgnoreCase);
+        var named = new HashSet<string>(StringComparer.Ordinal);
+        foreach (Match word in WordRe.Matches(query)) named.UnionWith(byName[word.Value]);
+        void Add(object? value)
+        {
+            if (value is string text) named.UnionWith(byName[text.Split(':')[0]]);
+            else if (value is System.Collections.IDictionary map) foreach (var v in map.Values) Add(v);
+            else if (value is System.Collections.IEnumerable list) foreach (var v in list) Add(v);
+        }
+        foreach (var row in rows) foreach (var value in row) Add(value);
+        return named;
+    }
+
+    private static readonly Regex WordRe = new("[A-Za-z0-9-]+", RegexOptions.CultureInvariant);
 
     /// <summary>One entry per use and reason, or one for the whole use when its reasons are many.</summary>
     internal static List<Dictionary<string, object?>> Shortened(List<Dictionary<string, object?>> ruled) =>
@@ -88,7 +116,8 @@ public sealed partial class CatalogServer
 
     /// <summary>Adds to a <c>sql</c> answer what the operator has ruled about the tables it read, and what is known to be wrong with
     /// the numbers in them; nothing when that is nothing.</summary>
-    private void AddRulings(Dictionary<string, object?> output, List<Dictionary<string, object?>>? touched)
+    /// <param name="named">The datasets the answer is about (<see cref="NamedDatasets"/>): their rulings are given, the rest counted.</param>
+    private void AddRulings(Dictionary<string, object?> output, List<Dictionary<string, object?>>? touched, IReadOnlySet<string> named)
     {
         var read = (touched ?? []).Select(t => (string)t["table"]!).ToHashSet(StringComparer.Ordinal);
         if (read.Contains(CatalogBuilder.DifferentialResultsTable) && HoldsSmallPValues) output["p_values_too_small"] = SmallPValuesMean;
@@ -99,8 +128,15 @@ public sealed partial class CatalogServer
         var uses = RestrictedTables.Where(kv => kv.Value.Any(read.Contains)).Select(kv => kv.Key).ToList();
         if (uses.Count > 0 && Box.HasTable(CatalogBuilder.RestrictionsTable))
         {
-            var ruled = Shortened(Box.Dicts($"SELECT \"use\", reason, list(dataset_id ORDER BY dataset_id) AS datasets FROM {CatalogBuilder.RestrictionsTable} "
-                + $"WHERE \"use\" IN ({string.Join(", ", uses.Select(u => $"'{u}'"))}) GROUP BY ALL ORDER BY \"use\", reason"));
+            var usesSql = string.Join(", ", uses.Select(u => $"'{u}'"));
+            var all = Box.Dicts($"SELECT \"use\", reason, dataset_id FROM {CatalogBuilder.RestrictionsTable} WHERE \"use\" IN ({usesSql}) ORDER BY dataset_id");
+            // Worst first: RestrictedTables lists the uses from the one that rules out most.
+            var ruled = Shortened(all.Where(r => named.Contains((string)r["dataset_id"]!)).GroupBy(r => (Use: (string)r["use"]!, Reason: (string)r["reason"]!))
+                .OrderBy(g => uses.IndexOf(g.Key.Use)).ThenBy(g => g.Key.Reason, StringComparer.Ordinal)
+                .Select(g => new Dictionary<string, object?>(StringComparer.Ordinal)
+                {
+                    ["use"] = g.Key.Use, ["reason"] = g.Key.Reason, ["datasets"] = g.Select(r => (string)r["dataset_id"]!).ToList(),
+                }).ToList());
             if (ruled.Count > 0)
             {
                 output["restricted_datasets"] = ruled;
@@ -109,12 +145,18 @@ public sealed partial class CatalogServer
                     + "Their rows were NOT left out of this answer. Leave them out of that use yourself. Where the `reason` gives terms for using them, "
                     + "keep to the terms and say so.";
             }
+            var others = all.Select(r => (string)r["dataset_id"]!).Where(d => !named.Contains(d)).Distinct(StringComparer.Ordinal).Count();
+            if (others > 0)
+                output["other_restricted_datasets"] =
+                    $"{others} {(ruled.Count > 0 ? "more " : "")}dataset(s) that this answer does not name are ruled unfit for a use of the tables it read. If the query took in "
+                    + $"every dataset, they are in its numbers: SELECT dataset_id, \"use\", reason FROM {CatalogBuilder.RestrictionsTable} WHERE \"use\" IN ({usesSql})";
         }
 
         if (QuantityTables.Any(read.Contains) && Box.HasTable(CatalogBuilder.RunExclusionsTable))
         {
-            var ruled = Box.Dicts($"SELECT dataset_id, reason, list(run_name ORDER BY run_name) AS runs FROM {CatalogBuilder.RunExclusionsTable} "
+            var all = Box.Dicts($"SELECT dataset_id, reason, list(run_name ORDER BY run_name) AS runs FROM {CatalogBuilder.RunExclusionsTable} "
                 + "GROUP BY ALL ORDER BY dataset_id, reason");
+            var ruled = all.Where(r => named.Contains((string)r["dataset_id"]!)).ToList();
             if (ruled.Count > 0)
             {
                 output["excluded_runs"] = ruled;
@@ -122,6 +164,11 @@ public sealed partial class CatalogServer
                     "The producer of these data excludes each run listed from analysis. Values measured in them were NOT left out of this answer: "
                     + "leave them out yourself.";
             }
+            var others = all.Select(r => (string)r["dataset_id"]!).Where(d => !named.Contains(d)).Distinct(StringComparer.Ordinal).Count();
+            if (others > 0)
+                output["other_excluded_runs"] =
+                    $"{others} {(ruled.Count > 0 ? "more " : "")}dataset(s) that this answer does not name have runs excluded from analysis. If the query took in every "
+                    + $"dataset, those runs are in its numbers: SELECT dataset_id, run_name, reason FROM {CatalogBuilder.RunExclusionsTable}";
         }
     }
 }
