@@ -28,6 +28,10 @@ A new version of the engine never changes a finished result. Methods live in ver
   `AllQuantifiedProteinGroups.tsv`. It now reads their `AllProteinGroups.tsv` (go GO-D14). On aging's store that is 139 datasets.
   **Adopting:** a swap, `datarepo run go.resolve_members` on each isobaric dataset, and a publish. Nothing is ingested again, and what exists for
   other datasets stays valid. A DIA search is still refused.
+- **A protein of another species is stored as its own.** `proteins.organism` was the dataset's organism for every UniProt protein, so a human
+  transgene searched beside the mouse proteome (APOE4 in an Alzheimer's mouse) read as mouse. It is now the taxon that the protein's own
+  database entry names.
+  **Adopting:** a swap. Only a dataset that holds such a protein gets a new bundle id, so only that one is ingested again: PXD071775, on aging's store.
 
 ## 1.4.3 (2026-12-24)
 

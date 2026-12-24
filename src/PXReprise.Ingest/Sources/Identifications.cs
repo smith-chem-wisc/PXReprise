@@ -244,9 +244,18 @@ public static class Identifications
     /// <remarks>The dataset's organism is evidence about the searched proteome and nothing else: a contaminant
     /// is bovine, porcine or bacterial by design, and a reversed decoy is no organism's protein. No
     /// name-to-taxon mapping happens here (D1, G36). A target entry of another source takes the taxon its own entry
-    /// names, which is all that is known of it.</remarks>
-    private static string? EntryTaxon(string sourceDb, string? datasetOrganism, (string Source, string? Taxon)? otherSource = null) =>
-        sourceDb == "uniprot" ? datasetOrganism : otherSource is { } other && sourceDb == other.Source ? other.Taxon : null;
+    /// names, which is all that is known of it. A UniProt entry's own taxon (<paramref name="uniprotTaxon"/>) comes before the
+    /// dataset's, since a search can add a transgene of another species (PXR-R100).</remarks>
+    private static string? EntryTaxon(string sourceDb, string? datasetOrganism, (string Source, string? Taxon)? otherSource, string? uniprotTaxon) =>
+        sourceDb == "uniprot" ? uniprotTaxon ?? datasetOrganism : otherSource is { } other && sourceDb == other.Source ? other.Taxon : null;
+
+    /// <summary>The version of the rule that reads a UniProt entry's taxon from the entry, declared by a bundle it changed.</summary>
+    public const string EntryTaxonVersion = "1";
+
+    /// <summary>Whether any UniProt protein is of another organism than the dataset's: the bundle then declares
+    /// <see cref="EntryTaxonVersion"/>, so its id moves and no other bundle's does.</summary>
+    public static bool HoldsAnotherOrganism(IEnumerable<Row> proteins, string? datasetOrganism) =>
+        proteins.Any(p => Equals(p["source_db"], "uniprot") && !Equals(p["organism"], datasetOrganism));
 
     private static string Canonical(string acc) => acc.Contains('-') ? acc.Split('-')[0] : acc;
 
@@ -262,10 +271,12 @@ public static class Identifications
     /// </remarks>
     /// <param name="otherSource">Under <see cref="IngestRules.Current"/>: a target accession's non-UniProt source and
     /// taxon, from its own database entry; null, or returning null, for UniProt's.</param>
+    /// <param name="uniprotTaxon">A UniProt target accession's taxon, from its own database entry; null, or returning null, where the
+    /// dataset's organism is all there is.</param>
     public static List<Row> ProteinRows(
         IEnumerable<IReadOnlyDictionary<string, List<object?>>> columnsList, string datasetId, string? organism,
         Func<string, bool?>? contaminantOf = null, Dictionary<string, long>? unresolved = null,
-        Func<string, (string Source, string? Taxon)?>? otherSource = null)
+        Func<string, (string Source, string? Taxon)?>? otherSource = null, Func<string, string?>? uniprotTaxon = null)
     {
         var output = new Dictionary<string, Row>(StringComparer.Ordinal);
         foreach (var columns in columnsList)
@@ -315,7 +326,7 @@ public static class Identifications
                         ["protein_accession"] = acc,
                         ["canonical_accession"] = Canonical(acc),
                         ["gene"] = primary.Length == 0 ? null : primary,
-                        ["organism"] = EntryTaxon(sourceDb, organism, other),
+                        ["organism"] = EntryTaxon(sourceDb, organism, other, uniprotTaxon?.Invoke(acc)),
                         // A reversed decoy is no organism's protein, so it carries no species name either (G44).
                         ["organism_name"] = sourceDb == "decoy" ? null : organismName.Length == 0 ? null : organismName,
                         ["length"] = null,
@@ -332,7 +343,7 @@ public static class Identifications
     /// <summary>Adds any accession that appears only in the protein-group table, so a group's
     /// <c>protein_accessions</c> never point at nothing.</summary>
     public static List<Row> AddGroupProteins(List<Row> proteins, IEnumerable<IReadOnlyDictionary<string, object?>> proteinGroups, string? organism,
-        Func<string, (string Source, string? Taxon)?>? otherSource = null)
+        Func<string, (string Source, string? Taxon)?>? otherSource = null, Func<string, string?>? uniprotTaxon = null)
     {
         var known = proteins.Select(r => (string)r["protein_accession"]!).ToHashSet(StringComparer.Ordinal);
         foreach (var group in proteinGroups)
@@ -355,7 +366,7 @@ public static class Identifications
                     ["gene"] = genes[j],
                     // The group table carries no per-accession species name: the taxon where it is safe, and a
                     // null organism_name, never a species guessed from the group's other members.
-                    ["organism"] = EntryTaxon(sourceDb, organism, other),
+                    ["organism"] = EntryTaxon(sourceDb, organism, other, uniprotTaxon?.Invoke(acc)),
                     ["organism_name"] = null,
                     ["length"] = null,
                     ["source_db"] = sourceDb,

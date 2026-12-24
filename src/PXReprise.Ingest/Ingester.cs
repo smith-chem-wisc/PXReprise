@@ -617,11 +617,14 @@ public static partial class Ingester
         var unresolvedLabels = new Dictionary<string, long>(StringComparer.Ordinal);
         // A target entry of another source than UniProt (aging's Ensembl-only isoforms) is labelled with it.
         Func<string, (string Source, string? Taxon)?>? otherSource = rules == IngestRules.Current ? sequences.OtherSource : null;
+        Func<string, string?>? uniprotTaxon = rules == IngestRules.Current ? sequences.UniprotTaxon : null;
         var proteins = Identifications.AddGroupProteins(
             Identifications.ProteinRows(
                 new[] { psmColumns, peptideColumns }.Where(c => c.Count > 0).ToList(),
-                datasetId, DatasetEntry.Text(entry.Organism), ContaminantOf, unresolvedLabels, otherSource),
-            proteinGroups, DatasetEntry.Text(entry.Organism), otherSource);
+                datasetId, DatasetEntry.Text(entry.Organism), ContaminantOf, unresolvedLabels, otherSource, uniprotTaxon),
+            proteinGroups, DatasetEntry.Text(entry.Organism), otherSource, uniprotTaxon);
+        if (rules == IngestRules.Current && Identifications.HoldsAnotherOrganism(proteins, DatasetEntry.Text(entry.Organism)))
+            writer.AddDeclaration("entry_taxon", Identifications.EntryTaxonVersion);
 
         // --- quantities -----------------------------------------------------------------------------------
         var mbrBlock = Map(Get(searchProvenance, "mbr"));

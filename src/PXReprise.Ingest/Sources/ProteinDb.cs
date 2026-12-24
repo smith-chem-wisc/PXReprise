@@ -149,6 +149,13 @@ public sealed class ProteinSequences
         var taxon = _taxa.TryGetValue(accession, out var taxa) && taxa.Count == 1 ? $"NCBITaxon:{taxa.Min}" : null;
         return (datasets.Min!.ToLowerInvariant(), taxon);
     }
+
+    /// <summary>The taxon a UniProt target entry names itself (PXR-R100): a human transgene searched beside the mouse proteome is
+    /// human. Null for an accession no target XML carried, for another source's (<see cref="OtherSource"/>), and for entries that
+    /// name no taxon or disagree.</summary>
+    public string? UniprotTaxon(string accession) =>
+        _datasets.TryGetValue(accession, out var datasets) && datasets.All(UniprotDatasets.Contains)
+        && _taxa.TryGetValue(accession, out var taxa) && taxa.Count == 1 ? $"NCBITaxon:{taxa.Min}" : null;
 }
 
 /// <summary>The search's protein database -> one sequence per accession, for placing sites.</summary>
