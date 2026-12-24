@@ -178,6 +178,72 @@ public static partial class Definitions
         + "[The table has no q-value or decoy column: dataRepo joins `Protein Group` to `AllProteinGroups.tsv`'s `Protein Accession`, so every value hangs on a `protein_groups` row with its q-value and label, and `protein_groups_1pct` is the 1% view (QuantProject 066, rule 1).] "
         + TmtShared);
 
+    /// <summary>When age follows the TMT channel: what a comparison of an isobaric dataset may be used for (LAYOUTDEF-1). It describes a comparison and
+    /// no stored number, so no bundle carries it: the build files it with each isobaric dataset.</summary>
+    public static readonly Def TmtLayout = new(
+        "QuantProject:DEF-TMT-LAYOUT", "v3.54", "QuantProject",
+        "DEF-TMT-LAYOUT (v3.47, as amended by v3.52 and v3.54): when age follows the TMT channel.\n"
+        + "\n"
+        + "**The class of a comparison**, from its design alone, within one stratum (GR-5):\n"
+        + "- **T** is how many times the comparison's variance grows when the channel's position (1 to n, a straight line) joins plex and group in the model.\n"
+        + "- **L** is the same for the channel label as a factor. It cannot be computed when every channel holds one group.\n"
+        + "\n"
+        + "| class | when | what is used |\n"
+        + "|---|---|---|\n"
+        + "| `separate` | T at most 1.1 | the row as stored |\n"
+        + "| `adjust` | T above 1.1, and L can be computed | only a row fitted with the channel label as a factor |\n"
+        + "| `ordered` | otherwise | the row with SE', below |\n"
+        + "\n"
+        + "**SE' = sqrt(se^2 + f^2)**, with f = 0.06 log2, or 0.13 where `n_peptides` is 1. Then t = `log2_effect` / SE' on the row's own `df`, its two-sided p-value, and Benjamini-Hochberg again over the row's family. The stored row is not changed.\n"
+        + "\n"
+        + "**A finding seen only in `ordered` studies does not count.** Our reading of \"another study shows it too\": a study that is not `ordered` (label-free included) has the same protein changing in the same direction at adjusted p at most 0.05. A pooled result whose studies are all `ordered` does not count either.\n"
+        + "\n"
+        + "**Amended 2026-12-15 (v3.54):** `adjust` only where L is at most 10; above that a comparison is `ordered`.\n"
+        + "\n"
+        + "**Not covered:**\n"
+        + "- **Phosphosites in an `ordered` layout:** not ruled. f = 0.13 passed one test (PXD049967). **Ruled 2026-12-15: v3.52.**\n"
+        + "- **Set-level tests** (`DEF-DIFF-SET`): not used in an `ordered` layout. An effect that moves related proteins together was not tested.\n"
+        + "- **Handling order:** a lab that also handled its samples in channel order has that in its effect, and no f covers it.\n"
+        + "\n"
+        + "**Pooling:** `ordered` rows enter the `isobaric` row with SE'. No TMT row enters `all` (REQ-QP-15).\n"
+        + "\n"
+        + "**v3.52, phosphosites.**\n"
+        + "- **In an `ordered` layout, a phosphosite's row is used with SE' = sqrt(se^2 + 0.13^2),** whatever its `n_peptides`. The rest is as for proteins: t on the row's own `df`, its p-value, and Benjamini-Hochberg again over the row's family.\n"
+        + "- **A phosphosite seen only in `ordered` studies does not count** until another study shows the same site changing in the same direction. We read \"another study\" as in v3.47: one that is not `ordered`, at adjusted p at most 0.05.\n"
+        + "- **The evidence is thin:** one TMT10 plex of ten people (PXD049967, 4,052 phosphopeptides). Where the channel position should not matter, p < 0.05 came up in 3.4% as measured and 1.5% with 0.13 (limit 6%), and p < 0.01 in 0.6% and 0.2% (limit 1.4%). Its noise is large enough to hide a small channel effect, so 0.13 is less well tested in a quieter study. `results/chaneffect/PREREG3.md`.\n"
+        + "- **Still not covered:** sites of any other modification (not tested), and set-level tests.\n"
+        + "\n"
+        + "**v3.54, when correcting for the channel leaves nothing.** It changes which class a comparison gets; what each class may use does not change.\n"
+        + "\n"
+        + "| class | when | what is used |\n"
+        + "|---|---|---|\n"
+        + "| `separate` | T at most 1.1 | the row as stored |\n"
+        + "| `adjust` | T above 1.1, and L at most **10** | only a row fitted with the channel label as a factor |\n"
+        + "| `ordered` | T above 1.1, and L **above 10** or not computable | the row with SE' (v3.47; phosphosites v3.52), and a finding counts only when a study that is not `ordered` shows it too |\n"
+        + "\n"
+        + "- **T and L are computed with the row's own model** (our reading): plex, group, and whatever else its design holds. PXD071775's have genotype in them.\n"
+        + "- **Not tested:** layouts whose blocks are more than 10 channels apart.\n"
+        + "\n"
+        + "[Source: QuantProject design/DATA-DEFINITIONS.md at cd20d6e: v3.47, v3.52 and v3.54, without the evidence for each. A catalog names no comparison's class: the class comes from the design, and the consumer works it out.]");
+
+    /// <summary>When age follows the run order: the same for a label-free or DIA dataset.</summary>
+    public static readonly Def RunLayout = new(
+        "QuantProject:DEF-RUN-LAYOUT", "v3.56", "QuantProject",
+        "DEF-RUN-LAYOUT (v3.56): when age follows the run order.\n"
+        + "\n"
+        + "**Our user's ruling, 2026-12-23** (\"yes to both, warn above 2\"): a comparison whose groups follow the run order gets a warning, and a finding seen only in warned studies does not count until another study shows it too.\n"
+        + "\n"
+        + "- **T** is `DEF-TMT-LAYOUT`'s: how many times the comparison's variance grows when position, a straight line, joins the groups in the model. Position is the rank of the sample's first run among all the deposit's samples.\n"
+        + "- **It is judged per comparison, inside one stratum** (tissue, cell type), never pooled over them.\n"
+        + "- **`caution`** when T is above 2. T is always shown. A `pass` says \"no trend with run order\", never \"sound\". Without ages or start times the state is `not_checked`.\n"
+        + "- **The row is used as stored.** SE' of `DEF-TMT-LAYOUT` does not apply: nobody has measured how much a run-order trend shifts amounts.\n"
+        + "- **Our readings, not ruled:** \"another study\" is one with no layout warning, with the same protein changing in the same direction at adjusted p at most 0.05, as in v3.47; and the rule holds for label-free DDA and DIA alike.\n"
+        + "- **Why 2 and not 1.1:** properly randomised label-free layouts exceed 1.1 in 25% of cases and 2 in 2.1%. The 2 was chosen after seeing the known cases, so it is a screen, not a tested limit.\n"
+        + "- **T cannot exceed about 4** for two equal blocks, so 4 is the worst case, not a mild one.\n"
+        + "- **Not seen by T:** batches, a column change, a day effect. For TMT, ages that follow the tag type (N or C) are not seen either (PXD034564, T 1.03); aging keeps a separate row for that, and `DEF-TMT-LAYOUT` does not cover it yet.\n"
+        + "\n"
+        + "[Source: QuantProject design/DATA-DEFINITIONS.md at cd20d6e: v3.56.]");
+
     /// <summary>The per-run quantity of a DIA library search's precursor (schema 0.0.18, G158 (b)).</summary>
     public static readonly Def DiaPrecursor = new(
         Sources.Dia.QuantityDefinitionId, "v3.38", "QuantProject",

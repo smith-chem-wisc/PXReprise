@@ -292,6 +292,11 @@ public class IsobaricIngestTests
                 Assert.That(built.FailedChecks, Is.Empty);
                 Assert.That(One("SELECT count(*) FROM go_group_status"), Is.EqualTo(One("SELECT count(*) FROM protein_groups WHERE target_decoy <> 'decoy'")), output);
                 Assert.That(One("SELECT string_agg(DISTINCT protein_accession) FROM protein_localizations"), Is.EqualTo("P05141"), output);
+                // LAYOUTDEF-1: the definition a warning about the channel order names, with each amendment.
+                Assert.That(One("SELECT string_agg(definition_id || ' ' || version) FROM definitions WHERE definition_id LIKE '%LAYOUT'"),
+                    Is.EqualTo("QuantProject:DEF-TMT-LAYOUT v3.54"), output);
+                foreach (var part in new[] { "f = 0.06 log2, or 0.13", "sqrt(se^2 + 0.13^2)", "L **above 10** or not computable" })
+                    Assert.That(One("SELECT text FROM definitions WHERE definition_id LIKE '%LAYOUT'"), Does.Contain(part), output);
             });
         }
     }

@@ -104,6 +104,9 @@ text and `notch_ambiguous` the conclusion. A catalog built before format 13 has 
 `psms_1pct` view.
 
 **MetaMorpheus's own counts are in `metrics`** (`psms_1pct`, `peptides`, `protein_groups`, `id_rate`, with `scope = 'dataset'`).
+The build files one definition that no number cites (catalog format 21): `QuantProject:DEF-TMT-LAYOUT` for each isobaric dataset, and
+`QuantProject:DEF-RUN-LAYOUT` for each label-free or DIA one. They say what a comparison may be used for when age follows the channel or the run order.
+
 From MetaMorpheus 1.1.15 a search counts by its own identification filter, so its four numbers follow v2 of their definitions
 and an earlier search's follow v1. `metrics.definition_version` says which. The ingest files v1's. The build files v2's (catalog
 format 19), from the copies of results.txt and provenance.json in each bundle, so no bundle is ingested again. Compare two counts
