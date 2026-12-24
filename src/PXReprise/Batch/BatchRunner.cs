@@ -97,6 +97,11 @@ public sealed partial class BatchRunner
     /// <summary>The state keys that say what a whole search was assigned under: the build, the question's copy, and what the
     /// question said of the deposit (<see cref="SearchQuestionStamp"/>).</summary>
     internal const string SearchBuildKey = "search_assigned_pxreprise", SearchQuestionKey = "search_assigned_question", SearchQuestionStampKey = "search_assigned_question_stamp";
+    /// <summary>The state key that lists every build and copy of the question a deposit has waited for the worker's probe under, each
+    /// with what the question said of the deposit then (<see cref="NoteAssignedUnder"/>).</summary>
+    internal const string ProbeAssignedUnderKey = "probe_assigned_under";
+    /// <summary>The state key of a passed probe, kept until a person asks for the deposit again (<see cref="TakeKeptPass"/>).</summary>
+    internal const string ProbePassedKey = "probe_passed";
     private const int MaxWorkerAttempts = 3;
 
     /// <summary>How often the controller looks for packages while every deposit left waits on the worker, and how often
@@ -371,6 +376,7 @@ public sealed partial class BatchRunner
         e["status"] = "requeued_user";
         e.Remove("detail");
         e.Remove("unavailable_passes");
+        e.Remove(ProbePassedKey);  // a person asked for it again: it is probed again
         e["updated_utc"] = now;
         string tmp = stateFile + ".tmp";
         File.WriteAllText(tmp, st.ToJsonString(new JsonSerializerOptions { WriteIndented = true, Encoder = Envelope.Json.Encoder }));
@@ -872,7 +878,7 @@ public sealed partial class BatchRunner
                     continue;
                 }
                 if (catchUp is not null && !StartCatchUp(e)) continue;
-                if (WorkerPassProfile(e.Accession) is null) Record(e.Accession, ("status", "probing"), ("title", e.Title), ("organism", e.Organism));
+                if (WorkerPassProfile(e.Accession) is null && !TakeKeptPass(e.Accession)) Record(e.Accession, ("status", "probing"), ("title", e.Title), ("organism", e.Organism));
                 if (await PrepareWhileStockingAsync(e, queue, consumed, ct).ConfigureAwait(false) is { } profile)
                 {
                     _started++;
@@ -905,6 +911,7 @@ public sealed partial class BatchRunner
             profile = await ScreenWorkerPassAsync(e, passed, ct).ConfigureAwait(false) ? passed : null;
         else
             profile = await (ProbeForTest ?? ProbeAsync)(e, ct).ConfigureAwait(false);
+        if (profile is not null) KeepPass(e.Accession, profile, WorkerPassProfile(e.Accession) is null ? null : Entry(e.Accession)!["probed_by"]);
         if (profile is not null && await LeaveToSearchWorkerAsync(e, profile, ct).ConfigureAwait(false)) return null;
         if (profile is not null && !searchHere)
         {
@@ -979,7 +986,7 @@ public sealed partial class BatchRunner
                 consumed.Add(e.Accession);
                 // v0.4.26: the worker probes it. Nothing is assigned while STOP drains: the next driver does that.
                 if (_m.Workers is not null && WorkerPassProfile(e.Accession) is null && RouteToWorker(e.Accession) != WorkerRoute.Local) continue;
-                if (WorkerPassProfile(e.Accession) is null) Record(e.Accession, ("status", "probing"), ("title", e.Title), ("organism", e.Organism));
+                if (WorkerPassProfile(e.Accession) is null && !TakeKeptPass(e.Accession)) Record(e.Accession, ("status", "probing"), ("title", e.Title), ("organism", e.Organism));
                 if (await PrepareAsync(e, cut).ConfigureAwait(false) is not null)
                 {
                     fetched.Add(e.Accession);
@@ -3444,6 +3451,8 @@ public sealed partial class BatchRunner
             Log($"  workers  WARNING: the question could not be published to the share ({ex.Message}): the worker's packages are not used until it is");
             _questionIdentity = "unpublished";
         }
+        foreach (string acc in State()["datasets"]!.AsObject().Where(kv => StatusOf(kv.Value) == AssignedStatus).Select(kv => kv.Key).ToList())
+            NoteAssignedUnder(acc);
         WriteSharedLimits();
     }
 
@@ -3649,7 +3658,7 @@ public sealed partial class BatchRunner
             .OrderBy(e => Entry(e.Accession) is { } o && StatusOf(o) == "requeued_user" ? o["updated_utc"]?.GetValue<string>() ?? "" : "~", StringComparer.Ordinal).FirstOrDefault();
         if (next is null) return false;
         Log($"{next.Accession} probed now for a search worker with room, while the searches here run");
-        Record(next.Accession, ("status", "probing"), ("title", next.Title), ("organism", next.Organism));
+        if (!TakeKeptPass(next.Accession)) Record(next.Accession, ("status", "probing"), ("title", next.Title), ("organism", next.Organism));
         await LeaveAsync(next, consumed, () => PrepareWhileStockingAsync(next, queue, consumed, ct, searchHere: false)).ConfigureAwait(false);
         return true;
     }
@@ -4079,7 +4088,9 @@ public sealed partial class BatchRunner
     {
         int attempt = (Entry(e.Accession)?["worker_attempt"]?.GetValue<int>() ?? 0) + 1;
         Record(e.Accession, ("status", AssignedStatus), ("title", e.Title), ("organism", e.Organism), ("worker_organism", e.QueuedOrganism ?? e.Organism),
-            ("assigned_utc", DateTime.UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", CultureInfo.InvariantCulture)), ("worker_attempt", attempt));
+            ("assigned_utc", DateTime.UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", CultureInfo.InvariantCulture)), ("worker_attempt", attempt),
+            ("probe_refusals", null), (ProbeAssignedUnderKey, null), (ProbePassedKey, null));
+        NoteAssignedUnder(e.Accession);
         Log($"{e.Accession} ASSIGNED to the probe worker (attempt {attempt}{(catchUp ? "; a catch-up re-search" : "")})");
         try { WriteAssignments(); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -4088,10 +4099,69 @@ public sealed partial class BatchRunner
         }
     }
 
+    /// <summary>Adds this driver's build and copy of the question to those the deposit's assignment has stood under: at the
+    /// assignment, and at the start of each later driver that finds it still assigned.</summary>
+    private void NoteAssignedUnder(string acc)
+    {
+        var under = Entry(acc)![ProbeAssignedUnderKey]?.DeepClone() as JsonArray ?? new JsonArray();
+        var now = new JsonObject
+        {
+            ["pxreprise"] = Provenance.RunRecord.Versions()["pxreprise"], ["question"] = _questionIdentity, ["question_stamp"] = SearchQuestionStamp(acc),
+        };
+        if (under.Any(u => JsonNode.DeepEquals(u, now))) return;
+        under.Add(now);
+        Record(acc, (ProbeAssignedUnderKey, under));
+    }
+
+    /// <summary>
+    /// True when a probe was made by a build, and under a copy of the question, that a driver here had it assigned under, and
+    /// the question says the same of the deposit now. It is then as good as a pass taken in before the release, which waits
+    /// across it and is screened again. Without this every release threw away the probes the worker had just finished
+    /// (PXD032757 and PXD027971, 2026-12-24: hours each, mostly downloads). The worker may have switched after the
+    /// assignment, so every driver since then counts, not only the one that assigned it.
+    /// </summary>
+    private bool ProbedAsAssigned(WorkerShare.Package pkg, string acc)
+    {
+        var made = new JsonObject
+        {
+            ["pxreprise"] = pkg.Pxreprise, ["question"] = pkg.Ready["question_identity"]?.DeepClone(), ["question_stamp"] = SearchQuestionStamp(acc),
+        };
+        return Entry(acc)![ProbeAssignedUnderKey] is JsonArray under && under.Any(u => JsonNode.DeepEquals(u, made));
+    }
+
     /// <summary>The profile a probe worker's pass names, when the deposit waits as one (v0.4.26); else null.</summary>
     private Profile? WorkerPassProfile(string acc) =>
         Entry(acc) is { } o && o["status"]?.GetValue<string>() == ProbedByWorkerStatus
         && o["profile"]?.GetValue<string>() is { } key && _q.Profiles.Contains(key) && _profiles.TryGetValue(key, out var p) ? p : null;
+
+    /// <summary>
+    /// Records a passed probe beside the status, which the whole download and the search then overwrite. A driver stopped after
+    /// the pass left the deposit <c>fetched</c> or <c>probing</c>, and the next one probed it again (PXD017505, 2026-12-24:
+    /// three hours, with every file already here).
+    /// </summary>
+    private void KeepPass(string acc, Profile profile, JsonNode? by) => Record(acc, (ProbePassedKey, new JsonObject
+    {
+        ["profile"] = profile.Key, ["question_stamp"] = SearchQuestionStamp(acc),
+        ["by"] = by?.DeepClone() ?? Environment.MachineName, ["utc"] = DateTime.UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture),
+    }));
+
+    /// <summary>
+    /// Puts a deposit back as a pass (<see cref="ProbedByWorkerStatus"/>) when its kept probe still holds: the question names
+    /// the profile and says the same of the deposit, and the probe's QC is here. This build's screens are then asked again, as
+    /// for any pass that waits across a release (<see cref="ScreenWorkerPassAsync"/>). False when it is to be probed.
+    /// </summary>
+    private bool TakeKeptPass(string acc)
+    {
+        if (Entry(acc)?[ProbePassedKey] is not JsonObject kept) return false;
+        string profile = kept["profile"]!.GetValue<string>();
+        string? changed = !_q.Profiles.Contains(profile) || !_profiles.ContainsKey(profile) ? $"the question no longer names {profile}"
+            : kept["question_stamp"]!.GetValue<string>() != SearchQuestionStamp(acc) ? "the question says something else of it now"
+            : !Directory.Exists(Path.Combine(Run(acc), "02b_qc_probe")) ? "the probe's files are gone" : null;
+        Log($"{acc} passed its probe on {kept["by"]} at {kept["utc"]} under {profile}: " + (changed is null ? "not probed again" : $"probed again, since {changed}"));
+        if (changed is not null) return false;
+        Record(acc, ("status", ProbedByWorkerStatus), ("profile", profile), ("probed_by", kept["by"]));
+        return true;
+    }
 
     /// <summary>
     /// A worker's pass gets this machine's duplicate screen, since the worker cannot see the searches here, and this build's
@@ -4157,9 +4227,9 @@ public sealed partial class BatchRunner
     /// Takes in one probe package. It is checked, moved into the run root (its own files into <c>00_worker</c>), and the
     /// worker's record of the deposit and its decision rows are taken. A pass waits as <c>probed_by_worker</c> for the
     /// whole fetch and the search here; a park is recorded as the worker left it. A package that fails its check, or was
-    /// probed under another build, another copy of the question, a profile the question here does not name or another
-    /// database set, is set aside without its raw files and the deposit assigned again; after three attempts it is probed
-    /// here.
+    /// probed under another build or another copy of the question than it was assigned under (<see cref="ProbedAsAssigned"/>),
+    /// a profile the question here does not name or another database set, is set aside without its raw files and the deposit
+    /// assigned again; after three refusals it is probed here.
     /// </summary>
     private void Adopt(string dir)
     {
@@ -4185,7 +4255,7 @@ public sealed partial class BatchRunner
             }
             // Each of these is a worker not yet switched to what this driver runs. It stops between deposits once it sees
             // the change, so the deposit is assigned again rather than probed here at once.
-            if (OtherRelease(pkg, "probed") is { } other) refusal = other;
+            if (!ProbedAsAssigned(pkg, acc) && OtherRelease(pkg, "probed") is { } other) refusal = other;
             else if (pkg.Outcome == "passed" && (pkg.Profile is not { } key || !_q.Profiles.Contains(key) || !_profiles.ContainsKey(key)))
                 refusal = $"it passed under {pkg.Profile ?? "no profile"}, which the question here does not name";
             else if (DatabaseSetMismatch(pkg) is { } db) refusal = db;
@@ -4195,15 +4265,17 @@ public sealed partial class BatchRunner
             string aside = SetAsideName(dir, "rejected");
             Directory.Move(dir, aside);
             foreach (string raw in Directory.EnumerateFiles(aside, "*.raw", SearchOption.AllDirectories)) File.Delete(raw);
-            if (attempt >= MaxWorkerAttempts)
+            // Refusals are counted, not attempts: a deposit taken back or assigned again for another reason is no nearer its last.
+            int refusals = (o["probe_refusals"]?.GetValue<int>() ?? 0) + 1;
+            if (refusals >= MaxWorkerAttempts)
             {
                 Log($"{acc} PROBE PACKAGE REFUSED ({refusal}); set aside as {Path.GetFileName(aside)} without its raw files; the deposit is probed here");
                 Record(acc, ("status", WorkerFallbackStatus), ("detail", $"probe package refused: {refusal}"));
             }
             else
             {
-                Log($"{acc} PROBE PACKAGE REFUSED ({refusal}); set aside as {Path.GetFileName(aside)} without its raw files; assigned again (attempt {attempt + 1} of {MaxWorkerAttempts})");
-                Record(acc, ("worker_attempt", attempt + 1), ("assigned_utc", DateTime.UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture)));
+                Log($"{acc} PROBE PACKAGE REFUSED ({refusal}); set aside as {Path.GetFileName(aside)} without its raw files; assigned again (attempt {attempt + 1}; refused {refusals} of {MaxWorkerAttempts} times)");
+                Record(acc, ("probe_refusals", refusals), ("worker_attempt", attempt + 1), ("assigned_utc", DateTime.UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture)));
             }
             return;
         }

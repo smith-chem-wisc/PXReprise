@@ -458,6 +458,92 @@ public class WorkerTests
         });
     }
 
+    // PXR-M41, 2026-12-24: each release threw away the probes the worker had finished under the one before.
+    [TestCase("", true)]
+    [TestCase("another build", false)]
+    [TestCase("another question", false)]
+    [TestCase("the question changed what it says of the deposit", false)]
+    public async Task AProbeMadeUnderAReleaseThisMachineRanWhileItWasAssignedIsTaken(string differs, bool taken)
+    {
+        const string acc = "PXD000520";
+        var (runner, dir, share) = Controller();
+        share.WriteHeartbeat(new JsonObject { ["state"] = "working" });
+        runner.ProbeForTest = (e, ct) => throw new AssertionException("no probe here");
+        runner.FetchWholeForTest = (e, p, ct) => { runner.Record(e.Accession, ("status", "fetched")); return Task.FromResult(true); };
+        runner.SearchForTest = (e, p, ct) => Task.CompletedTask;
+        // An earlier driver assigned it, for the third time, under the release before this one.
+        runner.Record(acc, ("status", BatchRunner.AssignedStatus), ("title", "t"), ("organism", "human"), ("worker_organism", "human"),
+            ("assigned_utc", DateTime.UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'")), ("worker_attempt", 3));
+        runner.Record(acc, (BatchRunner.ProbeAssignedUnderKey, new JsonArray(new JsonObject
+        {
+            ["pxreprise"] = "0.0.0+before", ["question"] = "0123456789abcdef",
+            ["question_stamp"] = differs.StartsWith("the question changed") ? "said something else" : runner.SearchQuestionStamp(acc),
+        })));
+        Package(share, acc, "passed", version: differs == "another build" ? "0.0.0+never-here" : "0.0.0+before", attempt: 3,
+            question: differs == "another question" ? "fedcba9876543210" : "0123456789abcdef");
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+
+        var run = runner.RunAsync(new[] { new QueueEntry(acc, "t", "human") }, cts.Token);
+        await Until(() => Log(dir).Contains("PROBE PACKAGE"), cts.Token);
+        var under = runner.State()["datasets"]![acc]![BatchRunner.ProbeAssignedUnderKey]!.AsArray();
+        if (!taken)
+        {
+            await Until(() => share.ReadAssignments().Any(a => a.Accession == acc && a.Attempt == 4), cts.Token);
+            Assert.That(Log(dir), Does.Contain("assigned again (attempt 4; refused 1 of 3 times)"), "a third attempt is not a third refusal");
+            Package(share, acc, "passed", attempt: 4);
+        }
+        await run;
+        Assert.Multiple(() =>
+        {
+            Assert.That(Log(dir).Contains("PROBE PACKAGE REFUSED"), Is.EqualTo(!taken));
+            Assert.That(Log(dir), Does.Contain("PROBE PACKAGE taken from WORKER"));
+            Assert.That(under.Select(u => u!["pxreprise"]!.GetValue<string>()), Is.EqualTo(new[] { "0.0.0+before", Self }), "this driver's release counts from its start");
+        });
+    }
+
+    // G228: PXD017505 passed, was downloaded whole while STOP drained, and was probed again by the next driver.
+    [TestCase("", false)]
+    [TestCase("retry", true)]
+    [TestCase("the question says something else", true)]
+    [TestCase("the profile is no longer named", true)]
+    [TestCase("no probe files", true)]
+    public async Task APassedProbeIsNotRepeatedByTheNextDriver(string changed, bool probedAgain)
+    {
+        const string acc = "PXD000521";
+        var (runner, dir, share) = Controller();  // the worker is quiet, so this machine probes
+        int probes = 0;
+        runner.ProbeForTest = (e, ct) =>
+        {
+            probes++;
+            Directory.CreateDirectory(Path.Combine(dir, "runs", acc, "02b_qc_probe"));
+            return Task.FromResult<Profile?>(Profiles["label-free-dda@1"]);
+        };
+        var searched = new List<string>();
+        string stop = Path.Combine(dir, "state", "STOP");
+        bool first = true;
+        runner.FetchWholeForTest = (e, p, ct) => { if (first) File.WriteAllText(stop, "hold"); first = false; runner.Record(e.Accession, ("status", "fetched")); return Task.FromResult(true); };
+        runner.SearchForTest = (e, p, ct) => { searched.Add(p.Key); runner.Record(e.Accession, ("status", "searched")); return Task.CompletedTask; };
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        await runner.RunAsync(new[] { new QueueEntry(acc, "t", "human") }, cts.Token);
+        Assert.That((probes, searched.Count, runner.State()["datasets"]![acc]!["status"]!.GetValue<string>()), Is.EqualTo((1, 0, "fetched")), "downloaded, and left to the next driver");
+        File.Delete(stop);
+
+        var kept = runner.State()["datasets"]![acc]![BatchRunner.ProbePassedKey]!.DeepClone().AsObject();
+        if (changed == "retry") BatchRunner.Requeue(Path.Combine(dir, "state"), Path.Combine(dir, "runs"), acc, "a person asked", null);
+        if (changed == "the question says something else") kept["question_stamp"] = "said something else";
+        if (changed == "the profile is no longer named") kept["profile"] = "label-free-dda@0";
+        if (changed == "no probe files") Directory.Delete(Path.Combine(dir, "runs", acc, "02b_qc_probe"));
+        if (changed != "retry") runner.Record(acc, (BatchRunner.ProbePassedKey, kept));
+        await runner.RunAsync(new[] { new QueueEntry(acc, "t", "human") }, cts.Token);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(probes, Is.EqualTo(probedAgain ? 2 : 1));
+            Assert.That(searched, Is.EqualTo(new[] { "label-free-dda@1" }));
+            Assert.That(Log(dir).Contains("not probed again"), Is.EqualTo(!probedAgain));
+        });
+    }
+
     [Test]
     public async Task ADamagedPackageIsSetAsideAndTheDepositAssignedAgain()
     {
@@ -480,7 +566,7 @@ public class WorkerTests
 
         Assert.That(Directory.EnumerateDirectories(share.Deposits, "PXD000505.rejected-*").Count(), Is.EqualTo(1));
         Assert.That(runner.State()["datasets"]!["PXD000505"]!["worker_attempt"]!.GetValue<int>(), Is.EqualTo(2));
-        Assert.That(Log(dir), Does.Contain("assigned again (attempt 2 of 3)"));
+        Assert.That(Log(dir), Does.Contain("assigned again (attempt 2; refused 1 of 3 times)"));
     }
 
     // v0.4.27 (the user: "it would only run probes", then "do what works best"): not only fresh deposits. On 2026-10-19 the

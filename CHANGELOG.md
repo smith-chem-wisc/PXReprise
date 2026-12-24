@@ -15,6 +15,14 @@ A new version of the engine never changes a finished result. Methods live in ver
 
 ## Unreleased
 
+- **A new release no longer throws away the probe worker's finished probes.** The controller refused every probe made by the release before its own, and
+  the worker downloaded and searched the same files again. It now takes a probe made by any release, and under any copy of the question, that it ran
+  while the deposit was assigned, as long as the question still says the same of that deposit. The screens of the new release are asked again, as for
+  any pass. Three refusals, not three assignments, bring a deposit back to be probed here.
+- **A restart no longer repeats a passed probe.** The pass was kept only in the deposit's status, which the download overwrote. It is now kept beside it,
+  and holds until a person asks for the deposit again, or the question changes what it says of the deposit or no longer names the profile.
+- **Adopting both:** a swap only. A probe assigned before the swap has no record of the release it was assigned under, so take in the worker's finished
+  probes first.
 - **A question can say which group a comparison puts on top.** `[group_orders.PXD012345]` with `numerator_first = ["old", "young"]` compares each
   group over every group after it: oldest first, and a control last. Until now the direction was the alphabet's, so `young` stood over `old` and `aged`
   under `young`: of the 2,052 comparisons in aging's catalog, 1,359 change direction. Nothing published is wrong, since every row names its two sides.
