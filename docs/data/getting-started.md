@@ -189,12 +189,13 @@ catalog  …/example-instance/catalog.duckdb
   note     kegg.reactome_release (Reactome release served): 0 of 1; no artefact, so no Reactome is served
   note     kegg.reactome_membership coverage (target databases with an artefact): 0 of 1; none served without a release; no artefact for 89fb8c7a1140 (PXD999999)
   note     kegg.reactome_membership served (bundles served Reactome): 0 of 1; not served: PXD999999 (98380314d8cfde9c): no kegg.reactome_release artefact
+  note     datarepo.protein_names coverage (target databases with an artefact): 0 of 1; no protein names for 89fb8c7a1140 (PXD999999)
   note     logs.register_orthology (snapshots registered): 0 of 1; no snapshot registered
   note     ptmqtl.site_pairs coverage (bundles with an artefact): 0 of 1; no artefact for PXD999999
   note     differential.register coverage (bundles with a registered stage): 0 of 1; no stage registered for PXD999999
   tables   assays 2, datasets 1, definitions 14, findings 7, gene_resolutions 0, …
-  indexes  25
-  checks   74 run, all passed
+  indexes  26
+  checks   75 run, all passed
   timing   tables 0.4 s, derived: sample names 0.0 s, …
 site     site
   catalog  d9088285e64810fa

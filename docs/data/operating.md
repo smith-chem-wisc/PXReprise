@@ -392,6 +392,14 @@ PXD002467	08b24c74dfcc8ec3	age_run_order	pass	old v young	liver	24	1.01	2	QuantP
     datarepo run kegg.reactome_membership PXD011740 PXD034564 --store store
     datarepo run go.resolve_members PXD011740 PXD034564 --store store
     ```
+  - `datarepo.protein_names <PXD...>` (from catalog format 22): no `--input`. Every name each TARGET database file the datasets searched gives its
+    entries, so that `datarepo_search` finds a protein by name: one artefact per file, shared by every dataset that searched it. Contaminant panels are not
+    read. A file already read is skipped, so run it over every dataset after each publish. aging's 55 databases (14 GB) hold 2.2 million names, which the
+    catalog keeps as 296,232 rows (8 MB).
+
+    ```bash
+    datarepo run datarepo.protein_names PXD011740 PXD034564 --store store
+    ```
   - `logs.register_orthology --input snapshot_tar=<compara-N.tar> --input snapshot_manifest=<compara-N.manifest.json>`:
     takes no accession. It checks one of logs' released orthology snapshots against logs' file contract and
     registers it. The artefact copies no rows: the snapshot is kept whole in

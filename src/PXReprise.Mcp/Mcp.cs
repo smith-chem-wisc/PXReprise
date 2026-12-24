@@ -49,7 +49,7 @@ public static class Mcp
             $"{ToolPrefix}search",
             "search",
             "Find the ids behind a name",
-            "Look up a dataset accession, UniProt accession, gene symbol, peptide sequence, "
+            "Look up a dataset accession, UniProt accession, gene symbol, protein name, peptide sequence, "
             + "modification, tissue, cell type, raw file, definition, gene ontology (GO) term or Reactome pathway and get back the ids needed "
             + "to query it. Returns the hits AND the list of sources searched with the rows each "
             + "one holds, so that 'no hits' can be told apart from 'that table is empty in this "

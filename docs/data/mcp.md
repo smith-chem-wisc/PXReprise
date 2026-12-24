@@ -125,7 +125,7 @@ reads therefore cannot fall out of step with the column it describes.
 
 ### `datarepo_search(query, kind=None, limit=25)`
 
-Finds the **ids** behind a name: a dataset accession, a UniProt accession, a gene symbol, a peptide
+Finds the **ids** behind a name: a dataset accession, a UniProt accession, a gene symbol, a protein name, a peptide
 sequence, a modification, a tissue, a cell type, a raw file, a definition, a GO term, a Reactome pathway. `kind` restricts it;
 omitted, every kind is searched, so a query never has to be classified before it can be answered.
 
@@ -148,6 +148,12 @@ Decoys are **marked, not hidden**. `protein_index` is built from the search's pr
 
 A **GO term** (`go_term`) or a **Reactome pathway** (`pathway`) is found by its name or id. Reactome numbers a pathway once per species, so a pathway is
 one hit, with its ids in the species whose proteins this catalog annotates. Use the id of your dataset's species.
+
+A **protein** is found by its accession, its gene symbol or any name its searched database gives it: full, short and alternative names, gene synonyms, and the names
+of peptides cut from it. `tau` finds MAPT and `p62` finds SQSTM1. Each hit gives the protein's full name (`protein_name`) and the name that matched (`matched_name`).
+A whole name comes first, then names that hold every word of the query, then words that start with them; the middle of a word never matches. Names are not unique,
+so several proteins can share one. This needs `datarepo.protein_names` ([operating.md](operating.md#4-optional-engines-and-study-results)); without it the
+answer says that names were never searched.
 
 ### `datarepo_sql(query, max_rows=None)`
 

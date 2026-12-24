@@ -533,6 +533,7 @@ public class McpTests
             {
                 Assert.That(tool.ProtocolTool.Title, Is.EqualTo((string)expected!["title"]!));
                 Assert.That(tool.Description, Is.EqualTo(SinceStep2((string)expected["description"]!)
+                    .Replace("gene symbol, peptide sequence", "gene symbol, protein name, peptide sequence", StringComparison.Ordinal)
                     .Replace("raw file or definition and get back", "raw file, definition, gene ontology (GO) term or Reactome pathway and get back", StringComparison.Ordinal)));
                 // Two kinds of search came after the Python: REQ-DATAREPO-12.
                 if (tool.Name == "datarepo_search")

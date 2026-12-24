@@ -254,6 +254,7 @@ protein", which is the question the repository exists for.
 | `reactome_pathway_sizes` | 1/database set/pathway | how many proteins (UniProt entries) the searched databases list in the pathway or below it, 0 included, for each species the set covers (catalog format 22; `kegg:DEF-REACTOME-PATHWAY-SIZE v1`) |
 | `reactome_dataset_pathways` | 1/search/pathway | of those, how many the search identified at 1% (`n_identified`), and how many only in groups shared with another protein (`n_identified_shared`); a pathway with none is a row with 0 (`kegg:DEF-REACTOME-PATHWAY-IDENTIFIED v1`) |
 | `reactome_pathway_size_range` (view) | 1/pathway | the smallest and largest size over this catalog's database sets, and the human equivalent's |
+| `protein_names` | 1/entry/name/kind | every name the searched databases give a protein (`name_kind`), merged over the databases (`n_databases`); `is_main` marks its one full name (catalog format 22; `datarepo.protein_names`) |
 
 The five orthology tables are copied from the snapshot `datarepo run logs.register_orthology` registered
 ([operating.md](operating.md#4-optional-engines-and-study-results)), through the snapshot's own `views.sql`, in

@@ -24,6 +24,10 @@ A new version of the engine never changes a finished result. Methods live in ver
   searched species, 0 included, so "not measured" is not read as "no change". Proteins seen only in shared groups have their own count. `reactome_pathway_sizes` and
   `reactome_pathway_size_range` give the size by database set and by pathway. The definitions are kegg's.
   **Adopting:** a swap and a catalog rebuild, the same one as above. A TMT or iTRAQ dataset has rows once `go.resolve_members` has run on it.
+- **A protein is found by its name** (catalog format 22). `datarepo_search` matches every name the searched databases give: `tau` finds MAPT, `p62` finds SQSTM1. A new
+  engine, `datarepo.protein_names`, reads them once per database file, and `protein_names` serves them, one row marked as each protein's full name.
+  **Adopting:** a swap, one run of `datarepo run datarepo.protein_names` over the served datasets, and a catalog rebuild, the same one as above. Until it has run, a
+  search says that names were never read.
 
 ## 1.5.0 (2026-12-24)
 
