@@ -12,6 +12,8 @@ Cut on 2026-11-28 from aging's real `differential` stage folders, read only, by 
 - `golden-1632/DifferentialResults.tsv` is mzLib's own test output, not a deposit's: the header and the first nine rows of
   `mzLib/Test/Quantification/Differential/GoldenFiles/DifferentialResults.golden.tsv` in mzLib #1632, at `b9e4335` (taken 2026-12-08,
   before it merged). Its one slope, over age, has the three covariate columns.
+- `golden-1711/DifferentialResults.tsv` is the same file's header and first nine rows in mzLib #1711, at `57f0312` (taken 2026-12-24, before it
+  merged). It adds the two counts of individuals, and nothing else differs.
 - `one_condition/provenance.json` is PXD003111's stage record (TMT, `analysed: false`, finding `one_condition`), whole.
 
 Two changes bind the fixture to the test's bundle, the fixture deposit PXD999999, as a real stage is bound to its search:

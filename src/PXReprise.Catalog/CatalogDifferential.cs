@@ -48,10 +48,10 @@ public static partial class CatalogBuilder
     private static ColumnSpec Flag(string name, bool nullable = true) => new(name, ColumnType.Boolean, IsList: false, Nullable: nullable);
 
     /// <summary><c>DifferentialResults.tsv</c>'s columns as mzLib writes them (machine header), in its order, with the type each is
-    /// stored as. A file with any other header is refused, but for one without <see cref="DifferentialCovariateColumns"/>: a new column
+    /// stored as. A file with any other header is refused, but for one without a set of <see cref="DifferentialLaterColumns"/>: a new column
     /// is a decision, not a guess.</summary>
-    /// <remarks>Types are mzLib's <c>Quantification.Differential.DifferentialResult</c> properties (mzLib 1.0.601, and mzLib #1632 for
-    /// the covariate's three). Every column is nullable: a blank cell is NULL, never 0 or the empty string.</remarks>
+    /// <remarks>Types are mzLib's <c>Quantification.Differential.DifferentialResult</c> properties (mzLib 1.0.601, mzLib #1632 for
+    /// the covariate's three, and mzLib #1711 for the two counts of individuals). Every column is nullable: a blank cell is NULL, never 0 or the empty string.</remarks>
     public static readonly IReadOnlyList<ColumnSpec> DifferentialResultColumns =
     [
         Text("definition_id"), Text("analysis_id"), Text("quant_style"), Text("reporter_acquisition"), Text("stratum"), Text("grain"),
@@ -62,6 +62,7 @@ public static partial class CatalogBuilder
         Real("statistic"), Real("df"), Text("df_method"), Real("p_value"), Real("p_adjusted"), Text("adjustment_method"),
         Long("family_size"), Real("pep"), Real("bayesian_fdr"), Real("bayes_factor"), Real("null_width"),
         Long("n_samples_numerator"), Long("n_samples_denominator"), Long("n_samples_with_value"), Long("n_samples_total"),
+        Long("n_individuals_numerator"), Long("n_individuals_denominator"),
         Long("n_covariate_values"), Real("covariate_min"), Real("covariate_max"),
         Long("n_peptides"), Long("n_observations"), Long("n_mbr_values"), Text("status"), Text("status_detail"), Text("method"),
         Text("model_used"), Flag("robust"), Flag("robust_fell_back"), Text("normalization"), Text("covariates_fitted"),
@@ -72,6 +73,14 @@ public static partial class CatalogBuilder
     /// before write none of them, and its files are read with NULL in all three.</summary>
     public static readonly IReadOnlySet<string> DifferentialCovariateColumns =
         new HashSet<string>(StringComparer.Ordinal) { "n_covariate_values", "covariate_min", "covariate_max" };
+
+    /// <summary>The columns that count individuals beside samples (mzLib #1711; <c>DEF-DIFF-COLUMNS</c>, v3.57). An mzLib before it writes
+    /// neither, and its files are read with NULL in both.</summary>
+    public static readonly IReadOnlySet<string> DifferentialIndividualColumns =
+        new HashSet<string>(StringComparer.Ordinal) { "n_individuals_numerator", "n_individuals_denominator" };
+
+    /// <summary>The sets of columns that a later mzLib added. A results file has all of a set, or none of it.</summary>
+    public static readonly IReadOnlyList<IReadOnlySet<string>> DifferentialLaterColumns = [DifferentialCovariateColumns, DifferentialIndividualColumns];
 
     /// <summary><c>DifferentialDecisions.tsv</c>'s columns, all text, in mzLib's order.</summary>
     public static readonly IReadOnlyList<ColumnSpec> DifferentialDecisionColumns =
@@ -133,6 +142,9 @@ public static partial class CatalogBuilder
         }
         const string CovariateNull = "NULL for a two-level contrast. NULL on a slope too when mzLib 1.0.601 or earlier computed it, which did not "
             + "write it (`differential_stages.mzlib`).";
+        const string IndividualNull = "Never more than the samples of that side. 0: nobody there has a value. NULL: not known, because the samples name no "
+            + "individuals or the mzLib that computed the row did not count them (`differential_stages.mzlib`), or the row is a slope. NULL never means "
+            + "\"as many as samples\".";
         const string Layer = " The differential tables are in every catalog: EMPTY means no stage is registered for a served bundle "
             + "(the `catalog_checks` row of kind `engine-coverage` names the datasets without one), never that nothing differs.";
         return table switch
@@ -250,10 +262,12 @@ public static partial class CatalogBuilder
                     ["bayesian_fdr"] = "A Bayesian FDR, when the method gives one.",
                     ["bayes_factor"] = "A Bayes factor, when the method gives one.",
                     ["null_width"] = "The width of the null region a Bayesian method used, when it used one.",
-                    ["n_samples_numerator"] = "Numerator samples with a value.",
-                    ["n_samples_denominator"] = "Denominator samples with a value.",
+                    ["n_samples_numerator"] = "Numerator samples with a value. An individual sampled several times counts several times: `n_individuals_numerator` counts individuals.",
+                    ["n_samples_denominator"] = "Denominator samples with a value. An individual sampled several times counts several times: `n_individuals_denominator` counts individuals.",
                     ["n_samples_with_value"] = "Samples with a value, both sides.",
                     ["n_samples_total"] = "Samples in the analysis.",
+                    ["n_individuals_numerator"] = "Distinct individuals (animals, donors) on the numerator side with a value for the feature. " + IndividualNull,
+                    ["n_individuals_denominator"] = "The same for the denominator side. An individual on both sides counts once on each. " + IndividualNull,
                     ["n_covariate_values"] = "For a slope, how many distinct values its covariate takes over the samples "
                         + "`n_samples_with_value` counts; 0 when none has a value. " + CovariateNull,
                     ["covariate_min"] = "For a slope, the smallest of those values, in the covariate's own unit (years for an age), not the "

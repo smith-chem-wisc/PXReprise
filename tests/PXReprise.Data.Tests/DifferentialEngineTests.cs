@@ -338,11 +338,55 @@ public class DifferentialEngineTests
     public void MzLibsOwnFileWithTheCovariateColumnsReads()
     {
         var rows = DifferentialEngine.ReadTsv(Path.Combine(FixtureDir, "golden-1632", DifferentialEngine.ResultsFile), CatalogBuilder.DifferentialResultColumns, "golden",
-            CatalogBuilder.DifferentialCovariateColumns);
+            CatalogBuilder.DifferentialLaterColumns);
         Assert.That(rows, Has.Count.EqualTo(9));
         Assert.That(rows.Select(r => r["covariate"]).OfType<string>(), Is.EqualTo(new[] { "age" }), "one slope, and eight contrasts of two levels");
         foreach (var row in rows)
             Assert.That(CovariateColumns.Select(c => row[c]), Is.EqualTo(row["covariate"] is null ? new object?[] { null, null, null } : [9L, 25.0, 75.5]));
+    }
+
+    private static readonly string[] IndividualColumns = ["n_individuals_numerator", "n_individuals_denominator"];
+
+    /// <summary>mzLib's own file, its golden of #1711: a count, a side where nobody has a value (0), and a slope (blank). The golden of
+    /// #1632 is the same rows from before, and has no count at all.</summary>
+    [Test]
+    public void MzLibsOwnFileWithTheCountsOfIndividualsReads()
+    {
+        List<IReadOnlyDictionary<string, object?>> Golden(string folder) => DifferentialEngine.ReadTsv(
+            Path.Combine(FixtureDir, folder, DifferentialEngine.ResultsFile), CatalogBuilder.DifferentialResultColumns, folder, CatalogBuilder.DifferentialLaterColumns);
+        var (rows, before) = (Golden("golden-1711"), Golden("golden-1632"));
+        Assert.That(rows.Select(r => (r[IndividualColumns[0]], r[IndividualColumns[1]])).Distinct(),
+            Is.EquivalentTo(new (object?, object?)[] { (4L, 5L), (0L, 5L), (null, null) }));
+        Assert.That(rows.Where(r => r[IndividualColumns[0]] is null).Select(r => r["covariate"]), Is.EqualTo(new[] { "age" }));
+        Assert.That(before.SelectMany(r => IndividualColumns.Select(c => r[c])), Is.All.Null);
+        foreach (var (now, then) in rows.Zip(before))
+            Assert.That(now.Where(c => !IndividualColumns.Contains(c.Key)), Is.EquivalentTo(then.Where(c => !IndividualColumns.Contains(c.Key))));
+    }
+
+    /// <summary>A stage whose file counts individuals is registered and served, blank as NULL; a file with one of the two is refused.</summary>
+    [Test]
+    public void CountsOfIndividualsAreServedWhereTheFileHasThem()
+    {
+        void Count(string stage, params string[] columns)
+        {
+            var rows = Cells(Results(stage));
+            var at = Array.IndexOf(rows[0], "n_samples_total") + 1;
+            File.WriteAllLines(Results(stage), rows.Select((row, i) =>
+            {
+                var cells = row.ToList();
+                cells.InsertRange(at, i == 0 ? columns : columns.Select((_, c) => i == 1 ? "" : c == 0 ? "0" : "4"));
+                return string.Join('\t', cells);
+            }));
+        }
+        var bundle = Ingest();
+        foreach (var (one, other) in new[] { (0, 1), (1, 0) })
+            Assert.That(() => Register(bundle, Stage(bundle, edit: s => Count(s, IndividualColumns[one]))),
+                Throws.TypeOf<RunnerException>().With.Message.Contains($"the header is not mzLib's; missing {IndividualColumns[other]}."));
+
+        Register(bundle, Stage(bundle, edit: s => Count(s, IndividualColumns)));
+        Assert.That(Rows(Build(Path.Combine(_root, "individuals.duckdb")).Path,
+            "SELECT n_individuals_numerator, n_individuals_denominator, count(n_covariate_values), count(*) FROM differential_results GROUP BY ALL ORDER BY 1 NULLS LAST"),
+            Is.EqualTo(new[] { "0|4|0|11", "NULL|NULL|0|1" }));
     }
 
     /// <summary>A file of mzLib 1.0.601, without the covariate's columns, and one with them are both registered, and one catalog serves
@@ -379,15 +423,15 @@ public class DifferentialEngineTests
         var bundle = Ingest();
         var artefact = Register(bundle, Stage(bundle)).Written.Single();
         var path = artefact.TablePath("differential_results")!;
-        var earlier = CatalogBuilder.DifferentialResultColumns.Where(c => !CovariateColumns.Contains(c.Name)).ToList();
+        var earlier = CatalogBuilder.DifferentialResultColumns.Where(c => !CovariateColumns.Concat(IndividualColumns).Contains(c.Name)).ToList();
         var rows = ArrowTables.ReadParquet(path).Rows.Select(r => earlier.ToDictionary(c => c.Name, c => r[c.Name])).ToList();
         ArrowTables.WriteParquet(ArrowTables.FromRows("differential_results", earlier, rows), path);
 
         foreach (var name in new[] { "earlier.duckdb", "folder" })
         {
             var catalog = Build(Path.Combine(_root, name)).Path;
-            Assert.That(Rows(catalog, "SELECT count(*), count(n_covariate_values), count(covariate_min), count(covariate_max) FROM differential_results").Single(),
-                Is.EqualTo("12|0|0|0"), name);
+            Assert.That(Rows(catalog, "SELECT count(*), count(n_covariate_values), count(covariate_min), count(covariate_max), count(n_individuals_numerator), "
+                + "count(n_individuals_denominator) FROM differential_results").Single(), Is.EqualTo("12|0|0|0|0|0"), name);
             Assert.That(Rows(catalog, "SELECT column_name FROM information_schema.columns WHERE table_name = 'differential_results' ORDER BY ordinal_position"),
                 Is.EqualTo((string[])["dataset_id", "bundle_id", .. CatalogBuilder.DifferentialResultColumns.Select(c => c.Name), "artefact_id"]), name);
         }
