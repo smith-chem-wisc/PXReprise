@@ -181,14 +181,14 @@ public class CatalogAnnotationTests
 
         Assert.Multiple(() =>
         {
-            Assert.That(Restricted("SELECT count(*) FROM ptm_stoichiometry"), Is.EqualTo(new[] { age, occupancy }));
-            Assert.That(Restricted("SELECT median(value) FROM quant_values"), Is.EqualTo(new[] { age }), "occupancy is not read from a quantity");
-            Assert.That(Restricted("WITH q AS (SELECT * FROM quant_values) SELECT count(*) FROM q"), Is.EqualTo(new[] { age }), "whatever the query calls it");
-            Assert.That(Restricted("SELECT count(*) FROM peptidoforms_1pct"), Is.Empty, "an identification is neither");
+            Assert.That(Restricted("SELECT dataset_id, count(*) FROM ptm_stoichiometry GROUP BY 1"), Is.EqualTo(new[] { age, occupancy }), "worst first");
+            Assert.That(Restricted("SELECT median(value) FROM quant_values WHERE dataset_id = 'PXD999999'"), Is.EqualTo(new[] { age }), "occupancy is not read from a quantity");
+            Assert.That(Restricted("WITH q AS (SELECT * FROM quant_values) SELECT DISTINCT dataset_id FROM q"), Is.EqualTo(new[] { age }), "whatever the query calls it");
+            Assert.That(Restricted("SELECT DISTINCT dataset_id FROM peptidoforms_1pct"), Is.Empty, "an identification is neither");
             Assert.That(Restricted("SELECT 1"), Is.Empty);
         });
 
-        var answer = server.Sql("SELECT count(*) FROM quant_values");
+        var answer = server.Sql("SELECT count(*) FROM quant_values WHERE dataset_id = 'PXD999999'");
         var runs = ((List<Dictionary<string, object?>>)answer["excluded_runs"]!).Single();
         Assert.Multiple(() =>
         {
@@ -196,9 +196,45 @@ public class CatalogAnnotationTests
             Assert.That((runs["dataset_id"], runs["reason"]), Is.EqualTo(((object?)"PXD999999", (object?)"a failed injection")));
             Assert.That(((System.Collections.IEnumerable)runs["runs"]!).Cast<object>(), Is.EqualTo(new[] { Run1, Run2 }));
             Assert.That((string)answer["excluded_runs_mean"]!, Does.Contain("were NOT left out"));
-            Assert.That(server.Sql("SELECT count(*) FROM peptidoforms").ContainsKey("excluded_runs"), Is.False);
+            Assert.That(server.Sql("SELECT DISTINCT dataset_id FROM peptidoforms").ContainsKey("excluded_runs"), Is.False);
             Assert.That(System.Text.Json.JsonSerializer.Serialize(answer["restricted_datasets"]), Does.Contain("\"datasets\":[\"PXD999999\"]"), "a list, as an agent reads it");
+            Assert.That(answer.Keys.Where(k => k.StartsWith("other_", StringComparison.Ordinal)), Is.Empty, "every ruled dataset is named");
         });
+
+        // It names no dataset, and an average does not say what went into it: the reasons are left out, the fact never is.
+        var pooled = server.Sql("SELECT median(value) FROM quant_values");
+        Assert.Multiple(() =>
+        {
+            Assert.That(pooled.Keys, Does.Not.Contain("restricted_datasets").And.Not.Contain("excluded_runs"));
+            Assert.That((string)pooled["other_restricted_datasets"]!, Does.StartWith("1 dataset(s) that this answer does not name").And.Contain("FROM dataset_restrictions WHERE \"use\" IN ("));
+            Assert.That((string)pooled["other_excluded_runs"]!, Does.StartWith("1 dataset(s) that this answer does not name").And.Contain("FROM run_exclusions"));
+        });
+        foreach (var said in new[] { "other_restricted_datasets", "other_excluded_runs" })
+        {
+            var text = (string)pooled[said]!;
+            Assert.That(server.Sql(text[text.IndexOf("SELECT ", StringComparison.Ordinal)..])["row_count"], Is.GreaterThan(0L), "the statement it gives runs");
+        }
+    }
+
+    private static readonly string[] Corpus = ["PXD1", "PXD10", "PXD2-heart", "PXD2-liver"];
+
+    /// <summary>What names a dataset: the statement or a returned value, by the dataset's id, an id made from it, or a split deposit's accession.</summary>
+    [TestCase("SELECT avg(x) FROM t", "")]
+    [TestCase("SELECT avg(x) FROM t WHERE dataset_id = 'PXD1'", "PXD1")]
+    [TestCase("SELECT avg(x) FROM t WHERE dataset_id = 'pxd2-heart'", "PXD2-heart")]
+    [TestCase("SELECT avg(x) FROM t WHERE dataset_id LIKE 'PXD2%'", "PXD2-heart PXD2-liver")]
+    [TestCase("SELECT 1", "PXD10", "PXD10")]
+    [TestCase("SELECT 1", "PXD10", "PXD10:run_1")]
+    [TestCase("SELECT 1", "PXD2-heart PXD2-liver", "PXD2")]
+    [TestCase("SELECT 1", "", "see PXD1", null, 3L)]
+    public void ADatasetIsNamedByTheStatementOrAValue(string query, string expected, params object?[] cells) =>
+        Assert.That(string.Join(" ", CatalogServer.NamedDatasets(query, [cells], Corpus).Order(StringComparer.Ordinal)), Is.EqualTo(expected));
+
+    [Test]
+    public void ADatasetIsNamedInsideAListOrAStruct()
+    {
+        object?[] row = [new List<string> { "PXD1" }, new Dictionary<string, object?> { ["d"] = new object?[] { "PXD10" } }];
+        Assert.That(CatalogServer.NamedDatasets("SELECT 1", [row], Corpus), Is.EquivalentTo(new[] { "PXD1", "PXD10" }));
     }
 
     /// <summary>The reasons are in every answer, so a use with many gives its datasets and where to read them.</summary>
@@ -223,8 +259,8 @@ public class CatalogAnnotationTests
         EditManifest(FlagsLine, FlagsLine + "    restrictions:\n      any_analysis: \"searched with the wrong enzyme\"\n");
         using var server = new CatalogServer(Build("unfit.duckdb").Path);
         foreach (var table in new[] { "quant_values", "peptidoforms_1pct", "protein_groups", "ptm_sites_by_chemistry", "protein_index" })
-            Assert.That(server.Sql($"SELECT count(*) FROM {table}").ContainsKey("restricted_datasets"), table);
-        Assert.That(server.Sql("SELECT count(*) FROM runs").ContainsKey("restricted_datasets"), Is.False, "what was acquired is not an analysis");
+            Assert.That(server.Sql($"SELECT count(*), 'PXD999999' FROM {table}").ContainsKey("restricted_datasets"), table);
+        Assert.That(server.Sql("SELECT DISTINCT dataset_id FROM runs").ContainsKey("restricted_datasets"), Is.False, "what was acquired is not an analysis");
     }
 
     [Test]
