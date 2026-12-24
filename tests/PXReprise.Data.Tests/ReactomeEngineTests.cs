@@ -365,10 +365,12 @@ public class ReactomeEngineTests
                         "kegg_gene_links|0|engine:kegg.reactome_membership",
                         "protein_reactome|0|derived",
                         "reactome_ancestors|0|engine:kegg.reactome_release",
+                        "reactome_dataset_pathways|0|derived",
                         "reactome_group_pathways|0|derived",
                         "reactome_group_status|0|derived",
                         "reactome_hierarchy|0|engine:kegg.reactome_release",
                         "reactome_membership|0|engine:kegg.reactome_membership",
+                        "reactome_pathway_sizes|0|derived",
                         "reactome_pathways|0|engine:kegg.reactome_release",
                         "reactome_species|0|engine:kegg.reactome_membership",
                     }), output);
@@ -385,6 +387,32 @@ public class ReactomeEngineTests
                 Assert.That(built.Checks.Where(c => c.Name.StartsWith("kegg.", StringComparison.Ordinal)).All(c => c.Ok));
             });
         }
+    }
+
+    /// <summary>REQ-DATAREPO-12: each pathway's proteins, and how many of them the search identified, an unseen pathway included.</summary>
+    [Test]
+    public void APathwaySaysHowManyProteinsItHasAndHowManyWereIdentified()
+    {
+        RunAll(IngestWithReactome());
+        var built = Build(Path.Combine(_root, "catalog.duckdb"));
+        Assert.That(built.FailedChecks, Is.Empty);
+        Assert.Multiple(() =>
+        {
+            // P05141 is alone in its group; P68363 shares one with Q71U36, so the search cannot say which was there. Metabolism holds
+            // P04406, O75390 and P68363, each through a pathway under it.
+            Assert.That(Rows(built.Path, "SELECT pathway_id, n_entries, n_identified, n_identified_shared FROM reactome_dataset_pathways "
+                + "WHERE pathway_id IN ('R-HSA-1430728', 'R-HSA-77289', 'R-HSA-1643685', 'R-HSA-354192') ORDER BY 1"),
+                Is.EqualTo(new[] { "R-HSA-1430728|3|0|1", "R-HSA-1643685|1|1|0", "R-HSA-354192|1|0|1", "R-HSA-77289|2|0|1" }));
+            Assert.That(Rows(built.Path, "SELECT count(*) FROM reactome_dataset_pathways"),
+                Is.EqualTo(Rows(built.Path, "SELECT count(*) FROM reactome_pathways WHERE pathway_id LIKE 'R-HSA-%'")), "every pathway of the species, seen or not");
+            Assert.That(Rows(built.Path, "SELECT DISTINCT split_part(pathway_id, '-', 2) FROM reactome_pathway_sizes"), Is.EqualTo(new[] { "HSA" }), "a species not searched is not known, never 0");
+            Assert.That(Rows(built.Path, "SELECT n_entries_min, n_entries_max, n_database_sets, human_n_entries_max FROM reactome_pathway_size_range WHERE pathway_id = 'R-HSA-77289'"),
+                Is.EqualTo(new[] { "2|2|1|2" }));
+            Assert.That(Rows(built.Path, "SELECT DISTINCT definition_id FROM reactome_dataset_pathways UNION SELECT DISTINCT definition_id FROM reactome_pathway_sizes ORDER BY 1"),
+                Is.EqualTo(new[] { "kegg:DEF-REACTOME-PATHWAY-IDENTIFIED v1", "kegg:DEF-REACTOME-PATHWAY-SIZE v1" }));
+            Assert.That(CatalogBuilder.DerivedDocs[CatalogBuilder.ReactomePathwaySizeRangeView].Columns.Keys,
+                Is.EquivalentTo(Rows(built.Path, "SELECT column_name FROM information_schema.columns WHERE table_name = 'reactome_pathway_size_range'")));
+        });
     }
 
     /// <summary>REQ-DATAREPO-12: a pathway is found by its name or by any species' id, once, with the ids of the species annotated here.</summary>

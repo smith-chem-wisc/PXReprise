@@ -84,11 +84,12 @@ public static partial class CatalogBuilder
     public const string ReactomeUnknownOrganism = "unknown";
 
     /// <summary>The Reactome tables every catalog of the current rules holds, in the order they are built: six copied
-    /// from kegg's artefacts and three derived.</summary>
+    /// from kegg's artefacts and five derived.</summary>
     public static readonly IReadOnlyList<string> ReactomeTables =
     [
         ReactomePathwaysTable, ReactomeHierarchyTable, ReactomeAncestorsTable, ReactomeMembershipTable, ReactomeSpeciesTable,
-        KeggGeneLinksTable, ProteinReactomeTable, ReactomeGroupStatusTable, ReactomeGroupPathwaysTable,
+        KeggGeneLinksTable, ProteinReactomeTable, ReactomeGroupStatusTable, ReactomeGroupPathwaysTable, ReactomePathwaySizesTable,
+        ReactomeDatasetPathwaysTable,
     ];
 
     /// <summary>The kind <c>catalog_tables</c> gives a Reactome table: the engine's for an artefact's own rows,
@@ -150,6 +151,15 @@ public static partial class CatalogBuilder
                 ("dataset_id", "VARCHAR"), ("bundle_id", "VARCHAR"), ("protein_group_id", "VARCHAR"), ("pathway_id", "VARCHAR"),
                 ("members", "BIGINT"), ("members_in_pathway", "BIGINT"), ("carriers", "VARCHAR[]"), ("release_status", "VARCHAR"),
                 ("reactome_release", "VARCHAR"), ("source_id", "VARCHAR"),
+            ],
+            [ReactomePathwaySizesTable] =
+            [
+                ("annotation_db_sha256", "VARCHAR"), ("pathway_id", "VARCHAR"), ("n_entries", "BIGINT"), ("definition_id", "VARCHAR"), ("reactome_release", "VARCHAR"),
+            ],
+            [ReactomeDatasetPathwaysTable] =
+            [
+                ("dataset_id", "VARCHAR"), ("bundle_id", "VARCHAR"), ("pathway_id", "VARCHAR"), ("n_entries", "BIGINT"), ("n_identified", "BIGINT"),
+                ("n_identified_shared", "BIGINT"), ("annotation_db_sha256", "VARCHAR"), ("definition_id", "VARCHAR"), ("reactome_release", "VARCHAR"), ("source_id", "VARCHAR"),
             ],
         };
 
@@ -603,6 +613,7 @@ public static partial class CatalogBuilder
                 LoadReactomeMembership(con, ArtefactTable(a, ReactomeMembershipTable), ArtefactTable(a, KeggGeneLinksTable),
                     ArtefactTable(a, ReactomeSpeciesTable), file, a.ArtefactId);
             foreach (var (_, search, _) in plan.Served) DeriveReactome(con, search, GoGroupsOf(search.BundleId));
+            BuildReactomeCounts(con, plan.Served.Select(s => s.Search).ToList());
         }
         catch (DuckDBException e)
         {
@@ -763,6 +774,7 @@ public static partial class CatalogBuilder
             $"SELECT count(*), min(k) FROM (SELECT min(protein_group_id) AS k FROM {ReactomeGroupStatusTable} GROUP BY bundle_id, protein_group_id HAVING count(*) > 1)");
         checks.Add(new CatalogCheck($"{ReactomeGroupStatusTable} (bundle_id, protein_group_id)", "engine-unique", duplicates == 0, duplicates, 0,
             duplicates == 0 ? null : $"e.g. {PyStr(example)}"));
+        checks.AddRange(CheckReactomeCounts(con));
         return checks;
     }
 }

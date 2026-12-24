@@ -251,6 +251,9 @@ protein", which is the question the repository exists for.
 | `protein_reactome` | 1/search/member/pathway | each member of a search's non-decoy groups and each pathway it takes, over all the search's files, or one row with its `reactome_status` (`no_reference`, `species_not_covered`, `no_entry`); `release_status` for drift |
 | `reactome_group_status` | 1/search/protein group | every non-decoy group once, with kegg's status (`annotated`, `contaminant`, `no_entry`, `species_not_covered`, `no_reference`), `n_pathways`, `entrapment_members` |
 | `reactome_group_pathways` | 1/search/protein group/pathway | each pathway a group's members take, with `members`, `members_in_pathway` and `carriers` |
+| `reactome_pathway_sizes` | 1/database set/pathway | how many proteins (UniProt entries) the searched databases list in the pathway or below it, 0 included, for each species the set covers (catalog format 22; `kegg:DEF-REACTOME-PATHWAY-SIZE v1`) |
+| `reactome_dataset_pathways` | 1/search/pathway | of those, how many the search identified at 1% (`n_identified`), and how many only in groups shared with another protein (`n_identified_shared`); a pathway with none is a row with 0 (`kegg:DEF-REACTOME-PATHWAY-IDENTIFIED v1`) |
+| `reactome_pathway_size_range` (view) | 1/pathway | the smallest and largest size over this catalog's database sets, and the human equivalent's |
 
 The five orthology tables are copied from the snapshot `datarepo run logs.register_orthology` registered
 ([operating.md](operating.md#4-optional-engines-and-study-results)), through the snapshot's own `views.sql`, in

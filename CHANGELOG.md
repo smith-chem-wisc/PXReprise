@@ -20,6 +20,10 @@ A new version of the engine never changes a finished result. Methods live in ver
   `dataset_fitness` the worst per dataset and check, and `dataset_overview.checks` the states. A `datarepo_sql` answer names the checks its datasets did not pass
   (`checks_not_passed`). Nothing restricts a dataset or stops a build ([operating.md](docs/data/operating.md)).
   **Adopting:** a swap and a catalog rebuild. Nothing is ingested again, and nothing changes in an answer until the manifest registers a check.
+- **A pathway says how many proteins it has, and how many each dataset identified** (catalog format 22). `reactome_dataset_pathways` gives both for every pathway of the
+  searched species, 0 included, so "not measured" is not read as "no change". Proteins seen only in shared groups have their own count. `reactome_pathway_sizes` and
+  `reactome_pathway_size_range` give the size by database set and by pathway. The definitions are kegg's.
+  **Adopting:** a swap and a catalog rebuild, the same one as above. A TMT or iTRAQ dataset has rows once `go.resolve_members` has run on it.
 
 ## 1.5.0 (2026-12-24)
 
