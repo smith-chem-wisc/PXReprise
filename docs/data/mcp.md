@@ -189,6 +189,10 @@ answer: leave the dataset or the run out yourself. Only a ruling that bears on w
 listed, the widest ban first. The others are counted in one sentence, **`other_restricted_datasets`** or **`other_excluded_runs`**,
 with the statement that lists them: an average over every dataset names none, and still took them in.
 
+From catalog format 22 the result also carries **`checks_not_passed`**: each check that a use of the tables read needs, and that a dataset the answer names
+did not pass, or was never given (`not_checked`). It gives the question, the state, the reason and the datasets. The others are counted in **`other_checks_not_passed`**.
+A dataset that passed is not mentioned, and neither is anything when the operator registers no check.
+
 Prefer the acceptance views — `peptidoforms_1pct`, `protein_groups_1pct`, and for a DIA dataset `precursors_1pct` — which apply
 a 1% rule once so no caller restates it. Each one states the rule it applies in its own `describe`.
 From catalog format 17, `peptidoforms_1pct` reads each search's own identification filter
@@ -265,7 +269,7 @@ are built so that "no data" stays distinguishable from "no", in four places:
 | `describe()` | `tables_empty` — every table present with zero rows |
 | `describe(table)` | per-column non-null counts, and `all_null` on a column that holds nothing |
 | `search()` | `searched` with each source's row count, `searched_but_empty`, the columns matched and which of them are entirely NULL |
-| `sql()` | `tables_touched`, `empty_tables` when any is empty, `study_tables_on_these_samples` when a sample table has curated study rows beside it, `datasets_not_annotated` or `other_datasets_not_annotated` when it reads GO, compartments or Reactome, `datasets_without_protein_groups` when it reads protein groups that a DIA dataset has none of, and `restricted_datasets` and `excluded_runs` when it reads numbers the operator has ruled on and names the dataset (`other_restricted_datasets` and `other_excluded_runs` count those it does not name), and `quantification_methods` when it reads `quant_values` and that table has a row |
+| `sql()` | `tables_touched`, `empty_tables` when any is empty, `study_tables_on_these_samples` when a sample table has curated study rows beside it, `checks_not_passed` and `other_checks_not_passed` when a dataset did not pass a check, `datasets_not_annotated` or `other_datasets_not_annotated` when it reads GO, compartments or Reactome, `datasets_without_protein_groups` when it reads protein groups that a DIA dataset has none of, and `restricted_datasets` and `excluded_runs` when it reads numbers the operator has ruled on and names the dataset (`other_restricted_datasets` and `other_excluded_runs` count those it does not name), and `quantification_methods` when it reads `quant_values` and that table has a row |
 
 The column-level half matters as much as the table-level half. `samples` holds 57 rows with
 `organism_part`, `cell_type`, `disease`, `condition` and `cell_line` NULL on every one, so a search

@@ -177,6 +177,13 @@ public sealed record Manifest(
     /// <exception cref="ManifestException">The file is missing or malformed (<see cref="CandidateCensus.Load"/>).</exception>
     public CandidateCensus? Candidates() => CandidatesPath is null ? null : CandidateCensus.Load(CandidatesPath);
 
+    /// <summary>The manifest's <c>dataset_checks</c> value as YAML gave it: read by <see cref="Checks"/>, for <see cref="CandidatesPath"/>'s reason.</summary>
+    internal object? DatasetChecksValue { get; init; }
+
+    /// <summary>The checks the manifest registers and the results it names, read and checked, or null when it registers none.</summary>
+    /// <exception cref="ManifestException">The key or its file is malformed (<see cref="DatasetChecks.Load"/>).</exception>
+    public DatasetChecks? Checks() => DatasetChecks.Load(DatasetChecksValue, Path, p => Resolve(p, Path));
+
     /// <summary>One dataset, refusing the ones the producer marked unfit.</summary>
     /// <exception cref="ManifestException">The accession is not in the manifest.</exception>
     /// <exception cref="DatasetExcludedException">Its status is not <c>include</c>.</exception>
@@ -304,6 +311,7 @@ public sealed record Manifest(
             Datasets: entries)
         {
             CandidatesPath = CandidatesPathOf(map, path),
+            DatasetChecksValue = map.GetValueOrDefault("dataset_checks"),
         };
     }
 
