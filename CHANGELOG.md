@@ -15,6 +15,14 @@ A new version of the engine never changes a finished result. Methods live in ver
 
 ## Unreleased
 
+- **A new release no longer throws away the probe worker's finished probes.** The controller refused every probe made by the release before its own, and
+  the worker downloaded and searched the same files again. It now takes a probe made by any release, and under any copy of the question, that it ran
+  while the deposit was assigned, as long as the question still says the same of that deposit. The screens of the new release are asked again, as for
+  any pass. Three refusals, not three assignments, bring a deposit back to be probed here.
+- **A restart no longer repeats a passed probe.** The pass was kept only in the deposit's status, which the download overwrote. It is now kept beside it,
+  and holds until a person asks for the deposit again, or the question changes what it says of the deposit or no longer names the profile.
+- **Adopting both:** a swap only. A probe assigned before the swap has no record of the release it was assigned under, so take in the worker's finished
+  probes first.
 - **A DIA dataset says which modified precursors are probably their unmodified form's signal** (catalog format 21). MetaMorpheus 1.1.17 and later
   list them, mostly deamidation. `precursors_1pct.co_elutes_with_unmodified` is the flag, NULL where nobody looked, and
   `dia_co_eluting_forms` holds the evidence. Nothing is removed: every table, view and count keeps its rows.

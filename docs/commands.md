@@ -295,7 +295,8 @@ pxreprise worker libraries <share> --machine m.toml --reason "why"
   it loaded, with its decisions file and designs folder, to `control\question\`. The prober runs that copy
   (`batch run <share>\control\question\question.toml`). It stops between deposits when the copy changes, so a new
   exception or hold reaches its probes at its next start. Every package names the copy it was probed under, and the
-  delivering machine assigns a package probed under another copy again.
+  delivering machine assigns a package again when it was probed under a copy, or by a release, that it never ran while the
+  deposit was assigned, or when the question has since changed what it says of that deposit.
 - **The prober keeps no probe files.** It deletes them once it has handed them off. It deletes a deposit's whole folder
   once the delivering machine has taken the package, or has taken the deposit back.
 - `control\STOP` stops the prober the way `batch stop` stops a batch: it finishes the probe under way and starts no
