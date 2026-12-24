@@ -265,7 +265,7 @@ public static partial class CatalogBuilder
             string? why =
                 search.ProteinGroupsSha256 is null ? (IsDiaBundle(b)
                     ? $"a DIA search, whose protein groups {Runner.GoResolveMembers} does not read yet"
-                    : "no protein-group file (an isobaric search is not annotated, GO-D14)")
+                    : "no protein-group file")
                 : search.Targets.Count == 0 ? "no target database"
                 : release is null ? $"no {Runner.ReactomeRelease} artefact"
                 : lacking.Count > 0 ? $"no {Runner.ReactomeMembership} artefact for {string.Join(", ", lacking)}"

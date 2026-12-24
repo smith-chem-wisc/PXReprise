@@ -1,6 +1,8 @@
 using PXReprise.Bundle;
+using PXReprise.Catalog;
 using PXReprise.Ingest;
 using PXReprise.Ingest.Sources;
+using PXReprise.Runner;
 
 namespace PXReprise.Data.Tests;
 
@@ -249,6 +251,49 @@ public class IsobaricIngestTests
                 Is.EqualTo(File.ReadAllBytes(Path.Combine(Results, Isobaric.RawFileName))));
             Assert.That(File.Exists(Path.Combine(result.BundlePath, "sources", Isobaric.DesignFileName)), Is.True);
         });
+    }
+
+    /// <summary>go GO-D14: an isobaric search has no quantified-groups file, so GO and Reactome are given to the groups of its AllProteinGroups.tsv.</summary>
+    [Test]
+    public void ItsGroupsAreAnnotatedFromAllProteinGroups()
+    {
+        // One searched protein is given a compartment.
+        var database = Path.Combine(_root, "work_root", "db", "test_human.xml");
+        var before = BundleWriter.Sha256File(database);
+        var xml = File.ReadAllText(database);
+        const string anchor = "<accession>P05141</accession>\n";
+        Assert.That(xml, Does.Contain(anchor));
+        File.WriteAllText(database, xml.Replace(anchor, anchor + "  <dbReference type=\"GO\" id=\"GO:0005743\">\n"
+            + "    <property type=\"term\" value=\"C:mitochondrial inner membrane\"/>\n    <property type=\"evidence\" value=\"ECO:0000314\"/>\n  </dbReference>\n"),
+            new System.Text.UTF8Encoding(false));
+        File.WriteAllText(SearchProvenance, File.ReadAllText(SearchProvenance).Replace(before, BundleWriter.Sha256File(database)), new System.Text.UTF8Encoding(false));
+
+        var bundle = BundleRef.Load(Ingest().BundlePath);
+        var store = Path.Combine(_root, "store");
+        Assert.That(CatalogBuilder.GoInputsOf(bundle).ProteinGroupsPath, Does.EndWith("AllProteinGroups.tsv"));
+
+        const string definition = "test:DEF-GO-FIXTURE";
+        var install = new Dictionary<string, object?> { ["distribution"] = "datarepo", ["version"] = "test", ["source"] = "test-stand-in", ["commit"] = "0" };
+        var fixtures = Path.Combine(TestContext.CurrentContext.TestDirectory, "Fixtures", "go-engine");
+        var ontology = Path.Combine(fixtures, "go-trimmed.obo");
+        GoReferenceEngines.CategorizeTermsRun(store, new Dictionary<string, string> { ["ontology"] = ontology, ["category_map"] = Path.Combine(fixtures, "fixture_map.tsv") }, definition, install);
+        GoReferenceEngines.AnnotateDatabasesRun(store, [bundle], new Dictionary<string, string> { ["ontology"] = ontology }, definition, install);
+        var members = GoReferenceEngines.ResolveMembersRun(store, [bundle], new Dictionary<string, string>(), definition, install).Written.Single();
+        Assert.That(((IReadOnlyDictionary<string, object?>)members.Record["inputs"]!)[PXReprise.Catalog.Runner.GoProteinGroupsRole],
+            Is.EqualTo(BundleWriter.Sha256File(Path.Combine(Results, "AllProteinGroups.tsv"))), "the artefact names the file it read");
+
+        foreach (var output in new[] { "go.duckdb", "go-folder" })
+        {
+            var (artefacts, checks) = CatalogBuilder.SelectArtefacts(store, [bundle]);
+            var built = CatalogBuilder.BuildCatalog([bundle], Path.Combine(_root, output), artefacts: artefacts, engineChecks: checks);
+            string One(string sql) => Convert.ToString(CatalogBuilder.RunQuery(built.Path, sql).Rows.Single()[0], System.Globalization.CultureInfo.InvariantCulture)!;
+            Assert.Multiple(() =>
+            {
+                Assert.That(built.FailedChecks, Is.Empty);
+                Assert.That(One("SELECT count(*) FROM go_group_status"), Is.EqualTo(One("SELECT count(*) FROM protein_groups WHERE target_decoy <> 'decoy'")), output);
+                Assert.That(One("SELECT string_agg(DISTINCT protein_accession) FROM protein_localizations"), Is.EqualTo("P05141"), output);
+            });
+        }
     }
 
     [Test]
