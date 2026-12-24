@@ -317,6 +317,64 @@ public class ReturnedSearchTests
         }
     }
 
+    // PXD014416, 2026-12-24: LabAdmin's search of five hours was refused at the start of 1.4.2, which 1.4.0 had assigned.
+    [TestCase("nothing", null)]
+    [TestCase("the build it ran", "it was searched by pxreprise 0.0.1")]
+    [TestCase("the question it ran under", "it was searched by pxreprise 0.0.1")]
+    [TestCase("what the question says of it", "it was searched by pxreprise 0.0.1")]
+    public async Task ASearchMadeAsAnEarlierReleaseAssignedItIsTakenInUnlessSomethingDiffers(string differs, string? why)
+    {
+        var c = MakeController();
+        Returned(c, ready: r => { r["pxreprise"] = "0.0.1+other"; r["question_identity"] = "the older question"; });
+        c.Runner.Record(Acc, (BatchRunner.SearchBuildKey, differs == "the build it ran" ? "0.0.2+another" : "0.0.1+other"),
+            (BatchRunner.SearchQuestionKey, differs == "the question it ran under" ? "another question" : "the older question"),
+            (BatchRunner.SearchQuestionStampKey, differs == "what the question says of it" ? "said something else" : c.Runner.SearchQuestionStamp(Acc)));
+        await Run(c, () => why is null ? c.Status == "searched" : c.Share.ReadAssignments().SingleOrDefault()?.Attempt == 2);
+        Assert.That(c.Did, Is.Empty, "nothing is searched here");
+        if (why is null) Assert.That(c.Box.Log, Does.Contain($"{Acc} SEARCH taken in from BEEFY").And.Not.Contain("REFUSED"));
+        else
+        {
+            Assert.That(c.Box.Log, Does.Contain(why));
+            Assert.That(c.Entry[BatchRunner.SearchBuildKey]!.GetValue<string>(), Is.EqualTo(Self), "assigned again, under this release");
+        }
+    }
+
+    // The driver was told to stop. A search handed back before it ends is its own to deliver, not the next release's to refuse.
+    [TestCase("while a deposit is prepared")]
+    [TestCase("while the last search runs")]
+    [TestCase("while the last search runs, the queue at its end")]
+    [TestCase("just before the driver ends")]
+    public async Task ASearchHandedBackWhileTheDriverStopsIsTakenIn(string when)
+    {
+        const string other = "PXD000983";
+        var c = MakeController();
+        using var cts = Limit();
+        if (when == "just before the driver ends") c.Runner.WorkerPoll = TimeSpan.FromHours(1);   // no look on the way
+        async Task StopAndHandBack()
+        {
+            c.Stop();
+            Returned(c);
+            if (when != "just before the driver ends") await Until(() => c.Status == "searched", cts.Token);
+        }
+        c.Runner.Record(other, (BatchRunner.SearchHereKey, "its time ran out"));
+        c.Runner.ProbeForTest = async (e, ct) =>
+        {
+            if (!when.StartsWith("while the last search runs")) await StopAndHandBack();
+            return c.Box.Profile;
+        };
+        c.Runner.SearchForTest = async (e, p, ct) =>
+        {
+            if (when.EndsWith("its end")) await Task.Delay(500, ct);   // the walk has found nothing more to start by then, and STOP comes later
+            await StopAndHandBack();
+            c.Runner.Record(e.Accession, ("status", "skipped_test"));
+        };
+
+        await c.Runner.RunAsync(new[] { new QueueEntry(other, "t", "human") }, cts.Token);
+
+        Assert.That(c.Status, Is.EqualTo("searched"));
+        Assert.That(File.ReadAllText(Path.Combine(c.Box.Root, "manifest.yaml")), Does.Contain($"accession: {Acc}"), "and delivered");
+    }
+
     [TestCase("metamorpheus", "it ran MetaMorpheus 1.1.10, and test-dda@1 names 1.1.11")]
     [TestCase("no metamorpheus", "it ran MetaMorpheus (not said)")]
     [TestCase("no roots", "its record does not read (NullReferenceException")]

@@ -222,8 +222,8 @@ The delivering machine leaves it deposits when `[workers] search_window` is abov
   search workers the window is each one's, and the one with the most room gets the next deposit (the first named, when equal).
   The delivering machine writes `facts.json`, then the deposit's row in `assigned.tsv`, and fetches nothing more of it.
 - **When:** before the delivering machine picks a deposit for itself, so one that passed its probe goes ahead of those asked for with
-  `batch retry` or `batch research`. While all its search slots are taken, the delivering machine goes on taking in finished searches,
-  leaving ready deposits, and probing the next one for a worker with room. A long download still holds this up until it ends.
+  `batch retry` or `batch research`. While it probes or downloads a deposit of its own, or all its search slots are taken, it goes on
+  taking in finished searches and leaving ready deposits. With its slots taken it also probes the next one for a worker with room.
 - **What stays on the delivering machine:** a deposit under a DIA profile, one whose raw files beyond the probe's are there
   already, every deposit while the worker is quiet or the share's release is not the delivering machine's build, and
   every deposit while STOP drains.
@@ -239,6 +239,9 @@ The delivering machine leaves it deposits when `[workers] search_window` is abov
 - **Not used:** a damaged package, or one from another release, is set aside (`<accession>.rejected-<time>`) and the deposit
   assigned again, three times at most. A search this machine cannot use, because it ran on files that are not here, is set
   aside and the deposit searched here.
+- **Across a stop and a new release:** a stopping driver takes in what is handed back until it ends. A search still out then is taken
+  in by the next driver, of a newer release or on a changed question too, when it was made by the build and the question it was
+  assigned under, the question still says the same of that deposit, and the database set is the same.
 - **Layout the worker needs:** its `database_dir` and its `run_root` under its `work_root`, at the delivering machine's
   relative paths, so that a path below the work root names the same file on both machines.
 - While only assigned deposits are left, the batch waits for them.

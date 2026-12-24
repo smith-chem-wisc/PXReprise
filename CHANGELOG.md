@@ -15,6 +15,18 @@ A new version of the engine never changes a finished result. Methods live in ver
 
 ## Unreleased
 
+## 1.4.3 (2026-12-24)
+
+The other machines of a batch are looked after whatever the delivering machine is doing, and an update no longer throws away their work.
+
+**MetaMorpheus:** no change. **Machine file:** no change. **Safe mid-batch?** Yes, but let the search workers hand back what they have first (below).
+**Adopting:** a swap only.
+
+- **Search workers get deposits, and hand them back, while the delivering machine probes or downloads one of its own.** That can last hours, and until
+  now it did nothing else meanwhile: two workers stood idle beside six ready deposits through one probe.
+- **A new release no longer throws away the searches the workers have under way.** A stopping driver now takes in every search handed back before it
+  ends. The next driver takes in the rest, when each was made by the build and the question it was assigned under and the question still says the
+  same of that deposit. A search assigned by 1.4.2 or older does not say what it was assigned under, so for this one update let the search workers finish first.
 - **An AI reader is told of the restricted datasets its answer names, not of every one.** A question about one dataset used to come back with
   every restricted dataset in the catalog: on aging's store, 3,683 characters about datasets the question did not touch, and readers stopped reading them.
   Now `datarepo mcp` gives the reasons for the datasets that the query or its rows name, the widest ban first, and one sentence that counts the others and

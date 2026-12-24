@@ -69,9 +69,12 @@ public sealed partial class BatchRunner
     // Those [workers] search_workers names, or the one with no name.
     private readonly IReadOnlyList<Searcher> _searchers;
     private readonly int _searchWindow;
-    private readonly HashSet<string> _notLeft = new(StringComparer.Ordinal);   // offered to a search worker and not taken: searched here
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> _notLeft = new(StringComparer.Ordinal);   // offered to a search worker and not taken: searched here
     private readonly List<Task> _takingIn = new();   // the walk's own, as its searches are
     private readonly SemaphoreSlim _oneReturnedAtATime = new(1, 1);
+    // A deposit prepared here can pass its probe while another is left to a search worker: one at a time sees the window's room.
+    private readonly SemaphoreSlim _oneLeftAtATime = new(1, 1);
+    private readonly object _assignmentsGate = new();
 
     /// <summary>A deposit assigned to the probe worker, waiting for its package.</summary>
     internal const string AssignedStatus = "assigned_to_worker";
@@ -91,6 +94,9 @@ public sealed partial class BatchRunner
     internal const string SearchWorkerKey = "search_worker";
     /// <summary>The state key that keeps a deposit's whole search here: why it is not left to the search worker again.</summary>
     internal const string SearchHereKey = "search_here";
+    /// <summary>The state keys that say what a whole search was assigned under: the build, the question's copy, and what the
+    /// question said of the deposit (<see cref="SearchQuestionStamp"/>).</summary>
+    internal const string SearchBuildKey = "search_assigned_pxreprise", SearchQuestionKey = "search_assigned_question", SearchQuestionStampKey = "search_assigned_question_stamp";
     private const int MaxWorkerAttempts = 3;
 
     /// <summary>How often the controller looks for packages while every deposit left waits on the worker, and how often
@@ -710,6 +716,10 @@ public sealed partial class BatchRunner
                 if (running.Count == 0) Log("STOP file present: finishing (no search under way)");
                 else await DownloadWhileDrainingAsync(queue, consumed, running, ct).ConfigureAwait(false);
             }
+            // Whatever ended the walk (STOP, the disk, an empty queue), the searches under way can last hours yet. What a search
+            // worker hands back until they end is delivered by this driver, whose release it was made under.
+            await MeanwhileAsync(Task.WhenAll(running.Select(r => r.Task)), () => { TendSearchWorker(ct); return Task.CompletedTask; }).ConfigureAwait(false);
+            TendSearchWorker(ct);
         }
         finally
         {
@@ -863,7 +873,7 @@ public sealed partial class BatchRunner
                 }
                 if (catchUp is not null && !StartCatchUp(e)) continue;
                 if (WorkerPassProfile(e.Accession) is null) Record(e.Accession, ("status", "probing"), ("title", e.Title), ("organism", e.Organism));
-                if (await PrepareAsync(e, ct).ConfigureAwait(false) is { } profile)
+                if (await PrepareWhileStockingAsync(e, queue, consumed, ct).ConfigureAwait(false) is { } profile)
                 {
                     _started++;
                     _waitLogged = default;
@@ -898,11 +908,37 @@ public sealed partial class BatchRunner
         if (profile is not null && await LeaveToSearchWorkerAsync(e, profile, ct).ConfigureAwait(false)) return null;
         if (profile is not null && !searchHere)
         {
-            _notLeft.Add(e.Accession);
+            _notLeft[e.Accession] = true;
             Record(e.Accession, ("status", ProbedByWorkerStatus), ("profile", profile.Key), ("probed_by", Entry(e.Accession)?["probed_by"]?.DeepClone() ?? Environment.MachineName));
             return null;
         }
         return profile is not null && await (FetchWholeForTest ?? FetchWholeAsync)(e, profile, ct).ConfigureAwait(false) ? profile : null;
+    }
+
+    /// <summary>
+    /// <see cref="PrepareAsync"/> for this walk, with the workers looked after until it ends: its probe or its download can last
+    /// hours. On 2026-12-24 two search workers stood idle beside six passes through one probe, and a search one had handed back
+    /// was not taken in for four hours, until a driver of the next release refused it. Only deposits that passed are left
+    /// meanwhile: a second probe would slow the one under way. While STOP drains, finished searches are still taken in.
+    /// </summary>
+    private async Task<Profile?> PrepareWhileStockingAsync(QueueEntry e, IReadOnlyList<QueueEntry> queue, HashSet<string> consumed, CancellationToken ct, bool searchHere = true)
+    {
+        if (_searchers.Count == 0) return await PrepareAsync(e, ct, searchHere).ConfigureAwait(false);
+        // Task.Run: a probe's QC is synchronous.
+        var preparing = Task.Run(() => PrepareAsync(e, ct, searchHere), CancellationToken.None);
+        await MeanwhileAsync(preparing, async () =>
+        {
+            if (_m.Workers is not null && !File.Exists(StopFile)) TendWorker(queue, consumed);
+            TendSearchWorker(ct);
+            while (!preparing.IsCompleted && await LeaveAPassAsync(queue, consumed, ct).ConfigureAwait(false)) { }
+        }).ConfigureAwait(false);
+        return await preparing.ConfigureAwait(false);
+    }
+
+    /// <summary>Waits for <paramref name="work"/> to end, however it ends, and looks (<paramref name="look"/>) every <see cref="WorkerPoll"/> until then.</summary>
+    private async Task MeanwhileAsync(Task work, Func<Task> look)
+    {
+        while (await Task.WhenAny(work, Task.Delay(WorkerPoll, CancellationToken.None)).ConfigureAwait(false) != work) await look().ConfigureAwait(false);
     }
 
     /// <summary>
@@ -920,7 +956,7 @@ public sealed partial class BatchRunner
         using var cut = CancellationTokenSource.CreateLinkedTokenSource(ct);
         var searches = Task.WhenAll(running.Select(r => r.Task));
         var ahead = Task.Run(() => DownloadAheadAsync(queue, consumed, cut.Token), CancellationToken.None);
-        await Task.WhenAny(searches, ahead).ConfigureAwait(false);
+        await MeanwhileAsync(Task.WhenAny(searches, ahead), () => { TendSearchWorker(ct); return Task.CompletedTask; }).ConfigureAwait(false);
         if (!ahead.IsCompleted) Log("the searches under way have finished: the download ahead is cut; the next driver goes on with it");
         cut.Cancel();
         var fetched = await ahead.ConfigureAwait(false);
@@ -3546,8 +3582,9 @@ public sealed partial class BatchRunner
         // One this machine's file no longer names has its list emptied, so it takes up nothing more.
         try
         {
-            foreach (var share in _searchers.Select(w => w.Share).Concat(WorkerShare.SearchersSeen(_searchers[0].Share.Root)).DistinctBy(s => s.Name ?? ""))
-                WriteAssignments(share, SearchAssignedStatus);
+            lock (_assignmentsGate)
+                foreach (var share in _searchers.Select(w => w.Share).Concat(WorkerShare.SearchersSeen(_searchers[0].Share.Root)).DistinctBy(s => s.Name ?? ""))
+                    WriteAssignments(share, SearchAssignedStatus);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -3587,10 +3624,10 @@ public sealed partial class BatchRunner
         if (ct.IsCancellationRequested || !RoomAtASearchWorker()) return false;
         var skip = new HashSet<string>(consumed, StringComparer.Ordinal);
         foreach (var (acc, o) in State()["datasets"]!.AsObject())
-            if (StatusOf(o) == ProbedByWorkerStatus && (_notLeft.Contains(acc) || WorkerPassProfile(acc) is not { } p || Search.DiaSearch.IsDia(p)
+            if (StatusOf(o) == ProbedByWorkerStatus && (_notLeft.ContainsKey(acc) || WorkerPassProfile(acc) is not { } p || Search.DiaSearch.IsDia(p)
                                                         || o![SearchHereKey] is not null || DownloadedBeyondProbe(acc))) skip.Add(acc);
         if (WorkerPassFirst(queue, skip, new HashSet<string>()) is not { } e) return false;
-        await LeaveAsync(e, consumed, ct).ConfigureAwait(false);
+        await LeaveAsync(e, consumed, () => PrepareAsync(e, ct, searchHere: false)).ConfigureAwait(false);
         return true;
     }
 
@@ -3611,16 +3648,16 @@ public sealed partial class BatchRunner
         if (next is null) return false;
         Log($"{next.Accession} probed now for a search worker with room, while the searches here run");
         Record(next.Accession, ("status", "probing"), ("title", next.Title), ("organism", next.Organism));
-        await LeaveAsync(next, consumed, ct).ConfigureAwait(false);
+        await LeaveAsync(next, consumed, () => PrepareWhileStockingAsync(next, queue, consumed, ct, searchHere: false)).ConfigureAwait(false);
         return true;
     }
 
     /// <summary>Prepares a deposit for a search worker. It is this walk's until it is settled or left; one no worker took waits as a pass.</summary>
-    private async Task LeaveAsync(QueueEntry e, HashSet<string> consumed, CancellationToken ct)
+    private async Task LeaveAsync(QueueEntry e, HashSet<string> consumed, Func<Task> prepare)
     {
         consumed.Add(e.Accession);
-        await PrepareAsync(e, ct, searchHere: false).ConfigureAwait(false);
-        if (StatusOf(Entry(e.Accession)) == SearchAssignedStatus || _notLeft.Contains(e.Accession)) consumed.Remove(e.Accession);
+        await prepare().ConfigureAwait(false);
+        if (StatusOf(Entry(e.Accession)) == SearchAssignedStatus || _notLeft.ContainsKey(e.Accession)) consumed.Remove(e.Accession);
     }
 
     /// <summary>
@@ -3633,8 +3670,16 @@ public sealed partial class BatchRunner
     /// </summary>
     private async Task<bool> LeaveToSearchWorkerAsync(QueueEntry e, Profile profile, CancellationToken ct)
     {
+        if (Search.DiaSearch.IsDia(profile) || _searchers.Count == 0) return false;
+        await _oneLeftAtATime.WaitAsync(ct).ConfigureAwait(false);
+        try { return await LeaveToTheOneWithRoomAsync(e, profile, ct).ConfigureAwait(false); }
+        finally { _oneLeftAtATime.Release(); }
+    }
+
+    private async Task<bool> LeaveToTheOneWithRoomAsync(QueueEntry e, Profile profile, CancellationToken ct)
+    {
         string acc = e.Accession;
-        if (Search.DiaSearch.IsDia(profile) || File.Exists(StopFile)) return false;
+        if (File.Exists(StopFile)) return false;
         if (SearcherWithRoom() is not { } share) return false;
         string label = SearcherLabel(share.Name);
         var o = Entry(acc)!;
@@ -3665,9 +3710,39 @@ public sealed partial class BatchRunner
         Record(acc, ("status", SearchAssignedStatus), (SearchWorkerKey, share.Name), ("title", e.Title), ("organism", e.Organism), ("worker_organism", e.QueuedOrganism ?? e.Organism),
             ("profile", profile.Key), ("probed_by", o["probed_by"]?.DeepClone() ?? Environment.MachineName), ("worker_attempt", attempt),
             ("search_worker_raws", raws), ("assigned_utc", DateTime.UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", CultureInfo.InvariantCulture)));
+        Record(acc, AssignedUnder(acc));
         Log($"{acc} ASSIGNED to {label} (attempt {attempt}, {profile.Key}): fetched whole and searched there");
         TryWriteSearchAssignments();
         return true;
+    }
+
+    private (string, JsonNode?)[] AssignedUnder(string acc) =>
+        [(SearchBuildKey, Provenance.RunRecord.Versions()["pxreprise"]), (SearchQuestionKey, _questionIdentity), (SearchQuestionStampKey, SearchQuestionStamp(acc))];
+
+    /// <summary>
+    /// True when a search was made by the build, and under the copy of the question, that an earlier driver here assigned it
+    /// under, and the question says the same of the deposit now. It is then as good as one that driver had run itself, which
+    /// the next release finishes and delivers too. Without this every new release, and every change to any deposit in the
+    /// question, threw away the searches the workers were in the middle of (PXD014416, 2026-12-24: five hours).
+    /// </summary>
+    private bool SearchedAsAssigned(WorkerShare.Package pkg, string acc)
+    {
+        var o = Entry(acc)!;
+        return o[SearchBuildKey]?.GetValue<string>() == pkg.Pxreprise
+            && o[SearchQuestionKey]?.GetValue<string>() is { } question && question == pkg.Ready["question_identity"]?.GetValue<string>()
+            && o[SearchQuestionStampKey]?.GetValue<string>() == SearchQuestionStamp(acc);
+    }
+
+    /// <summary>What the question says of one deposit that its search depends on: its exception or split group, the bytes of its
+    /// replaced files and of its design, the columns that give its conditions, and its organism's own databases.</summary>
+    internal string SearchQuestionStamp(string acc)
+    {
+        string organism = Entry(acc)?["organism"]?.GetValue<string>() ?? "";
+        var said = new[] { _q.ExceptionStamp(acc) ?? "", DesignStamp(acc) }
+            .Concat(_q.ExceptionFor(acc)?.ReplaceFiles?.OrderBy(f => f.Key, StringComparer.Ordinal).Select(f => $"{f.Key} {f.Value.Sha256}") ?? [])
+            .Append("conditions").Concat(_q.Designs?.ConditionColumns ?? [])
+            .Append("overlays").Concat(_q.Overlays.TryGetValue(organism, out var overlays) ? overlays : []);
+        return Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(string.Join('\n', said))));
     }
 
     /// <summary>Takes in every finished package of a search worker's. A package that does not read is tried again at the next look.</summary>
@@ -3690,7 +3765,8 @@ public sealed partial class BatchRunner
     /// search worker's by now, only a search that can be used changes that; anything else is set aside.
     /// <list type="bullet">
     /// <item>Damaged, or made under another build, question or database set: set aside and assigned again, three times at most,
-    /// since the worker is then switched or the copy repeated.</item>
+    /// since the worker is then switched or the copy repeated. The build and question it was assigned under are not another
+    /// (<see cref="SearchedAsAssigned"/>).</item>
     /// <item>A search that is not the one asked for, or that read a file this machine does not have: set aside and searched here.
     /// The worker would give the same again.</item>
     /// <item>A deposit the worker could not fetch, or a profile it does not have: searched here.</item>
@@ -3720,7 +3796,7 @@ public sealed partial class BatchRunner
             Record(acc, ("status", ProbedByWorkerStatus), ("detail", why), (SearchHereKey, why));
         }
         string? again = pkg is null ? $"it fails its check: {string.Join("; ", problems.Take(5))}{(problems.Count > 5 ? $"; +{problems.Count - 5} more" : "")}"
-            : OtherRelease(pkg, "searched") ?? DatabaseSetMismatch(pkg);
+            : (SearchedAsAssigned(pkg, acc) ? null : OtherRelease(pkg, "searched")) ?? DatabaseSetMismatch(pkg);
         int refusals = (o!["search_refusals"]?.GetValue<int>() ?? 0) + 1;
         if (again is not null && (refusals >= MaxWorkerAttempts || others is not null || StatusOf(o) == ProbedByWorkerStatus)) { SearchHere(again); return; }
         if (again is not null)
@@ -3731,6 +3807,7 @@ public sealed partial class BatchRunner
             Log($"{acc} SEARCH PACKAGE REFUSED ({again}); set aside as {Path.GetFileName(aside)}; assigned again (refused {refusals} of {MaxWorkerAttempts} times)");
             Record(acc, ("search_refusals", refusals), ("worker_attempt", attempt),
                 ("assigned_utc", DateTime.UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", CultureInfo.InvariantCulture)));
+            Record(acc, AssignedUnder(acc));
             return;
         }
         string outcome = pkg!.Outcome, machine = pkg.Ready["machine"]!.GetValue<string>();

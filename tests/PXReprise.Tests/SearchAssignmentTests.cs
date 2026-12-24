@@ -132,6 +132,8 @@ public class SearchAssignmentTests
             Assert.That(facts["label_from_spectra"], Is.Null);
             Assert.That(facts[BatchRunner.RouteClassesKey]!.AsArray().Select(c => c!.GetValue<string>()), Is.Not.Empty, "the enriched classes are worked out here");
             Assert.That(b.Entry("PXD000901")["search_worker_raws"]!.ToJsonString(), Is.EqualTo("{\"r1.raw\":9,\"r2.raw\":11}"));
+            Assert.That(new[] { BatchRunner.SearchBuildKey, BatchRunner.SearchQuestionKey, BatchRunner.SearchQuestionStampKey }.Select(k => b.Entry("PXD000901")[k]!.GetValue<string>()),
+                Is.EqualTo(new[] { Self, b.Share.QuestionIdentity(), b.Runner.SearchQuestionStamp("PXD000901") }), "what it was assigned under, for the driver that takes its search in");
             Assert.That(b.Log, Does.Contain("up to 2 whole search(es) at a time are left to the search worker").And.Contain("the search worker is alive")
                 .And.Contain("PXD000901 ASSIGNED to the search worker (attempt 1, label-free-dda@1)").And.Not.Contain("PXD000903 ASSIGNED"));
         });
@@ -387,6 +389,58 @@ public class SearchAssignmentTests
             Assert.That(Of(b.Share), Is.EquivalentTo(new[] { "PXD000904", "PXD000905", "PXD000906" }));
             Assert.That(b.Did.Count(d => d == "probe PXD000903"), Is.EqualTo(1), "searched here in its turn with no second probe");
             Assert.That(b.Log, Does.Contain("PXD000904 probed now for a search worker with room, while the searches here run"));
+        });
+    }
+
+    // 2026-12-24: two search workers stood idle beside six passes while one deposit here was probed for two and a half hours.
+    [TestCase("probe")]
+    [TestCase("fetch")]
+    public async Task TheSearchWorkersAreStockedWhileADepositHereIsProbedOrDownloaded(string during)
+    {
+        var b = Controller(window: 3);
+        b.Runner.Record("PXD000901", (BatchRunner.SearchHereKey, "its assignment is older than 72 h"));
+        async Task Hold(string what, CancellationToken ct)
+        {
+            b.Note(what);
+            if (!what.StartsWith(during)) return;
+            foreach (string acc in new[] { "PXD000902", "PXD000903" })
+            {
+                Passed(b, acc);
+                await Until(() => Of(b.Share).Contains(acc), ct);
+                b.Runner.Record(acc, ("search_worker_raws", new JsonObject { [$"{acc}.raw"] = 5 }));   // or the duplicate screen takes the next for it
+            }
+            b.Note("both left");
+        }
+        b.Runner.ProbeForTest = async (e, ct) => { await Hold($"probe {e.Accession}", ct); return Dda; };
+        b.Runner.FetchWholeForTest = async (e, p, ct) => { await Hold($"fetch {e.Accession}", ct); return true; };
+        using var cts = Limit();
+        var run = b.Run(cts.Token, "PXD000901", "PXD000902", "PXD000903");
+        await Until(() => b.Has("search PXD000901") || run.IsFaulted, cts.Token);
+        b.Stop();
+        await run;
+        Assert.That(b.Did, Is.EqualTo(during == "probe" ? new[] { "probe PXD000901", "both left", "fetch PXD000901", "search PXD000901" }
+            : new[] { "probe PXD000901", "fetch PXD000901", "both left", "search PXD000901" }), "each was left while the first was still at it, and probed by nobody again");
+    }
+
+    // A search assigned by one driver is taken in by the next only while the question says the same of its deposit.
+    [Test]
+    public void WhatTheQuestionSaysOfADepositHasItsOwnStamp()
+    {
+        const string acc = "PXD000901";
+        string Stamp(string question, string? design = null)
+        {
+            var b = Controller(question: question);
+            b.Runner.Record(acc, ("organism", "human"));
+            if (design is not null) TestSupport.WriteFile(Directory.CreateDirectory(Path.Combine(b.Dir, "designs")).FullName, $"{acc}.sdrf.tsv", design);
+            return b.Runner.SearchQuestionStamp(acc);
+        }
+        string Exception(string of, string files) => $"[exceptions.{of}]\nreason = \"r\"\ninclude_files = \"{files}\"\n";
+        const string designs = "[designs]\ndir = \"designs\"\n";
+        string plain = Stamp("");
+        Assert.Multiple(() =>
+        {
+            Assert.That(Stamp(Exception("PXD000999", "^r1")), Is.EqualTo(plain), "another deposit's exception is not its own");
+            Assert.That(new[] { plain, Stamp(Exception(acc, "^r1")), Stamp(Exception(acc, "^r2")), Stamp(designs, "one"), Stamp(designs, "two") }, Is.Unique);
         });
     }
 
