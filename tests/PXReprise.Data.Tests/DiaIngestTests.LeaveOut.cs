@@ -38,6 +38,22 @@ public partial class DiaIngestTests
         Entry(f.HumanDatabase, "Q2KJF1", "<gene><name type=\"primary\">A1BG</name></gene><organism><name type=\"scientific\">Homo sapiens</name></organism>");
     }
 
+    /// <summary>A DIA search's proteins take their own entries' taxon too (PXR-R100), and only then does the bundle's id move for it.</summary>
+    [Test]
+    public void ADiaProteinOfAnotherSpeciesIsItsOwn()
+    {
+        var mixed = Ingest(Build(f =>
+        {
+            Names(f);
+            Write(f.HumanDatabase, File.ReadAllText(f.HumanDatabase).Replace("\"NCBI Taxonomy\" id=\"9606\"", "\"NCBI Taxonomy\" id=\"10090\""));
+        }));
+        var plain = Ingest(Build(Names));
+        string? Organism(IngestResult r) => (string?)Table(r, "proteins").Single(p => Equals(p["protein_accession"], "P13073"))["organism"];
+        bool Declared(IngestResult r) => File.ReadAllText(Path.Combine(r.BundlePath, BundleWriter.ManifestName)).Contains("\"entry_taxon\"", StringComparison.Ordinal);
+        Assert.That((Organism(mixed), Declared(mixed)), Is.EqualTo(("NCBITaxon:10090", true)));
+        Assert.That((Organism(plain), Declared(plain)), Is.EqualTo(("NCBITaxon:9606", false)));
+    }
+
     private static string Id(IngestResult result) => Path.GetFileName(result.BundlePath);
 
     private static long Count(IngestResult result, string table) => result.RowCounts.GetValueOrDefault(table);
