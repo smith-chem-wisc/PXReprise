@@ -310,6 +310,33 @@ hashes the file into the catalog id. `build` names any included accession it hol
 and any dataset the census does not include, in `catalog_checks` (kind `census`) without failing.
 `datarepo manifest` reads the file the way `build` does and exits `1` on a malformed one.
 
+**Checks asked of every dataset** (catalog format 22) are registered at the top level too. A list of faults fails open: a dataset nobody
+looked at reads like one that passed. So you name the questions, give the results you have, and `build` writes `not_checked` for the rest:
+
+```yaml
+dataset_checks:
+  file: checks.tsv               # the results; leave it out until there are some
+  checks:
+    age_run_order:
+      question: Does age follow the order in which the samples were run?
+      measures: How many times the variance of an age comparison grows with position (T).   # what `value` is; optional
+      applies_to: label_free     # or isobaric; leave it out for every dataset
+      uses: [age_analysis]       # the restriction uses that need the answer; optional
+```
+
+```text
+dataset_id	bundle_id	check_name	state	comparison	tissue	n_samples	value	threshold	definition_id	sentence	made_by
+PXD002467	08b24c74dfcc8ec3	age_run_order	pass	old v young	liver	24	1.01	2	QuantProject:DEF-RUN-LAYOUT	no trend of age with the run order	card.cs
+```
+
+- **Required, and filled in every row:** `dataset_id`, `bundle_id`, `check_name`, `state` and `sentence`. The other columns are `comparison`, `tissue`,
+  `method`, `n_samples`, `value`, `threshold`, `definition_id`, `definition_version` and `made_by`. Cells are read verbatim, as the census's are.
+- **`state`** is `pass`, `caution`, `fail`, `not_applicable` or `not_checked`. A dataset's own state is the worst of its rows, and `not_checked` is worse than `pass`.
+- **A result belongs to the bundle it names.** After a re-search the dataset reads `not_checked` until you judge it again.
+- **Nothing here restricts a dataset or stops a build.** `restrictions` stays your ruling. An answer that reads what one of the `uses` reads says which of
+  its datasets did not pass, so write each `sentence` for that reader.
+- `ingest` never reads any of it. The questions and the file are part of the catalog id. `datarepo manifest` exits `1` on a malformed key or file.
+
 ## 4. Optional: engines and study results
 
 - **`datarepo run`** runs a released engine on stored data and writes its output beside the

@@ -107,6 +107,45 @@ public sealed partial class CatalogServer
     private bool HoldsLabelledPairs => _holdsLabelledPairs ??= Box.HasTable("ptm_pairs") && ColumnTypes("ptm_pairs").ContainsKey("max_share_right")
         && Box.Dicts("SELECT 1 AS found FROM ptm_pairs LIMIT 1").Count > 0;
 
+    /// <summary>The most datasets an answer lists for one check and state; past it, it gives their number.</summary>
+    internal const int MostDatasets = 20;
+
+    /// <summary>Names the checks that a use of the tables read would need and that did not pass, for the datasets the answer is about, and
+    /// counts the rest: a dataset nobody judged must not read like one that passed (REQ-DATAREPO-8).</summary>
+    private void AddChecks(Dictionary<string, object?> output, List<string> uses, IReadOnlySet<string> named)
+    {
+        var where = $"state NOT IN ('pass', 'not_applicable') AND list_has_any(needed_for, [{string.Join(", ", uses.Select(u => $"'{u}'"))}])";
+        var open = Box.Dicts($"SELECT dataset_id, check_name, question, state, sentences FROM {CatalogBuilder.DatasetFitnessView} WHERE {where} ORDER BY dataset_id, check_name");
+        var mine = open.Where(r => named.Contains((string)r["dataset_id"]!)).GroupBy(r => (Check: (string)r["check_name"]!, State: (string)r["state"]!))
+            .OrderBy(g => PXReprise.Ingest.DatasetChecks.States.ToList().IndexOf(g.Key.State)).ThenBy(g => g.Key.Check, StringComparer.Ordinal)
+            .Select(g =>
+            {
+                var datasets = g.Select(r => (string)r["dataset_id"]!).ToList();
+                var said = g.SelectMany(r => ((System.Collections.IEnumerable)r["sentences"]!).Cast<string>()).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
+                var entry = new Dictionary<string, object?>(StringComparer.Ordinal)
+                {
+                    ["check"] = g.Key.Check, ["question"] = g.First()["question"], ["state"] = g.Key.State,
+                    ["reason"] = said.Count <= MostReasons ? string.Join(" | ", said)
+                        : $"{said.Count} different reasons: SELECT dataset_id, sentences FROM {CatalogBuilder.DatasetFitnessView} WHERE check_name = '{g.Key.Check.Replace("'", "''")}' AND state = '{g.Key.State}'",
+                };
+                if (datasets.Count <= MostDatasets) entry["datasets"] = datasets;
+                else entry["n_datasets"] = datasets.Count;
+                return entry;
+            }).ToList();
+        if (mine.Count > 0)
+        {
+            output["checks_not_passed"] = mine;
+            output["checks_not_passed_mean"] =
+                "A use of the tables this query read needs each check listed, and for these datasets it did not pass. `not_checked` means that nobody has judged it: say so, "
+                + "and do not call the dataset sound. The rows were NOT left out of this answer.";
+        }
+        var others = open.Select(r => (string)r["dataset_id"]!).Where(d => !named.Contains(d)).Distinct(StringComparer.Ordinal).Count();
+        if (others > 0)
+            output["other_checks_not_passed"] =
+                $"{others} {(mine.Count > 0 ? "more " : "")}dataset(s) that this answer does not name did not pass, or were never given, a check that a use of these tables needs: "
+                + $"SELECT dataset_id, check_name, state, sentences FROM {CatalogBuilder.DatasetFitnessView} WHERE {where}";
+    }
+
     private bool? _holdsQuantificationMethods;
 
     /// <summary>Whether this catalog serves any search's <c>QuantificationMethods.md</c>: a catalog of format 19 or later, with a row.
@@ -151,6 +190,8 @@ public sealed partial class CatalogServer
                     $"{others} {(ruled.Count > 0 ? "more " : "")}dataset(s) that this answer does not name are ruled unfit for a use of the tables it read. If the query took in "
                     + $"every dataset, they are in its numbers: SELECT dataset_id, \"use\", reason FROM {CatalogBuilder.RestrictionsTable} WHERE \"use\" IN ({usesSql})";
         }
+
+        if (uses.Count > 0 && Box.HasTable(CatalogBuilder.DatasetFitnessView)) AddChecks(output, uses, named);
 
         if (QuantityTables.Any(read.Contains) && Box.HasTable(CatalogBuilder.RunExclusionsTable))
         {

@@ -411,15 +411,33 @@ namespace PXReprise.DataCli
                     censusRefused = true;
                 }
             }
+            var checksRefused = false;
+            try
+            {
+                if (manifest.Checks() is { } fitness)
+                {
+                    Console.WriteLine();
+                    Console.WriteLine($"checks   {string.Join(", ", fitness.Kinds.Select(k => k.Name))}");
+                    Console.WriteLine($"     {fitness.Rows.Count} result(s) for {fitness.Rows.Select(r => r.DatasetId).Distinct().Count()} dataset(s) in {fitness.Path ?? "no file"}");
+                }
+            }
+            catch (ManifestException e)
+            {
+                Console.WriteLine();
+                Console.WriteLine($"checks   REFUSED {e.Message}");
+                checksRefused = true;
+            }
             if (refused > 0)
                 Console.Error.WriteLine($"{manifest.Path}: {refused} dataset(s) have a run_enrichment map ingest would refuse");
             if (unmatched > 0)
                 Console.Error.WriteLine($"{manifest.Path}: {unmatched} dataset(s) have excluded_runs that are not runs of the dataset; build would refuse them");
             if (censusRefused)
                 Console.Error.WriteLine($"{manifest.Path}: the candidates census is malformed; build would refuse it");
+            if (checksRefused)
+                Console.Error.WriteLine($"{manifest.Path}: dataset_checks is malformed; build would refuse it");
             if (wholeBesideParts.Count > 0)
                 Console.Error.WriteLine($"{manifest.Path}: {wholeBesideParts.Count} deposit(s) are include both whole and in parts; build would refuse them served together");
-            return refused > 0 || unmatched > 0 || censusRefused || wholeBesideParts.Count > 0 ? 1 : 0;
+            return refused > 0 || unmatched > 0 || censusRefused || checksRefused || wholeBesideParts.Count > 0 ? 1 : 0;
         }
 
         /// <summary><c>datarepo verify</c> (D61, 1.5.0): each bundle's table files and copied sources against the sha256

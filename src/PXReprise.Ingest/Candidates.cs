@@ -1,5 +1,3 @@
-using System.Security.Cryptography;
-using System.Text;
 using System.Text.RegularExpressions;
 using PXReprise.Bundle;
 
@@ -48,54 +46,11 @@ public sealed record CandidateCensus(string Path, string Sha256, IReadOnlyList<C
     public static CandidateCensus Load(string path)
     {
         if (!File.Exists(path)) throw new ManifestException($"no candidates census at {path}");
-        var bytes = File.ReadAllBytes(path);
-        var sha = Convert.ToHexStringLower(SHA256.HashData(bytes));
-        string text;
-        try
-        {
-            text = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true).GetString(bytes);
-        }
-        catch (DecoderFallbackException)
-        {
-            throw new ManifestException($"{path} is not UTF-8 text");
-        }
-        if (text.StartsWith('﻿')) text = text[1..];
-
-        var lines = text.Split('\n').Select(l => l.EndsWith('\r') ? l[..^1] : l).ToList();
-        var header = -1;
-        for (var i = 0; i < lines.Count; i++)
-            if (lines[i].Length > 0) { header = i; break; }
-        if (header < 0)
-            throw new ManifestException($"{path} is empty; a census starts with a header row naming its columns: {string.Join(", ", Columns)}");
-
-        var names = lines[header].Split('\t');
-        var known = Columns;
-        var at = new Dictionary<string, int>(StringComparer.Ordinal);
-        for (var c = 0; c < names.Length; c++)
-        {
-            if (!known.Contains(names[c]))
-                throw new ManifestException(
-                    $"{path}:{header + 1}: column {PyFormat.Repr(names[c])} is not a dataset_candidates column. The columns are {string.Join(", ", known)}.");
-            if (!at.TryAdd(names[c], c))
-                throw new ManifestException($"{path}:{header + 1}: column {PyFormat.Repr(names[c])} appears twice");
-        }
-        var missing = Required.Where(r => !at.ContainsKey(r)).ToList();
-        if (missing.Count > 0)
-            throw new ManifestException($"{path}:{header + 1}: the header lacks the required column(s) {string.Join(", ", missing)}");
-
+        var (sha, read) = ManifestTsv.Read(path, "a census", Table, Columns, Required);
         var rows = new List<CandidateRow>();
         var seen = new Dictionary<string, int>(StringComparer.Ordinal);
-        for (var i = header + 1; i < lines.Count; i++)
+        foreach (var (where, line, Cell) in read)
         {
-            if (lines[i].Length == 0) continue;
-            var where = $"{path}:{i + 1}";
-            var cells = lines[i].Split('\t');
-            if (cells.Length != names.Length)
-                throw new ManifestException($"{where}: {cells.Length} cell(s) where the header names {names.Length}");
-            string? Cell(string column) => at.TryGetValue(column, out var c) && cells[c].Length > 0 ? cells[c] : null;
-            foreach (var required in Required)
-                if (Cell(required) is null)
-                    throw new ManifestException($"{where}: {required} is empty, and every row must give one");
             var accession = Cell("accession")!;
             if (!Accession.IsMatch(accession))
                 throw new ManifestException($"{where}: accession {PyFormat.Repr(accession)} is not a ProteomeXchange accession ({AccessionPattern})");
@@ -108,7 +63,7 @@ public sealed record CandidateCensus(string Path, string Sha256, IReadOnlyList<C
             if (seen.TryGetValue(accession, out var earlier))
                 throw new ManifestException(
                     $"{where}: {accession} is listed twice (also on line {earlier}). One accession has one verdict.");
-            seen[accession] = i + 1;
+            seen[accession] = line;
             rows.Add(new CandidateRow(Cell("census_version")!, accession, included, Cell("exclusion_reason"), Cell("definition_id")));
         }
         return new CandidateCensus(path, sha, rows);

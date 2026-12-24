@@ -287,8 +287,9 @@ public static partial class CatalogBuilder
     /// and fills <c>differential_results.genes</c> from <c>protein_groups</c> where mzLib wrote none. "20" was released in PXReprise 1.4.3. "21" adds
     /// <c>dia_co_eluting_forms</c> and <c>precursors_1pct.co_elutes_with_unmodified</c> (<c>CatalogCoElutingForms.cs</c>; PXR-R101), and
     /// <c>differential_results.n_individuals_numerator</c> and <c>n_individuals_denominator</c> (mzLib #1711). Its
-    /// <c>definitions</c> hold QuantProject's layout definitions (<c>CatalogFilterCounts.cs</c>).</remarks>
-    public static string CatalogVersion => SchemaContract.IsPython0320 ? "8" : "21";
+    /// <c>definitions</c> hold QuantProject's layout definitions (<c>CatalogFilterCounts.cs</c>). "21" was released in PXReprise 1.5.0. "22" adds <c>dataset_checks</c>,
+    /// <c>dataset_fitness</c> and <c>dataset_overview.checks</c> (<c>CatalogDatasetChecks.cs</c>; aging REQ-DATAREPO-8).</remarks>
+    public static string CatalogVersion => SchemaContract.IsPython0320 ? "8" : "22";
 
     /// <summary>Bundle tables a catalog does not hold. PSMs are archived per deposit, never in a catalog (PXReprise's
     /// public-data contract, rule 3; D48 step 2): they are 82% of a store's bytes, and nothing served from a catalog
@@ -348,6 +349,7 @@ public static partial class CatalogBuilder
 
     private static readonly IReadOnlyList<KeyValuePair<string, string>> RunViewBodies =
     [
+        new(DatasetFitnessView, DatasetFitnessBody()),
         new(SharedRawFilesView,
             "WITH copies AS (SELECT sha256, count(*) AS n_copies FROM runs WHERE sha256 IS NOT NULL GROUP BY sha256 HAVING count(*) > 1) "
             + "SELECT r.sha256, r.dataset_id, split_part(r.dataset_id, '-', 1) AS accession, r.run_id, r.file_name, c.n_copies, "
@@ -450,6 +452,7 @@ public static partial class CatalogBuilder
         ModificationCategoriesTable,
         QuantificationMethodsTable,
         CoElutingFormsTable,
+        DatasetChecksTable,
     ];
 
     /// <summary>Views that apply the producing search engine's acceptance rule, so no caller has to restate
@@ -750,6 +753,8 @@ public static partial class CatalogBuilder
                     + "READ IT before using a number from the dataset. Empty when the manifest entry restricts "
                     + "nothing; NULL when the build's manifest has no entry for the dataset, which is not stated, "
                     + "never 'no restriction'.",
+                ["checks"] = "Each registered check with this dataset's state for it, e.g. `age_run_order: caution`. "
+                    + "`not_checked` is not approval. The reasons are in `dataset_fitness`. NULL when no check is registered.",
             }),
         ["protein_index"] = new(
             "One row per accession ACROSS datasets, built from `proteins` -- which is the search's "
@@ -1517,6 +1522,8 @@ public static partial class CatalogBuilder
             }),
         [QuantificationMethodsTable] = QuantificationMethodsDoc(),
         [CoElutingFormsTable] = CoElutingFormsDoc(),
+        [DatasetChecksTable] = DatasetChecksDoc(),
+        [DatasetFitnessView] = DatasetFitnessDoc(),
         [ModificationCategoriesTable] = new(
             "One row per dataset and modification name: the category MetaMorpheus wrote it under, read at build from "
             + "`peptidoforms.engine_full_sequences`. Join it to `ptm_sites` on (`dataset_id`, `modification_name`). "
@@ -1806,7 +1813,7 @@ public static partial class CatalogBuilder
         Manifest? manifest = null,
         IReadOnlyList<PrideRecordRef>? prideRecords = null) =>
         CatalogIdOf(bundles, studyBundles, artefacts, packageVersion, Annotations(bundles, manifest), RunExclusions(bundles, manifest),
-            Restrictions(bundles, manifest), Census(manifest), prideRecords: prideRecords);
+            Restrictions(bundles, manifest), Census(manifest), prideRecords: prideRecords, checks: AnnotationsActive ? manifest?.Checks() : null);
 
     /// <summary>Each bundle's dataset restrictions from <paramref name="manifest"/>, in dataset then use
     /// order. A dataset the manifest does not list, or lists without restrictions, has none.</summary>
@@ -1867,7 +1874,8 @@ public static partial class CatalogBuilder
         CandidateCensus? census,
         string? dataRoot = null,
         string? derivedRoot = null,
-        IReadOnlyList<PrideRecordRef>? prideRecords = null)
+        IReadOnlyList<PrideRecordRef>? prideRecords = null,
+        DatasetChecks? checks = null)
     {
         var text = new StringBuilder();
         text.Append($"datarepo/{packageVersion ?? PackageVersion}\ncatalog/{CatalogVersion}\nschema/{SchemaContract.Version}\n");
@@ -1910,6 +1918,8 @@ public static partial class CatalogBuilder
         // manifest naming no census keeps the id it had.
         if (AnnotationsActive && census is not null)
             text.Append($"candidates/{census.Sha256}\n");
+        // And the checks (REQ-DATAREPO-8), on the same rule: no line when none is registered.
+        if (AnnotationsActive && DatasetChecksIdentity(checks) is { } asked) text.Append($"dataset-checks/{asked}\n");
         // And each deposit's PRIDE record (1.5.0 item 12): a refetch that finds a paper added answers "which papers" differently.
         // Not the release id: like the manifest's prose, a record describes the deposit, not the search. None without one.
         if (AnnotationsActive)
@@ -2161,9 +2171,10 @@ public static partial class CatalogBuilder
         var exclusions = RunExclusions(bundles, manifest);
         var restrictions = Restrictions(bundles, manifest);
         var census = Census(manifest);
+        var fitness = AnnotationsActive ? manifest?.Checks() : null;
         var dataRoot = views ? DataRoot(bundles, study, engines) : null;
         var derivedRoot = views ? DerivedRootOf(System.IO.Path.GetFullPath(@out)) : null;
-        var cid = CatalogIdOf(bundles, study, engines, null, annotations, exclusions, restrictions, census, dataRoot, derivedRoot, pride);
+        var cid = CatalogIdOf(bundles, study, engines, null, annotations, exclusions, restrictions, census, dataRoot, derivedRoot, pride, fitness);
         var rid = ReleaseId(bundles, study, engines);
         if (census is not null)
         {
@@ -2179,6 +2190,16 @@ public static partial class CatalogBuilder
             };
             notes = withCensus;
         }
+        if (fitness is { Path: not null })
+            notes = new Dictionary<string, object?>(notes ?? new Dictionary<string, object?>(), StringComparer.Ordinal)
+            {
+                [DatasetChecksTable] = new Dictionary<string, object?>(StringComparer.Ordinal)
+                {
+                    ["path"] = BundleWriter.PathText(fitness.Path),
+                    ["sha256"] = fitness.Sha256,
+                    ["rows"] = (long)fitness.Rows.Count,
+                },
+            };
         // A folder build writes a new versioned file and never replaces one a reader may hold; a file build writes --out.
         var folder = views ? System.IO.Path.GetFullPath(@out) : null;
         var full = views ? System.IO.Path.Combine(folder!, CatalogPointer.FileOf(cid)) : System.IO.Path.GetFullPath(@out);
@@ -2207,6 +2228,7 @@ public static partial class CatalogBuilder
         Dictionary<string, long> rowCounts;
         Dictionary<string, long> studyCounts;
         List<CatalogCheck> checks;
+        CatalogCheck[] datasetChecks = [];
         int indexes;
         var timings = new List<KeyValuePair<string, TimeSpan>>();
         int derivedComputed, derivedReused;
@@ -2246,7 +2268,9 @@ public static partial class CatalogBuilder
                     CreateQuantificationMethods(con, bundles);
                     CreateCoElutingForms(con, bundles);
                     PrideRecords.CreateTables(con, pride);
+                    CreateDatasetChecksTable(con);
                     foreach (var (name, body) in RunViews) Exec(con, $"CREATE VIEW \"{name}\" AS {body}");
+                    datasetChecks = LoadDatasetChecks(con, bundles, fitness);
                 }
                 if (census is not null) rowCounts[CandidateCensus.Table] = LoadCandidates(con, census, bundles);
                 Lap("manifest");
@@ -2276,6 +2300,7 @@ public static partial class CatalogBuilder
                     .. OlderSchemaCheck(bundles, engines) is { } older ? [older] : Array.Empty<CatalogCheck>(),
                     .. AnnotationsActive && exclusions.Count > 0 ? [RunExclusionCheck(con, exclusions)] : Array.Empty<CatalogCheck>(),
                     .. census is not null ? CensusChecks(census, bundles) : Array.Empty<CatalogCheck>(),
+                    .. datasetChecks,
                 ];
                 var failed = checks.Where(c => !c.Ok).ToList();
                 if (failed.Count > 0)
@@ -3639,7 +3664,7 @@ public static partial class CatalogBuilder
         var views = viewNames.ToHashSet(StringComparer.Ordinal);
         foreach (var name in DerivedTables.Concat(viewNames))
         {
-            if ((name is AnnotationsTable or RunExclusionsTable or RestrictionsTable or DepositsTable or ModificationCategoriesTable or QuantificationMethodsTable or CoElutingFormsTable || PrideTables.Contains(name)) && !AnnotationsActive) continue;
+            if ((name is AnnotationsTable or RunExclusionsTable or RestrictionsTable or DepositsTable or ModificationCategoriesTable or QuantificationMethodsTable or CoElutingFormsTable or DatasetChecksTable || PrideTables.Contains(name)) && !AnnotationsActive) continue;
             var rows = Count(con, $"SELECT count(*) FROM \"{name}\"");
             Exec(con, "INSERT INTO catalog_tables VALUES (?, ?, ?)", name, rows, views.Contains(name) ? "view" : "derived");
         }

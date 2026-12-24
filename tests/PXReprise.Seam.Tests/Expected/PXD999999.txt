@@ -72,7 +72,7 @@ catalog_engine_artefacts: 0
 catalog_meta: 1
 catalog_reconciliation: 5
 catalog_study_bundles: 0
-catalog_tables: 96
+catalog_tables: 98
 clock_features: 0
 clock_models: 0
 curated_design_factors: 0
@@ -80,7 +80,9 @@ curated_run_design: 0
 curated_sample_characteristics: 0
 dataset_annotations: 1
 dataset_candidates: 0
+dataset_checks: 0
 dataset_databases: 2
+dataset_fitness: 0
 dataset_overview: 1
 dataset_restrictions: 0
 datasets: 1

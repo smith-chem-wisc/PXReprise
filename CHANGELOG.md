@@ -15,6 +15,12 @@ A new version of the engine never changes a finished result. Methods live in ver
 
 ## Unreleased
 
+- **Every dataset can say what was checked, and what was not** (catalog format 22). The operator registers checks in the manifest (`dataset_checks`) and names a
+  file of results; the build writes `not_checked` for every dataset without one, and for every result made on an earlier bundle. `dataset_checks` holds the results,
+  `dataset_fitness` the worst per dataset and check, and `dataset_overview.checks` the states. A `datarepo_sql` answer names the checks its datasets did not pass
+  (`checks_not_passed`). Nothing restricts a dataset or stops a build ([operating.md](docs/data/operating.md)).
+  **Adopting:** a swap and a catalog rebuild. Nothing is ingested again, and nothing changes in an answer until the manifest registers a check.
+
 ## 1.5.0 (2026-12-24)
 
 A question says which group a comparison puts on top, isobaric datasets can have GO and Reactome, and an update or a restart no longer repeats finished probes.
