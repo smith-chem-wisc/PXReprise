@@ -10,8 +10,8 @@ namespace PXReprise.Catalog;
 /// and its sha256.</summary>
 public sealed record GoDatabaseFile(string Name, string Path, string Sha256);
 
-/// <summary>What go's engines read of one bundle: its protein-group file (null when the search wrote none, as an isobaric
-/// one does, GO-D14) and its searched databases by role.</summary>
+/// <summary>What go's engines read of one bundle: its protein-group file (null for a DIA search, whose groups no GO engine
+/// reads yet, and for a search that wrote none) and its searched databases by role.</summary>
 /// <param name="Targets">The target databases, in file-name order: the annotation databases (GO-D5).</param>
 /// <param name="Contaminants">The contaminant panels the search also read, which are never annotation input.</param>
 public sealed record GoSearchInputs(string? ProteinGroupsPath, string? ProteinGroupsSha256,
@@ -133,10 +133,11 @@ public static partial class CatalogBuilder
     }
 
     /// <summary>The bundle's protein-group file and searched databases, from its own <c>sources</c>: role
-    /// <c>protein_group_quant</c>, and each <c>protein_database:*</c> split by MetaMorpheus's contaminant rule.</summary>
+    /// <c>protein_group_quant</c> (AllQuantifiedProteinGroups.tsv), or <c>protein_groups</c> (AllProteinGroups.tsv) for an isobaric search, which
+    /// writes no quantified-groups file (go GO-D14, go D46), and each <c>protein_database:*</c> split by MetaMorpheus's contaminant rule.</summary>
     public static GoSearchInputs GoInputsOf(BundleRef bundle)
     {
-        string? groupsPath = null, groupsSha = null;
+        string? groupsPath = null, groupsSha = null, isobaricPath = null, isobaricSha = null;
         var targets = new List<GoDatabaseFile>();
         var contaminants = new List<GoDatabaseFile>();
         foreach (var item in SourcesPy.Get(bundle.Manifest, "sources") as IEnumerable<object?> ?? [])
@@ -147,9 +148,12 @@ public static partial class CatalogBuilder
             var sha = SourcesPy.Get(source, "sha256") as string;
             if (role == "protein_group_quant")
                 (groupsPath, groupsSha) = (path, sha);
+            else if (role == "protein_groups")
+                (isobaricPath, isobaricSha) = (path, sha);
             else if (role.StartsWith("protein_database:", StringComparison.Ordinal) && path is not null && sha is not null)
                 (ProteinDb.IsContaminantDatabase(path) ? contaminants : targets).Add(new GoDatabaseFile(role["protein_database:".Length..], path, sha));
         }
+        if (groupsSha is null) (groupsPath, groupsSha) = (isobaricPath, isobaricSha);
         return new GoSearchInputs(groupsPath, groupsSha,
             targets.OrderBy(t => t.Name, StringComparer.Ordinal).ToList(), contaminants.OrderBy(t => t.Name, StringComparer.Ordinal).ToList());
     }
@@ -259,7 +263,7 @@ public static partial class CatalogBuilder
             string? why =
                 search.ProteinGroupsSha256 is null ? (IsDiaBundle(b)
                     ? "a DIA search, whose protein groups no GO engine reads yet"
-                    : "no protein-group file (an isobaric search is not annotated, GO-D14)")
+                    : "no protein-group file")
                 : search.Targets.Count == 0 ? "no target database"
                 : matched.Count == 0 ? $"no {Runner.GoResolveMembers} artefact"
                 : ontology is null ? $"no {Runner.GoCategorizeTerms} artefact"

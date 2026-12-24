@@ -24,6 +24,10 @@ A new version of the engine never changes a finished result. Methods live in ver
 - **`pxreprise differential --question question.toml --accession PXD012345`** gives a finished search the strata and the group order the batch would.
 - **Adopting group orders:** a swap. Existing comparisons keep their direction until their statistics are run again from the finished searches. Update
   every machine of the batch before the question gets the table: an older version refuses a question that holds it.
+- **Isobaric (TMT, iTRAQ) datasets can have GO, compartments and Reactome.** `go.resolve_members` refused them, because such a search writes no
+  `AllQuantifiedProteinGroups.tsv`. It now reads their `AllProteinGroups.tsv` (go GO-D14). On aging's store that is 139 datasets.
+  **Adopting:** a swap, `datarepo run go.resolve_members` on each isobaric dataset, and a publish. Nothing is ingested again, and what exists for
+  other datasets stays valid. A DIA search is still refused.
 
 ## 1.4.3 (2026-12-24)
 

@@ -330,7 +330,8 @@ and any dataset the census does not include, in `catalog_checks` (kind `census`)
       dataset per distinct set of searched files.
     - `go.resolve_members <PXD...>`: no `--input`. Which database entry each member of each dataset's protein groups
       takes, against all the files that search read: one artefact per search. It reads
-      `AllQuantifiedProteinGroups.tsv`, so an isobaric search is refused (GO-D14) and served no GO.
+      `AllQuantifiedProteinGroups.tsv`, or an isobaric search's `AllProteinGroups.tsv` (go GO-D14). Give it every dataset that is not DIA:
+      a DIA search is refused and served no GO or Reactome groups yet. The file must still be where the ingest read it.
 
     A new go.obo re-runs `go.categorize_terms` and `go.annotate_databases`; a new map, only `go.categorize_terms`; a
     re-ingest that reads the same files, nothing. For example:

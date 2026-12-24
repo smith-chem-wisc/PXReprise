@@ -495,8 +495,8 @@ public static class GoReferenceEngines
 
     /// <summary>Resolves the members of every bundle not already resolved with these files, one artefact per bundle.</summary>
     /// <param name="definitionId"><see cref="MemberDefinitionId"/> in production; refused when null or empty.</param>
-    /// <exception cref="RunnerException">No definition id, any --input, a bundle with no protein-group file (an isobaric
-    /// search, GO-D14) or no target database, a file that no longer hashes to what the bundle recorded, a development
+    /// <exception cref="RunnerException">No definition id, any --input, a bundle with no protein-group file (a DIA
+    /// search's is not read yet) or no target database, a file that no longer hashes to what the bundle recorded, a development
     /// datarepo, or mzLib's file failing acceptance.</exception>
     public static RunResult ResolveMembersRun(string store, IReadOnlyList<BundleRef> bundles, IReadOnlyDictionary<string, string> inputs,
         string? definitionId, IReadOnlyDictionary<string, object?>? install = null, IReadOnlyDictionary<string, string>? release = null)
@@ -515,8 +515,8 @@ public static class GoReferenceEngines
             if (search.ProteinGroupsPath is null || search.ProteinGroupsSha256 is null)
                 throw new RunnerException(CatalogBuilder.IsDiaBundle(bundle)
                     ? $"{where} is a DIA search, and this engine does not read AllDiaProteinGroups.tsv yet, so its groups are not annotated."
-                    : $"{where} records no `protein_group_quant` source in bundle.json, so there are no groups to resolve (an isobaric "
-                    + "search writes no AllQuantifiedProteinGroups.tsv and is not annotated, GO-D14).");
+                    : $"{where} records neither a `protein_group_quant` nor a `protein_groups` source in bundle.json, so there are no "
+                    + "groups to resolve.");
             if (search.Targets.Count == 0)
                 throw new RunnerException($"{where} records no searched target database (`protein_database:*` in bundle.json's sources).");
             var repeated = search.Targets.GroupBy(t => t.Name, StringComparer.Ordinal).Where(g => g.Count() > 1).Select(g => g.Key).ToList();
