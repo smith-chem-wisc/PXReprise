@@ -15,10 +15,6 @@ A new version of the engine never changes a finished result. Methods live in ver
 
 ## Unreleased
 
-- **Statistics that count individuals can be registered.** mzLib #1711 adds `n_individuals_numerator` and `n_individuals_denominator` to
-  `DifferentialResults.tsv`, and `differential.register` refused any column it did not know. Both are served in `differential_results`: NULL
-  means not known, never "as many as samples". This must be on the publishing machine before the engine takes that mzLib.
-  **Adopting:** a swap and a catalog rebuild. Registered statistics stay valid, with NULL in both until they are run again with that mzLib.
 - **A DIA dataset says which modified precursors are probably their unmodified form's signal** (catalog format 21). MetaMorpheus 1.1.17 and later
   list them, mostly deamidation. `precursors_1pct.co_elutes_with_unmodified` is the flag, NULL where nobody looked, and
   `dia_co_eluting_forms` holds the evidence. Nothing is removed: every table, view and count keeps its rows.
@@ -41,6 +37,10 @@ A new version of the engine never changes a finished result. Methods live in ver
   transgene searched beside the mouse proteome (APOE4 in an Alzheimer's mouse) read as mouse. It is now the taxon that the protein's own
   database entry names.
   **Adopting:** a swap. Only a dataset that holds such a protein gets a new bundle id, so only that one is ingested again: PXD071775, on aging's store.
+- **Statistics that count individuals can be registered.** mzLib #1711 adds `n_individuals_numerator` and `n_individuals_denominator` to
+  `DifferentialResults.tsv`, and `differential.register` refused any column it did not know. Both are served in `differential_results`: NULL
+  means not known, never "as many as samples". This must be on the publishing machine before the engine takes that mzLib.
+  **Adopting:** a swap and a catalog rebuild. Registered statistics stay valid, with NULL in both until they are run again with that mzLib.
 
 ## 1.4.3 (2026-12-24)
 
