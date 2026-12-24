@@ -532,7 +532,11 @@ public class McpTests
             foreach (var (tool, expected) in tools.Zip(python))
             {
                 Assert.That(tool.ProtocolTool.Title, Is.EqualTo((string)expected!["title"]!));
-                Assert.That(tool.Description, Is.EqualTo(SinceStep2((string)expected["description"]!)));
+                Assert.That(tool.Description, Is.EqualTo(SinceStep2((string)expected["description"]!)
+                    .Replace("raw file or definition and get back", "raw file, definition, gene ontology (GO) term or Reactome pathway and get back", StringComparison.Ordinal)));
+                // Two kinds of search came after the Python: REQ-DATAREPO-12.
+                if (tool.Name == "datarepo_search")
+                    foreach (var kind in new[] { "go_term", "pathway" }) expected["inputSchema"]!["properties"]!["kind"]!["anyOf"]![0]!["enum"]!.AsArray().Add(kind);
                 Assert.That(JsonNode.DeepEquals(JsonNode.Parse(tool.ProtocolTool.InputSchema.GetRawText()), expected["inputSchema"]), tool.Name);
                 Assert.That(JsonNode.DeepEquals(JsonNode.Parse(tool.ProtocolTool.OutputSchema!.Value.GetRawText()), expected["outputSchema"]), tool.Name);
             }
@@ -559,7 +563,7 @@ public class McpTests
             Assert.That(invalid.IsError, Is.True);
             Assert.That(((TextContentBlock)invalid.Content[0]).Text, Is.EqualTo(
                 "Error executing tool datarepo_search: 1 validation error for datarepo_searchArguments\n"
-                + "kind\n  Input should be 'dataset', 'protein', 'peptide', 'modification', 'sample', 'run', 'definition' or 'localization' "
+                + "kind\n  Input should be 'dataset', 'protein', 'peptide', 'modification', 'sample', 'run', 'definition', 'localization', 'go_term' or 'pathway' "
                 + "[type=literal_error, input_value='nope', input_type=str]\n"
                 + "    For further information visit https://errors.pydantic.dev/2.12/v/literal_error"));
         }

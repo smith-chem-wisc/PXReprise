@@ -139,8 +139,11 @@ public sealed partial class CatalogServer : IDisposable
     public static readonly IReadOnlySet<string> SampleTables = new HashSet<string>(StringComparer.Ordinal) { "samples", "sample_characteristics" };
 
     /// <summary>The search kinds, in the order an omitted <c>kind</c> searches them.</summary>
-    public static readonly IReadOnlyList<string> SearchKinds =
-        ["dataset", "protein", "peptide", "modification", "sample", "run", "definition", "localization"];
+    /// <remarks>The last two are later than datarepo 0.32.0, whose answers a server of its schema still gives.</remarks>
+    public static IReadOnlyList<string> SearchKinds => SchemaContract.IsPython0320 ? AllSearchKinds.Take(8).ToList() : AllSearchKinds;
+
+    private static readonly IReadOnlyList<string> AllSearchKinds =
+        ["dataset", "protein", "peptide", "modification", "sample", "run", "definition", "localization", "go_term", "pathway"];
 
     public Sandbox Box { get; }
 

@@ -15,7 +15,7 @@ public sealed partial class CatalogServer
 
     private delegate (List<Dictionary<string, object?>> Rows, List<Dictionary<string, object?>> Sources) SearchSource(string query, int limit);
 
-    /// <summary>Find the ids behind a name: a dataset, protein, gene, peptide, modification or tissue.</summary>
+    /// <summary>Find the ids behind a name: a dataset, protein, gene, peptide, modification, tissue, GO term or pathway.</summary>
     /// <param name="query">What to look for. An accession, a gene symbol, a peptide sequence, a modification name, a
     /// tissue or free text.</param>
     /// <param name="kind">Restrict to one of <see cref="SearchKinds"/>. Omit to search them all.</param>
@@ -103,6 +103,8 @@ public sealed partial class CatalogServer
         "run" => SearchRun,
         "definition" => SearchDefinition,
         "localization" => SearchLocalization,
+        "go_term" => SearchGoTerm,
+        "pathway" => SearchPathway,
         _ => throw new ArgumentOutOfRangeException(nameof(kind)),
     };
 
@@ -334,7 +336,9 @@ public sealed partial class CatalogServer
                 + "c.organelle_category, c.organelle_subcategory, "
                 + "l.evidence, count(DISTINCT l.protein_accession) AS n_proteins, "
                 + "list_sort(list(DISTINCT l.protein_accession))[1:10] AS examples "
-                + "FROM protein_localizations l LEFT JOIN organelle_term_categories c "
+                // The categories repeat for each dataset (65 times over on aging's catalog, where that made every search take 40 s): read each once.
+                + "FROM protein_localizations l LEFT JOIN (SELECT DISTINCT compartment, go_release, category_map_name, organelle_map_version, "
+                + "organelle_category, organelle_subcategory FROM organelle_term_categories) c "
                 + "ON c.compartment = l.compartment AND c.go_release = l.go_release "
                 + "WHERE lower(l.compartment) LIKE ? OR lower(coalesce(c.organelle_category, '')) LIKE ? "
                 + "OR lower(coalesce(c.organelle_subcategory, '')) LIKE ? "
@@ -352,6 +356,40 @@ public sealed partial class CatalogServer
             [like, like], limit);
         sources.Add(Source("protein_annotations", annotations.Count));
         return (rows.Concat(annotations).ToList(), sources);
+    }
+
+    /// <summary>A gene ontology term by its name or its id (REQ-DATAREPO-12). The best match is first: the id, the whole name, then
+    /// the shortest name that holds the words, a term the ontology still uses before an obsolete one.</summary>
+    private (List<Dictionary<string, object?>>, List<Dictionary<string, object?>>) SearchGoTerm(string query, int limit)
+    {
+        var lower = PyValues.Lower(query);
+        var rows = Maybe("go_terms",
+            "SELECT go_id, go_name, aspect, obsolete, go_release FROM go_terms WHERE lower(go_id) = ? OR lower(go_name) LIKE ? "
+            + "ORDER BY lower(go_id) = ? DESC, obsolete, lower(go_name) = ? DESC, length(go_name), go_id",
+            [lower, $"%{lower}%", lower, lower], limit);
+        return (rows, [Source("go_terms", rows.Count,
+            "matched on the term's NAME and id, not on its synonyms. A protein is annotated to the most specific term, so take a term's descendants with it "
+            + "(`go_closure`)", ["go_id", "go_name"])]);
+    }
+
+    /// <summary>A Reactome pathway by its name or its id, one hit per pathway whatever the number of species it is drawn in.</summary>
+    /// <remarks>Reactome numbers a pathway once per species, sixteen of them, so a list of ids would be the same name sixteen times. The ids
+    /// given are those of the species that the searched databases are annotated in.</remarks>
+    private (List<Dictionary<string, object?>>, List<Dictionary<string, object?>>) SearchPathway(string query, int limit)
+    {
+        var lower = PyValues.Lower(query);
+        var searched = Box.HasTable("reactome_membership") ? "(SELECT DISTINCT pathway_species FROM reactome_membership WHERE pathway_species IS NOT NULL)" : "(SELECT '')";
+        var rows = Maybe("reactome_pathways",
+            "SELECT arg_min(name, (species_name <> 'Homo sapiens', pathway_id)) AS pathway_name, coalesce(human_equivalent_id, pathway_id) AS human_or_own_id, "
+            + $"coalesce(list(pathway_id ORDER BY pathway_id) FILTER (WHERE split_part(pathway_id, '-', 2) IN {searched}), []) AS pathway_ids, "
+            + "count(DISTINCT species_name) AS n_species, any_value(reactome_release) AS reactome_release FROM reactome_pathways GROUP BY 2 "
+            + "HAVING bool_or(lower(pathway_id) = ? OR lower(name) LIKE ?) "
+            + "ORDER BY bool_or(lower(pathway_id) = ?) DESC, lower(pathway_name) = ? DESC, length(pathway_name), 2",
+            [lower, $"%{lower}%", lower, lower], limit);
+        return (rows, [Source("reactome_pathways", rows.Count,
+            "one hit per pathway. `pathway_ids` are its ids in the species whose proteins this catalog annotates (HSA human, MMU mouse, RNO rat): use the "
+            + "id of YOUR dataset's species. A species' version can hold far fewer proteins than the human one, so few hits there is not \"no change\"",
+            ["pathway_id", "name"])]);
     }
 
     // --- sql ------------------------------------------------------------------------------------------

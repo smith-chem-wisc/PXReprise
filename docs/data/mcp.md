@@ -126,7 +126,7 @@ reads therefore cannot fall out of step with the column it describes.
 ### `datarepo_search(query, kind=None, limit=25)`
 
 Finds the **ids** behind a name: a dataset accession, a UniProt accession, a gene symbol, a peptide
-sequence, a modification, a tissue, a cell type, a raw file, a definition. `kind` restricts it;
+sequence, a modification, a tissue, a cell type, a raw file, a definition, a GO term, a Reactome pathway. `kind` restricts it;
 omitted, every kind is searched, so a query never has to be classified before it can be answered.
 
 It returns the hits **and `searched`** — every source it looked in, with the rows that source holds
@@ -145,6 +145,9 @@ also scoped to the datasets actually held, never to proteomics.
 
 Decoys are **marked, not hidden**. `protein_index` is built from the search's protein *list*, so
 `LMNA` and `DECOY_LMNA` both match a search for `LMNA`; unmarked they would read as two proteins.
+
+A **GO term** (`go_term`) or a **Reactome pathway** (`pathway`) is found by its name or id. Reactome numbers a pathway once per species, so a pathway is
+one hit, with its ids in the species whose proteins this catalog annotates. Use the id of your dataset's species.
 
 ### `datarepo_sql(query, max_rows=None)`
 

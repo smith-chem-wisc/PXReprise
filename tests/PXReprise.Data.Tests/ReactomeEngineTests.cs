@@ -4,6 +4,7 @@ using PXReprise.Bundle;
 using PXReprise.Catalog;
 using PXReprise.DataCli;
 using PXReprise.Ingest;
+using PXReprise.Mcp;
 using PXReprise.Runner;
 using Proteomics;
 using UsefulProteomicsDatabases.Pathways;
@@ -384,6 +385,35 @@ public class ReactomeEngineTests
                 Assert.That(built.Checks.Where(c => c.Name.StartsWith("kegg.", StringComparison.Ordinal)).All(c => c.Ok));
             });
         }
+    }
+
+    /// <summary>REQ-DATAREPO-12: a pathway is found by its name or by any species' id, once, with the ids of the species annotated here.</summary>
+    [Test]
+    public void SearchFindsAPathwayByNameOnceForAllItsSpecies()
+    {
+        var bundle = IngestWithReactome();
+        var before = Build(Path.Combine(_root, "none.duckdb")).Path;
+        RunAll(bundle);
+        var catalog = Build(Path.Combine(_root, "catalog.duckdb")).Path;
+        var name = Rows(catalog, "SELECT name FROM reactome_pathways WHERE pathway_id = 'R-HSA-77289'").Single();
+        using var server = new CatalogServer(catalog);
+        List<Dictionary<string, object?>> Hits(string query) =>
+            ((Dictionary<string, object?>)server.Search(query)["hits"]!).GetValueOrDefault("pathway") as List<Dictionary<string, object?>> ?? [];
+        Assert.Multiple(() =>
+        {
+            foreach (var query in new[] { name, name.ToUpperInvariant(), "R-HSA-77289", "r-mmu-77289" })
+            {
+                var first = Hits(query).First();
+                Assert.That(first["pathway_name"], Is.EqualTo(name), query);
+                Assert.That(first["human_or_own_id"], Is.EqualTo("R-HSA-77289"), query);
+                Assert.That(first["pathway_ids"], Is.EqualTo(new[] { "R-HSA-77289" }), "the one species whose proteins are annotated here");
+                Assert.That(first["n_species"], Is.GreaterThan(1L), query);
+            }
+            Assert.That(Hits(name).Count(h => Equals(h["pathway_name"], name)), Is.EqualTo(1));
+            Assert.That(Hits("no such pathway"), Is.Empty);
+        });
+        using var none = new CatalogServer(before);
+        Assert.That(none.Search(name)["searched_but_empty"], Has.Member("reactome_pathways").And.Member("go_terms"));
     }
 
     [Test]

@@ -50,11 +50,11 @@ public static class Mcp
             "search",
             "Find the ids behind a name",
             "Look up a dataset accession, UniProt accession, gene symbol, peptide sequence, "
-            + "modification, tissue, cell type, raw file or definition and get back the ids needed "
+            + "modification, tissue, cell type, raw file, definition, gene ontology (GO) term or Reactome pathway and get back the ids needed "
             + "to query it. Returns the hits AND the list of sources searched with the rows each "
             + "one holds, so that 'no hits' can be told apart from 'that table is empty in this "
             + "catalog'. Use it before writing SQL against an identifier you have not confirmed.",
-            """{"properties":{"query":{"title":"Query","type":"string"},"kind":{"anyOf":[{"enum":["dataset","protein","peptide","modification","sample","run","definition","localization"],"type":"string"},{"type":"null"}],"default":null,"title":"Kind"},"limit":{"default":25,"title":"Limit","type":"integer"}},"required":["query"],"type":"object","title":"datarepo_searchArguments"}""",
+            """{"properties":{"query":{"title":"Query","type":"string"},"kind":{"anyOf":[{"enum":["dataset","protein","peptide","modification","sample","run","definition","localization","go_term","pathway"],"type":"string"},{"type":"null"}],"default":null,"title":"Kind"},"limit":{"default":25,"title":"Limit","type":"integer"}},"required":["query"],"type":"object","title":"datarepo_searchArguments"}""",
             """{"type":"object","additionalProperties":true,"title":"datarepo_searchDictOutput"}"""),
         new(
             $"{ToolPrefix}sql",

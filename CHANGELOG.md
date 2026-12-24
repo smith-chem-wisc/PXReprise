@@ -60,6 +60,10 @@ MetaMorpheus 1.1.17 or later. Everything else in the store stays as it is.
   transgene searched beside the mouse proteome (APOE4 in an Alzheimer's mouse) read as mouse. It is now the taxon that the protein's own
   database entry names.
   **Adopting:** a swap. Only a dataset that holds such a protein gets a new bundle id, so only that one is ingested again: PXD071775, on aging's store.
+- **`datarepo_search` finds GO terms and Reactome pathways by name.** Two new kinds, `go_term` and `pathway`. A pathway is one hit with its id in each
+  species annotated here, where Reactome lists the same name up to sixteen times.
+- **A search no longer takes most of a minute.** The compartment part read every category once per dataset: 37 s and 45 s on aging's catalog, now 1 to 2 s.
+  **Adopting both:** a swap. No rebuild, and nothing is ingested again.
 - **Statistics that count individuals can be registered.** mzLib #1711 adds `n_individuals_numerator` and `n_individuals_denominator` to
   `DifferentialResults.tsv`, and `differential.register` refused any column it did not know. Both are served in `differential_results`: NULL
   means not known, never "as many as samples". This must be on the publishing machine before the engine takes that mzLib.
