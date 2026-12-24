@@ -214,7 +214,9 @@ public static partial class CatalogBuilder
                     ["feature_id"] = "The feature: for `protein_group`, its accessions `|`-joined, as mzLib wrote them.",
                     ["feature_accessions"] = "The feature's accessions, `;`-joined, as mzLib wrote them: `protein_groups.protein_group_id` "
                         + "without its `<dataset_id>:` prefix.",
-                    ["genes"] = "The members' gene names, as mzLib wrote them; NULL where none.",
+                    ["genes"] = "The gene names of the feature's proteins, `;`-joined. As mzLib wrote them; where it wrote none, a `protein_group` row has its "
+                        + "group's `protein_groups.genes`, put there by the catalog build (from format 20). A name can repeat: search with `LIKE`, and never count proteins by it. "
+                        + "NULL where neither names one.",
                     ["quantity"] = "What was compared, e.g. `abundance`.",
                     ["effect_type"] = "What the effect is, e.g. `abundance_log2_ratio`.",
                     ["quant_basis"] = "`mbr_kept` or `msms_only`.",
@@ -379,12 +381,24 @@ public static partial class CatalogBuilder
             var columns = DatasetProvenance.Concat(DifferentialColumns[table].Select(c => (c.Name, SqlType(c)))).Append(("artefact_id", "VARCHAR"));
             var empty = $"SELECT {string.Join(", ", columns.Select(c => $"CAST(NULL AS {c.Item2}) AS \"{c.Item1}\""))} WHERE false";
             var parts = registered.Select(a => (Artefact: a, Path: a.TablePath(table))).Where(p => p.Path is not null)
-                .Select(p => $"SELECT {Quote(byBundle[p.Artefact.Inputs["bundle"]].DatasetId)} AS dataset_id, {Quote(p.Artefact.Inputs["bundle"])} AS bundle_id, "
-                    + $"*, {Quote(p.Artefact.ArtefactId)} AS artefact_id FROM read_parquet({Quote(AsPosix(p.Path!))})")
+                .Select(p => (Bundle: byBundle[p.Artefact.Inputs["bundle"]], p.Artefact.ArtefactId, File: $"read_parquet({Quote(AsPosix(p.Path!))})"))
+                .Select(p => $"SELECT {Quote(p.Bundle.DatasetId)} AS dataset_id, {Quote(p.Bundle.BundleId)} AS bundle_id, "
+                    + $"*, {Quote(p.ArtefactId)} AS artefact_id FROM {(table == DifferentialResultsTable ? WithGroupGenes(p.Bundle, p.File) : p.File)}")
                 .ToList();
             Exec(con, $"CREATE {(views ? "VIEW" : "TABLE")} \"{table}\" AS\n{string.Join("\nUNION ALL BY NAME\n", parts.Prepend(empty))}");
             counts[table] = Count(con, $"SELECT count(*) FROM \"{table}\"");
         }
         return counts;
+    }
+
+    /// <summary>A stage's results with a blank <c>genes</c> filled from the bundle's own protein groups (aging REQ-DATAREPO-10): mzLib was
+    /// given no gene names, and left all 3,195,857 rows of aging's catalog blank, 99.6% of which name a group that has one.</summary>
+    private static string WithGroupGenes(BundleRef r, string file)
+    {
+        if (r.TablePath("protein_groups") is not { } groups) return file;
+        return $@"(SELECT f.* REPLACE (CASE WHEN f.genes IS NOT NULL OR f.grain <> 'protein_group' THEN f.genes ELSE g.genes END AS genes)
+            FROM {file} f LEFT JOIN (
+                SELECT protein_group_id, nullif(array_to_string(genes, ';'), '') AS genes FROM read_parquet({Quote(AsPosix(groups))})
+            ) g ON g.protein_group_id = {Quote(r.DatasetId + ":")} || f.feature_accessions)";
     }
 }

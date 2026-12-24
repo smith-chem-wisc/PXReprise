@@ -67,7 +67,7 @@ annotation_sources: 0
 assay_runs: 0
 assays: 2
 catalog_bundles: 1
-catalog_checks: 74
+catalog_checks: 75
 catalog_engine_artefacts: 0
 catalog_meta: 1
 catalog_reconciliation: 5

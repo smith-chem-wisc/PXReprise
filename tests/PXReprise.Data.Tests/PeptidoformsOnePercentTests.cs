@@ -137,6 +137,62 @@ public class PeptidoformsOnePercentTests
             Is.EqualTo(Strings(con, "SELECT column_name FROM information_schema.columns WHERE table_name = 'peptidoforms' ORDER BY ordinal_position")));
     }
 
+    /// <summary><c>n_psms_1pct</c> (format 20): under every rule, a peptidoform's count is the PSMs the ingest's own test passes, less those
+    /// whose notch did not resolve where the rule leaves them out. One PSM per combination of status, q-values and notch.</summary>
+    [Test]
+    public void TheCountIsThePsmsTheIngestPasses()
+    {
+        using var con = new DuckDBConnection("DataSource=:memory:");
+        con.Open();
+        Exec(con, "CREATE TABLE datasets (dataset_id VARCHAR, confidence_rule VARCHAR)");
+        Exec(con, "CREATE TABLE psms (dataset_id VARCHAR, peptidoform VARCHAR, target_decoy VARCHAR, q_value DOUBLE, q_value_notch DOUBLE, pep_q_value DOUBLE, notch_ambiguous BOOLEAN)");
+        var expected = new List<string>();
+        var rows = new List<string>();
+        foreach (var rule in Identifications.RuleValues)
+        {
+            Exec(con, $"INSERT INTO datasets VALUES ('{rule}', '{rule}')");
+            var n = 0;
+            foreach (var status in Statuses)
+                foreach (var ambiguous in new bool?[] { null, false, true })
+                    foreach (var q in Values)
+                        foreach (var notch in Values)
+                            foreach (var pepQ in Values)
+                            {
+                                rows.Add($"('{rule}', 'PEPTIDE', '{status}', {Sql(q)}, {Sql(notch)}, {Sql(pepQ)}, {ambiguous?.ToString() ?? "NULL"})");
+                                if (status == "target" && Identifications.PassesRule(rule, q, notch, pepQ)
+                                    && !(rule == Identifications.RuleQValueAndNotch && ambiguous == true)) n++;
+                            }
+            Assert.That(n, Is.GreaterThan(0), rule);
+            // A form whose only PSM fails, and one of a dataset with PSMs that names none: both 0, a real answer.
+            rows.Add($"('{rule}', 'FAILS', 'target', 0.5, 0.5, 0.5, false)");
+            expected.AddRange([$"{rule}|FAILS|0", $"{rule}|NONE|0", $"{rule}|PEPTIDE|{n}"]);
+        }
+        // A dataset with no PSMs has nothing to count.
+        Exec(con, "INSERT INTO datasets VALUES ('dia', 'dia_q_value')");
+        expected.AddRange(["dia|FAILS|NULL", "dia|NONE|NULL", "dia|PEPTIDE|NULL"]);
+        foreach (var chunk in rows.Chunk(2000)) Exec(con, "INSERT INTO psms VALUES " + string.Join(", ", chunk));
+
+        var accepted = "SELECT dataset_id, peptidoform FROM datasets, (VALUES ('PEPTIDE'), ('FAILS'), ('NONE')) f(peptidoform)";
+        Assert.That(Strings(con, $"SELECT dataset_id || '|' || peptidoform || '|' || coalesce(n_psms_1pct::VARCHAR, 'NULL') FROM ({CatalogBuilder.PeptidoformsWithPsmsSelect(accepted)})"),
+            Is.EquivalentTo(expected));
+    }
+
+    /// <summary>A build refuses a catalog whose peptidoforms hold more passing spectra than their dataset, and names the dataset.</summary>
+    [Test]
+    public void MorePassingSpectraThanTheDatasetHasIsRefused()
+    {
+        using var con = new DuckDBConnection("DataSource=:memory:");
+        con.Open();
+        Exec(con, "CREATE TABLE dataset_overview AS SELECT * FROM (VALUES ('PXD1', 10), ('PXD2', 10), ('PXD3', NULL)) t(dataset_id, n_psms_1pct)");
+        Exec(con, "CREATE TABLE peptidoforms_1pct AS SELECT * FROM (VALUES ('PXD1', 4::BIGINT), ('PXD1', 6), ('PXD2', 4), ('PXD3', 4)) t(dataset_id, n_psms_1pct)");
+        var held = CatalogBuilder.PeptidoformPsmCheck(con).Single();
+        Assert.That((held.Ok, held.Observed), Is.EqualTo((true, (long?)0)), "equal is not over, and an unknown total refuses nothing");
+        Exec(con, "INSERT INTO peptidoforms_1pct VALUES ('PXD2', 7)");
+        var over = CatalogBuilder.PeptidoformPsmCheck(con).Single();
+        Assert.That((over.Ok, over.Observed), Is.EqualTo((false, (long?)1)));
+        Assert.That(over.Detail, Does.EndWith("PXD2 (11 against 10)"));
+    }
+
     /// <summary>A parity catalog of Python 0.32.0's schema records no rule, and keeps 0.32.0's q-value view.</summary>
     [Test]
     public void AParityCatalogKeepsTheQValueRule()
