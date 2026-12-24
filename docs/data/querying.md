@@ -54,6 +54,10 @@ decoy distribution or the score tail, use the view.
 `precursors_1pct` holds them, and `dataset_overview.n_precursors_1pct` counts each once however many runs found it. Never
 compare that count with a DDA dataset's PSMs.
 
+**A modified precursor can be its unmodified form's signal** (catalog format 21). `precursors_1pct.co_elutes_with_unmodified` carries the search's
+own warning, mostly on deamidation, and `dia_co_eluting_forms` its evidence. Nothing is removed for it: add
+`WHERE co_elutes_with_unmodified IS NOT TRUE` where a modification is the question. NULL means that nobody looked.
+
 **A DIA dataset may have no protein groups.** Its `n_protein_groups_1pct` is then NULL. Use `peptidoforms_1pct`, and don't count
 its accessions as proteins: a peptide there carries every accession it matches.
 

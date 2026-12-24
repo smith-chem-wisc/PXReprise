@@ -15,6 +15,11 @@ A new version of the engine never changes a finished result. Methods live in ver
 
 ## Unreleased
 
+- **A DIA dataset says which modified precursors are probably their unmodified form's signal** (catalog format 21). MetaMorpheus 1.1.17 and later
+  list them, mostly deamidation. `precursors_1pct.co_elutes_with_unmodified` is the flag, NULL where nobody looked, and
+  `dia_co_eluting_forms` holds the evidence. Nothing is removed: every table, view and count keeps its rows.
+  **Adopting:** a swap and a catalog rebuild, whose first publish derives every deposit's rows once more. Only a DIA dataset searched by 1.1.17 or
+  later gets a new bundle id, and it has the flag once it is ingested again.
 - **Isobaric (TMT, iTRAQ) datasets can have GO, compartments and Reactome.** `go.resolve_members` refused them, because such a search writes no
   `AllQuantifiedProteinGroups.tsv`. It now reads their `AllProteinGroups.tsv` (go GO-D14). On aging's store that is 139 datasets.
   **Adopting:** a swap, `datarepo run go.resolve_members` on each isobaric dataset, and a publish. Nothing is ingested again, and what exists for

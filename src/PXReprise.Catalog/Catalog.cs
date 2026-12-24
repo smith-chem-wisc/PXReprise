@@ -284,8 +284,9 @@ public static partial class CatalogBuilder
     /// <c>reactome_group_pathways</c> are derived from them and go's member resolution; the nine tables are in every catalog,
     /// empty when no Reactome release is served. "19" was released in PXReprise 1.2.0. "20" adds <c>peptidoforms_1pct.n_psms_1pct</c>, the
     /// spectra of a peptidoform that pass the search's own rule (<c>CatalogPeptidoformPsms.cs</c>; aging REQ-DATAREPO-9), with a check,
-    /// and fills <c>differential_results.genes</c> from <c>protein_groups</c> where mzLib wrote none.</remarks>
-    public static string CatalogVersion => SchemaContract.IsPython0320 ? "8" : "20";
+    /// and fills <c>differential_results.genes</c> from <c>protein_groups</c> where mzLib wrote none. "20" was released in PXReprise 1.4.3. "21" adds
+    /// <c>dia_co_eluting_forms</c> and <c>precursors_1pct.co_elutes_with_unmodified</c> (<c>CatalogCoElutingForms.cs</c>; PXR-R101).</remarks>
+    public static string CatalogVersion => SchemaContract.IsPython0320 ? "8" : "21";
 
     /// <summary>Bundle tables a catalog does not hold. PSMs are archived per deposit, never in a catalog (PXReprise's
     /// public-data contract, rule 3; D48 step 2): they are 82% of a store's bytes, and nothing served from a catalog
@@ -446,6 +447,7 @@ public static partial class CatalogBuilder
         DepositReferencesTable,
         ModificationCategoriesTable,
         QuantificationMethodsTable,
+        CoElutingFormsTable,
     ];
 
     /// <summary>Views that apply the producing search engine's acceptance rule, so no caller has to restate
@@ -1402,7 +1404,7 @@ public static partial class CatalogBuilder
                 + "0 is a real answer: the peptide passed on its own q-value and none of its spectra did, which is weaker evidence. "
                 + "NULL in a DIA dataset, which has no spectra to count.",
         }),
-        [PrecursorsOnePercentView] = new(PrecursorsOnePercentDoc, new Dictionary<string, string>(StringComparer.Ordinal)),
+        [PrecursorsOnePercentView] = new(PrecursorsOnePercentDoc, new Dictionary<string, string>(StringComparer.Ordinal) { [CoElutesColumn] = CoElutesDoc }),
         ["protein_groups_1pct"] = new(
             "`protein_groups` at 1% group-level FDR: anything not a decoy -- CONTAMINANTS ARE "
             + "INCLUDED, because the producer counts them and they are real measurements of real "
@@ -1512,6 +1514,7 @@ public static partial class CatalogBuilder
                     + "this view exists for.",
             }),
         [QuantificationMethodsTable] = QuantificationMethodsDoc(),
+        [CoElutingFormsTable] = CoElutingFormsDoc(),
         [ModificationCategoriesTable] = new(
             "One row per dataset and modification name: the category MetaMorpheus wrote it under, read at build from "
             + "`peptidoforms.engine_full_sequences`. Join it to `ptm_sites` on (`dataset_id`, `modification_name`). "
@@ -2239,6 +2242,7 @@ public static partial class CatalogBuilder
                     CreateRestrictions(con, restrictions);
                     CreateDeposits(con);
                     CreateQuantificationMethods(con, bundles);
+                    CreateCoElutingForms(con, bundles);
                     PrideRecords.CreateTables(con, pride);
                     foreach (var (name, body) in RunViews) Exec(con, $"CREATE VIEW \"{name}\" AS {body}");
                 }
@@ -3633,7 +3637,7 @@ public static partial class CatalogBuilder
         var views = viewNames.ToHashSet(StringComparer.Ordinal);
         foreach (var name in DerivedTables.Concat(viewNames))
         {
-            if ((name is AnnotationsTable or RunExclusionsTable or RestrictionsTable or DepositsTable or ModificationCategoriesTable or QuantificationMethodsTable || PrideTables.Contains(name)) && !AnnotationsActive) continue;
+            if ((name is AnnotationsTable or RunExclusionsTable or RestrictionsTable or DepositsTable or ModificationCategoriesTable or QuantificationMethodsTable or CoElutingFormsTable || PrideTables.Contains(name)) && !AnnotationsActive) continue;
             var rows = Count(con, $"SELECT count(*) FROM \"{name}\"");
             Exec(con, "INSERT INTO catalog_tables VALUES (?, ?, ?)", name, rows, views.Contains(name) ? "view" : "derived");
         }

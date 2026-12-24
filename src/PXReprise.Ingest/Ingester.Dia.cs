@@ -58,6 +58,7 @@ public static partial class Ingester
         if (File.Exists(peptidePath)) writer.AddSource(peptidePath, "dia_peptides", Dia.PeptideFile);
         else findings.Add(Finding(datasetId, "dia_peptides_missing", "warning",
             $"The search wrote no {Dia.PeptideFile}, so no peptidoform has a `peptide_q_value` and a DIA `peptidoforms_1pct` holds none."));
+        CoElutingForms.Keep(writer, c.ResultsDir, datasetId, c.RunNames);
         foreach (var name in Dia.CalibrationFiles)
         {
             var path = Join(c.ResultsDir, name);
