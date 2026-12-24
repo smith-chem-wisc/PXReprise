@@ -3905,19 +3905,19 @@ public class BatchRunnerTests
     public void ABatchStartRefusesADatarepoFromAnotherReleaseBeforeAnyDeposit()
     {
         var (runner, _, _, dir) = Runner("", "datarepo = 'D:/tools/datarepo/datarepo.exe'\n");
-        runner.DataRepoVersionForTest = ct => Task.FromResult((0, "datarepo 1.5.0\n", ""));
+        runner.DataRepoVersionForTest = ct => Task.FromResult((0, "datarepo 0.0.1\n", ""));
         var prepared = new List<string>();
         runner.PrepareForTest = (e, ct) => { prepared.Add(e.Accession); return Task.FromResult<Profile?>(null); };
 
         var ex = Assert.ThrowsAsync<ConfigException>(() => runner.RunAsync(new[] { new QueueEntry("PXD000961", "t", "mouse") }, CancellationToken.None));
 
         string engine = BatchRunner.ReleaseOf(Provenance.RunRecord.Versions()["pxreprise"]);
-        Assert.That(ex!.Message, Does.StartWith("machine.toml: datarepo D:/tools/datarepo/datarepo.exe reports 'datarepo 1.5.0', ")
+        Assert.That(ex!.Message, Does.StartWith("machine.toml: datarepo D:/tools/datarepo/datarepo.exe reports 'datarepo 0.0.1', ")
             .And.Contain($"this engine is pxreprise {engine}: use the datarepo from the same PXReprise release")
             .And.Contain($"prints 'datarepo {engine}'"));
         Assert.That(prepared, Is.Empty, "no deposit is touched");
         Assert.That(File.ReadAllText(Path.Combine(dir, "state", "batch.log")),
-            Does.Contain("batch refused: datarepo D:/tools/datarepo/datarepo.exe reports 'datarepo 1.5.0'"));
+            Does.Contain("batch refused: datarepo D:/tools/datarepo/datarepo.exe reports 'datarepo 0.0.1'"));
         Assert.That(File.Exists(Path.Combine(dir, "state", "driver.pid")), Is.False, "the refused driver gives up its claim");
 
         runner.DataRepoVersionForTest = ct => Task.FromResult((134, "", "Segmentation fault\n"));

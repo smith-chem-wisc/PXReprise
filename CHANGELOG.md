@@ -15,6 +15,16 @@ A new version of the engine never changes a finished result. Methods live in ver
 
 ## Unreleased
 
+## 1.5.0 (2026-12-24)
+
+A question says which group a comparison puts on top, isobaric datasets can have GO and Reactome, and an update or a restart no longer repeats finished probes.
+
+**MetaMorpheus:** no change. **Machine file:** no change. **Safe mid-batch?** Yes, but take in the probe worker's finished probes first, and update every
+machine before the question gets a `[group_orders]` table (both below).
+**Adopting:** a swap and a catalog rebuild (catalog format 21), which the next publish does; the first one derives every deposit's rows once more. Two
+kinds of dataset are ingested again to show what is new for them: one searched with a protein of another species, and a DIA dataset searched by
+MetaMorpheus 1.1.17 or later. Everything else in the store stays as it is.
+
 - **A new release no longer throws away the probe worker's finished probes.** The controller refused every probe made by the release before its own, and
   the worker downloaded and searched the same files again. It now takes a probe made by any release, and under any copy of the question, that it ran
   while the deposit was assigned, as long as the question still says the same of that deposit. The screens of the new release are asked again, as for
