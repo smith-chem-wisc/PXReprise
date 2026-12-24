@@ -71,6 +71,10 @@ public class ProteinNamesTests
                 Assert.That(text, Does.Contain(anchor), accession);
                 text = text.Replace(anchor, anchor + xml + "\n", StringComparison.Ordinal);
             }
+        // An entry that the search's results do not list.
+        if (named)
+            text = text[..text.LastIndexOf("</entry>", StringComparison.Ordinal)] + "</entry>\n<entry>\n<accession>Q9BYP8</accession>\n<protein><recommendedName><fullName>Keratin-associated protein 17-1"
+                + "</fullName></recommendedName></protein>\n" + Human + "\n<sequence>MCGSYYGNYYGK</sequence>\n" + text[text.LastIndexOf("</entry>", StringComparison.Ordinal)..];
         File.WriteAllBytes(Database, Encoding.UTF8.GetBytes(text));
         var provenance = Path.Combine(_root, "data", "work_root", "run_test", "PXD999999", "04_search", "provenance.json");
         File.WriteAllText(provenance, File.ReadAllText(provenance).Replace(before, BundleWriter.Sha256File(Database), StringComparison.Ordinal));
@@ -111,7 +115,7 @@ public class ProteinNamesTests
                 "component: Amyloid-beta protein 42", "component: Abeta42", "component: Piece antigen", "domain: A domain name",
             }));
             Assert.That(Of("P04843"), Is.EqualTo(new[] { "submitted: Taurine transporter" }));
-            Assert.That(names.Select(n => n.Accession).Distinct(), Is.EquivalentTo(Named.Keys), "the entry's first accession only");
+            Assert.That(names.Select(n => n.Accession).Distinct(), Is.EquivalentTo(Named.Keys.Append("Q9BYP8")), "the entry's first accession only");
             Assert.That(names.First(n => n.Accession == "P05141").Organism, Is.EqualTo("NCBITaxon:9606"));
             Assert.That(names.First(n => n.Accession == "P05141").OrganismName, Is.EqualTo("Homo sapiens"));
             Assert.That(names.First(n => n.Accession == "P04843").Organism, Is.Null);
@@ -166,10 +170,14 @@ public class ProteinNamesTests
             Assert.That(Found(server, "P04406"), Is.EqualTo(new[] { "P04406" }));
             Assert.That(Found(server, "%"), Is.Empty, "nothing to match on");
         });
+        var never = Hits(server, "keratin associated protein 17").Single();
+        Assert.That(new[] { never["protein_accession"], never["protein_name"], never["organism"], never["n_datasets"] },
+            Is.EqualTo(new object?[] { "Q9BYP8", "Keratin-associated protein 17-1", "NCBITaxon:9606", 0L }), "in the database, and in no dataset");
+        Assert.That(((List<Dictionary<string, object?>>)server.Search("keratin associated protein 17", "protein")["searched"]!)[0]["note"], Does.Contain("searched for and not found"));
         var searched = ((List<Dictionary<string, object?>>)server.Search("tau", "protein")["searched"]!);
         Assert.That(searched.Select(s => s["source"]), Is.EqualTo(new[] { "protein_index", "protein_names" }));
         var main = (List<object?>)server.Sql("SELECT count(*), count(DISTINCT accession), min(n_databases) FROM protein_names WHERE is_main")["rows"]!;
-        Assert.That((List<object?>)main.Single()!, Is.EqualTo(new object?[] { 4L, 4L, 1L }), "one main name per protein");
+        Assert.That((List<object?>)main.Single()!, Is.EqualTo(new object?[] { 5L, 5L, 1L }), "one main name per protein");
     }
 
     [Test]
