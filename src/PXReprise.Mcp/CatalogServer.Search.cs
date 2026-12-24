@@ -441,7 +441,9 @@ public sealed partial class CatalogServer
                 + "Read `peptidoforms_1pct` for them, where a peptide carries every accession it matches, so a count of "
                 + "accessions is not a count of proteins.";
         }
-        AddRulings(output, touched, NamedDatasets(query, result.Rows, DatasetIds));
+        var named = NamedDatasets(query, result.Rows, DatasetIds);
+        AddNotAnnotated(output, (touched ?? []).Select(t => (string)t["table"]!), named);
+        AddRulings(output, touched, named);
         if (result.Truncated)
         {
             output["truncated_by"] = result.TruncatedBy;

@@ -167,6 +167,11 @@ NULL there is not "unknown" (aging 078).
 When the statement reads `protein_groups` or `protein_groups_1pct` and a DIA dataset's protein groups are not in the catalog,
 the result also carries **`datasets_without_protein_groups`**, which names it. No row there is not "no protein".
 
+When the statement reads a table of a search's GO, compartments or Reactome (`go_group_status`, `go_group_members`, `protein_localizations`,
+`reactome_group_status`, `reactome_group_pathways`, `protein_reactome`) and some datasets were never annotated, the result names those that
+the statement or its rows name in **`datasets_not_annotated`**, and counts the rest in **`other_datasets_not_annotated`** with the statement that
+lists them. Zero rows for such a dataset is not a finding. `describe` of each of these tables gives the count too.
+
 When the statement reads statistics whose p-values are known to be too small (`differential_results`' peptide model, as
 QuantProject measured, and every TMT row made before `diff-1.2`), the result says so in **`p_values_too_small`**.
 
@@ -257,7 +262,7 @@ are built so that "no data" stays distinguishable from "no", in four places:
 | `describe()` | `tables_empty` — every table present with zero rows |
 | `describe(table)` | per-column non-null counts, and `all_null` on a column that holds nothing |
 | `search()` | `searched` with each source's row count, `searched_but_empty`, the columns matched and which of them are entirely NULL |
-| `sql()` | `tables_touched`, `empty_tables` when any is empty, `study_tables_on_these_samples` when a sample table has curated study rows beside it, `datasets_without_protein_groups` when it reads protein groups that a DIA dataset has none of, and `restricted_datasets` and `excluded_runs` when it reads numbers the operator has ruled on and names the dataset (`other_restricted_datasets` and `other_excluded_runs` count those it does not name), and `quantification_methods` when it reads `quant_values` and that table has a row |
+| `sql()` | `tables_touched`, `empty_tables` when any is empty, `study_tables_on_these_samples` when a sample table has curated study rows beside it, `datasets_not_annotated` or `other_datasets_not_annotated` when it reads GO, compartments or Reactome, `datasets_without_protein_groups` when it reads protein groups that a DIA dataset has none of, and `restricted_datasets` and `excluded_runs` when it reads numbers the operator has ruled on and names the dataset (`other_restricted_datasets` and `other_excluded_runs` count those it does not name), and `quantification_methods` when it reads `quant_values` and that table has a row |
 
 The column-level half matters as much as the table-level half. `samples` holds 57 rows with
 `organism_part`, `cell_type`, `disease`, `condition` and `cell_line` NULL on every one, so a search

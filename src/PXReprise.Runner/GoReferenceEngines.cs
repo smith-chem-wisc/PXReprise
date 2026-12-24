@@ -146,18 +146,6 @@ public static class GoReferenceEngines
             if (!File.Exists(path)) throw new RunnerException($"--input {role}={path}: no such file");
     }
 
-    /// <summary>The file is on disk and hashes to what the bundle recorded.</summary>
-    private static void RequireRecorded(string path, string recorded, string what, string whose)
-    {
-        if (!File.Exists(path))
-            throw new RunnerException($"{path} ({what} of {whose}) is not on disk. The runner fetches nothing: restore the file the bundle recorded.");
-        var actual = BundleWriter.Sha256File(path);
-        if (actual != recorded)
-            throw new RunnerException(
-                $"{path} now hashes to {actual}, and {whose} recorded {recorded}. It is not the file the search read, so "
-                + "annotating it would describe some other search.");
-    }
-
     private static GeneOntologyGraph LoadOntology(string path, string sha)
     {
         GeneOntologyGraph ontology;
@@ -304,7 +292,7 @@ public static class GoReferenceEngines
                 continue;
             }
             var whose = string.Join(", ", users.Select(b => $"{b.DatasetId} bundle {b.BundleId}"));
-            RequireRecorded(file.Path, sha, "a searched database", whose);
+            RecordedFile.Require(file.Path, sha, "a searched database", whose);
             ontology ??= LoadOntology(inputs["ontology"], oboSha);
             var where = $"{file.Name} ({sha[..12]})";
             // Loaded as the rest of the C# loads a searched database (Specificity, the bridge): no decoys, no sequence
@@ -532,8 +520,8 @@ public static class GoReferenceEngines
                 result.AlreadyDone.Add(ArtefactRef.Load(existing));
                 continue;
             }
-            RequireRecorded(search.ProteinGroupsPath, search.ProteinGroupsSha256, "the protein-group file", where);
-            foreach (var t in search.Targets) RequireRecorded(t.Path, t.Sha256, "a searched database", where);
+            RecordedFile.Require(search.ProteinGroupsPath, search.ProteinGroupsSha256, "the protein-group file", where);
+            foreach (var t in search.Targets) RecordedFile.Require(t.Path, t.Sha256, "a searched database", where);
             List<GoAnnotationGroup> groups;
             try
             {
