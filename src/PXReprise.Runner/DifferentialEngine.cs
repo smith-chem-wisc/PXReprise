@@ -28,8 +28,8 @@ namespace PXReprise.Runner;
 /// <item>each analysis's folder holds the results, decisions and metadata files; the metadata's <c>analysis_id</c> and
 /// <c>row_count</c> and the stage's counts agree with the files, every row names its analysis, and every results row its
 /// definition;</item>
-/// <item>both tables have exactly mzLib's header, the results with or without the covariate's three columns
-/// (<see cref="CatalogBuilder.DifferentialCovariateColumns"/>), and every cell reads as its column's type
+/// <item>both tables have exactly mzLib's header, the results with or without each set of columns a later mzLib added
+/// (<see cref="CatalogBuilder.DifferentialLaterColumns"/>), and every cell reads as its column's type
 /// (<see cref="CatalogBuilder.DifferentialResultColumns"/>): a blank cell is NULL, anything else unreadable is refused.</item>
 /// </list>
 /// <para><b>The artefact id</b> hashes the bundle id and every file of the stage by its path and sha256, so registering the
@@ -345,7 +345,7 @@ public static class DifferentialEngine
             }
 
             var rows = ReadTsv(Path.Combine(dir, ResultsFile), CatalogBuilder.DifferentialResultColumns, $"{name}/{ResultsFile}",
-                CatalogBuilder.DifferentialCovariateColumns);
+                CatalogBuilder.DifferentialLaterColumns);
             var expectedRows = Long(a, "rows");
             // diff-1.0 writes row_count as {"total": n, "by_status": {status: n}}.
             var count = m.TryGetProperty("row_count", out var rc) && rc.ValueKind == JsonValueKind.Object ? rc : default;
@@ -398,15 +398,15 @@ public static class DifferentialEngine
     }
 
     /// <summary>One tab-separated table, its header exactly <paramref name="columns"/>, each cell read as its column's type.</summary>
-    /// <param name="added">Columns an earlier writer did not have. A file with none of them is read, NULL in each; one with only some is refused.</param>
+    /// <param name="added">Sets of columns an earlier writer did not have. A file with none of a set is read, NULL in each; one with only some of it is refused.</param>
     /// <exception cref="RunnerException">Another header, a row of another width, or a cell that does not read.</exception>
-    public static List<IReadOnlyDictionary<string, object?>> ReadTsv(string path, IReadOnlyList<ColumnSpec> columns, string label, IReadOnlySet<string>? added = null)
+    public static List<IReadOnlyDictionary<string, object?>> ReadTsv(string path, IReadOnlyList<ColumnSpec> columns, string label, IReadOnlyList<IReadOnlySet<string>>? added = null)
     {
         var rows = new List<IReadOnlyDictionary<string, object?>>();
         using var reader = new StreamReader(path, new UTF8Encoding(false));
         var header = reader.ReadLine()?.TrimEnd('\r').Split('\t') ?? [];
-        var absent = columns.Where(c => added?.Contains(c.Name) == true && !header.Contains(c.Name, StringComparer.Ordinal)).Select(c => c.Name).ToList();
-        if (absent.Count == added?.Count) columns = columns.Where(c => !added.Contains(c.Name)).ToList();
+        var absent = (added ?? []).Where(set => !set.Overlaps(header)).SelectMany(set => set).ToHashSet(StringComparer.Ordinal);
+        columns = columns.Where(c => !absent.Contains(c.Name)).ToList();
         var names = columns.Select(c => c.Name).ToList();
         if (!header.SequenceEqual(names, StringComparer.Ordinal))
         {
