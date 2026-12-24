@@ -709,6 +709,7 @@ public sealed partial class CatalogServer : IDisposable
         if (table == CatalogBuilder.DifferentialResultsTable && HoldsSmallPValues) output["p_values_too_small"] = SmallPValuesMean;
         if (table == "ptm_pairs" && HoldsLabelledPairs) output["doubtful_modifications"] = DoubtfulPairsMean;
         if (table == "quant_values" && HoldsQuantificationMethods) output[CatalogBuilder.QuantificationMethodsTable] = CatalogBuilder.QuantificationMethodsMean;
+        AddNotAnnotated(output, [table], new HashSet<string>());
         return output;
     }
 

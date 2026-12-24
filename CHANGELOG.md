@@ -29,6 +29,11 @@ A new version of the engine never changes a finished result. Methods live in ver
 - **`pxreprise differential --question question.toml --accession PXD012345`** gives a finished search the strata and the group order the batch would.
 - **Adopting group orders:** a swap. Existing comparisons keep their direction until their statistics are run again from the finished searches. Update
   every machine of the batch before the question gets the table: an older version refuses a question that holds it.
+- **An answer says which datasets were never annotated.** A query of the GO, compartment or Reactome tables got no rows for them and no reason, which
+  reads as "no such protein". It now names each such dataset it is about (`datasets_not_annotated`), and counts the others.
+- **The GO and Reactome engines say when a run folder was superseded.** They said only that the file was gone or changed. Where a folder named
+  `<run folder>.superseded-*` holds the recorded file, the refusal gives its path.
+  **Adopting both:** a swap. No rebuild, and nothing is ingested again.
 - **Isobaric (TMT, iTRAQ) datasets can have GO, compartments and Reactome.** `go.resolve_members` refused them, because such a search writes no
   `AllQuantifiedProteinGroups.tsv`. It now reads their `AllProteinGroups.tsv` (go GO-D14). On aging's store that is 139 datasets.
   **Adopting:** a swap, `datarepo run go.resolve_members` on each isobaric dataset, and a publish. Nothing is ingested again, and what exists for

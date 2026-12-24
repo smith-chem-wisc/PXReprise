@@ -5,6 +5,7 @@ using PXReprise.Catalog;
 using PXReprise.DataCli;
 using PXReprise.Ingest;
 using PXReprise.Ingest.Sources;
+using PXReprise.Mcp;
 using PXReprise.Runner;
 using Readers;
 using UsefulProteomicsDatabases.GeneOntology;
@@ -385,6 +386,72 @@ public class GoEngineTests
 
     private static readonly string[] CategoryColumns =
         ["compartment", "category_map_name", "organelle_map_version", "go_release", "organelle_category", "organelle_subcategory"];
+
+    /// <summary>REQ-DATAREPO-11: a query of the GO tables says which datasets were never annotated, so no row is not read as no protein.</summary>
+    [Test]
+    public void AnAnswerFromTheGoTablesSaysWhichDatasetsWereNeverAnnotated()
+    {
+        var bundle = IngestWithGo();
+        var before = Build(Path.Combine(_root, "none.duckdb")).Path;
+        RunAll(bundle);
+        var catalog = Build(Path.Combine(_root, "catalog.duckdb")).Path;
+        const string Count = "SELECT count(*) FROM protein_localizations";
+        using (var all = new CatalogServer(catalog))
+        {
+            Assert.That(all.Sql(Count).Keys, Has.None.Contains("not_annotated"), "every dataset is annotated");
+            Assert.That(all.Describe("protein_localizations").Keys, Has.None.Contains("not_annotated"));
+        }
+        using (var none = new CatalogServer(before))
+        {
+            var empty = none.Sql(Count);
+            Assert.That(empty.Keys, Has.None.Contains("not_annotated"), "no GO at all: the empty table is what the answer names");
+            Assert.That(empty["empty_tables"], Is.EqualTo(new[] { "protein_localizations" }));
+        }
+
+        using (var con = new DuckDB.NET.Data.DuckDBConnection($"DataSource={catalog}"))
+        {
+            con.Open();
+            using var command = con.CreateCommand();
+            command.CommandText = "INSERT INTO datasets SELECT * EXCLUDE (n) REPLACE ('PXD' || n AS dataset_id) FROM datasets, (VALUES (111111), (222222)) v(n)";
+            command.ExecuteNonQuery();
+        }
+        using var server = new CatalogServer(catalog);
+        var named = server.Sql("SELECT count(*) FROM go_group_members WHERE dataset_id = 'PXD111111'");
+        var annotated = server.Sql(Count + " WHERE dataset_id = 'PXD999999'");
+        var other = (string)annotated["other_datasets_not_annotated"]!;
+        Assert.Multiple(() =>
+        {
+            Assert.That(named["datasets_not_annotated"], Is.EqualTo(new[] { "PXD111111" }));
+            Assert.That(named["datasets_not_annotated_mean"], Does.Contain("NOT a finding"));
+            Assert.That(named["other_datasets_not_annotated"], Does.StartWith("1 more of this catalog's 3 dataset(s)"));
+            Assert.That(annotated.Keys, Has.No.Member("datasets_not_annotated"), "the one dataset it names is annotated");
+            Assert.That(other, Does.StartWith("2 of this catalog's 3 dataset(s)"));
+            Assert.That(Rows(catalog, other[other.IndexOf("SELECT", StringComparison.Ordinal)..]), Is.EquivalentTo(new[] { "PXD111111", "PXD222222" }), "the statement it gives lists them");
+            Assert.That(server.Describe("go_group_status")["other_datasets_not_annotated"], Is.EqualTo(other));
+            Assert.That(server.Sql("SELECT count(*) FROM protein_groups").Keys, Has.None.Contains("not_annotated"), "it reads no annotation");
+            Assert.That(server.Sql("SELECT count(*) FROM protein_reactome").Keys, Has.None.Contains("not_annotated"), "no Reactome is served: an empty table");
+        });
+    }
+
+    /// <summary>An operator renames a run folder when a dataset is searched again. The refusal says so, whether or not a new search is in its place.</summary>
+    [Test]
+    public void AFileInASupersededRunFolderIsNamedInTheRefusal()
+    {
+        var bundle = IngestWithGo();
+        var path = CatalogBuilder.GoInputsOf(bundle).ProteinGroupsPath!;
+        var run = Directory.GetParent(path)!.Parent!.FullName;
+        Directory.Move(run, run + ".superseded-20261223T182419Z");
+        void Refused(string state, string kept) => Assert.That(() => GoReferenceEngines.ResolveMembersRun(Store, [bundle], NoInputs, FakeDefinition, StandInInstall),
+            Throws.TypeOf<RunnerException>().With.Message.Contains(state).And.Message.Contains(kept));
+        Refused("is not on disk", "was superseded: the file the bundle recorded is at");
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllText(path, "a new search");
+        Refused("now hashes to", "was superseded: the file the bundle recorded is at");
+        // An old folder that holds some other file explains nothing, so it is not named.
+        File.AppendAllText(Path.Combine(run + ".superseded-20261223T182419Z", Path.GetRelativePath(run, path)), "\n");
+        Refused("now hashes to", "It is not the file the search read");
+        Assert.That(PXReprise.Catalog.Runner.DiscoverArtefacts(Store), Is.Empty);
+    }
 
     [Test]
     public void TheCatalogJoinsTheThreeEnginesIntoV1sRowsInBothLayouts()
