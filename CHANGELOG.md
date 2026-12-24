@@ -20,10 +20,23 @@ A new version of the engine never changes a finished result. Methods live in ver
   `dia_co_eluting_forms` holds the evidence. Nothing is removed: every table, view and count keeps its rows.
   **Adopting:** a swap and a catalog rebuild, whose first publish derives every deposit's rows once more. Only a DIA dataset searched by 1.1.17 or
   later gets a new bundle id, and it has the flag once it is ingested again.
+- **A question can say which group a comparison puts on top.** `[group_orders.PXD012345]` with `numerator_first = ["old", "young"]` compares each
+  group over every group after it: oldest first, and a control last. Until now the direction was the alphabet's, so `young` stood over `old` and `aged`
+  under `young`: of the 2,052 comparisons in aging's catalog, 1,359 change direction. Nothing published is wrong, since every row names its two sides.
+  A group the order does not name stops the statistics of that dataset, with both lists; the search is kept and they can be run again. `pxreprise
+  validate` checks each order against the groups the dataset's statistics compared, where they are on this machine. With no order nothing changes, and
+  the log and `provenance.json` (`group_order`) say the direction is only alphabetical.
+- **`pxreprise differential --question question.toml --accession PXD012345`** gives a finished search the strata and the group order the batch would.
+- **Adopting group orders:** a swap. Existing comparisons keep their direction until their statistics are run again from the finished searches. Update
+  every machine of the batch before the question gets the table: an older version refuses a question that holds it.
 - **Isobaric (TMT, iTRAQ) datasets can have GO, compartments and Reactome.** `go.resolve_members` refused them, because such a search writes no
   `AllQuantifiedProteinGroups.tsv`. It now reads their `AllProteinGroups.tsv` (go GO-D14). On aging's store that is 139 datasets.
   **Adopting:** a swap, `datarepo run go.resolve_members` on each isobaric dataset, and a publish. Nothing is ingested again, and what exists for
   other datasets stays valid. A DIA search is still refused.
+- **A protein of another species is stored as its own.** `proteins.organism` was the dataset's organism for every UniProt protein, so a human
+  transgene searched beside the mouse proteome (APOE4 in an Alzheimer's mouse) read as mouse. It is now the taxon that the protein's own
+  database entry names.
+  **Adopting:** a swap. Only a dataset that holds such a protein gets a new bundle id, so only that one is ingested again: PXD071775, on aging's store.
 
 ## 1.4.3 (2026-12-24)
 

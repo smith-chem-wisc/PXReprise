@@ -158,8 +158,9 @@ public static partial class Ingester
         var proteins = Identifications.AddGroupProteins(
             Identifications.ProteinRows(
                 new[] { groupColumns, reading.DistinctPrecursors, reading.Peptides }.Where(x => x.Count > 0).ToList(),
-                datasetId, organism, ContaminantOf, unresolvedLabels, sequences.OtherSource),
-            proteinGroups, organism, sequences.OtherSource);
+                datasetId, organism, ContaminantOf, unresolvedLabels, sequences.OtherSource, sequences.UniprotTaxon),
+            proteinGroups, organism, sequences.OtherSource, sequences.UniprotTaxon);
+        if (Identifications.HoldsAnotherOrganism(proteins, organism)) writer.AddDeclaration("entry_taxon", Identifications.EntryTaxonVersion);
         // Only the group table names a gene and a species. An accession in no group, which is every one where the groups are left out,
         // takes them from its own entry in the databases the search read.
         foreach (var row in proteins)
