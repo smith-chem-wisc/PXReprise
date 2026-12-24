@@ -20,7 +20,7 @@ A new version of the engine never changes a finished result. Methods live in ver
 The other machines of a batch are looked after whatever the delivering machine is doing, and an update no longer throws away their work.
 
 **MetaMorpheus:** no change. **Machine file:** no change. **Safe mid-batch?** Yes, but let the search workers hand back what they have first (below).
-**Adopting:** a swap only.
+**Adopting:** a swap and a catalog rebuild, which the next publish does. Nothing is ingested again.
 
 - **Search workers get deposits, and hand them back, while the delivering machine probes or downloads one of its own.** That can last hours, and until
   now it did nothing else meanwhile: two workers stood idle beside six ready deposits through one probe.
