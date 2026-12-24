@@ -80,7 +80,7 @@ internal static class RunCommand
     {
         var a = new Args.Spec("datarepo run", Cli.Summaries["run"])
             .Positional("engine", $"the engine to run: {string.Join(", ", EngineRunner.Engines)}")
-            .Positional("accession", "datasets to run on (logs, go.annotate_databases, kegg.reactome_membership: their searched databases; go.resolve_members, ptmqtl: their searches; differential.register: the one deposit whose stage it is; none for logs.register_orthology, go.categorize_terms or kegg.reactome_release)", "*")
+            .Positional("accession", "datasets to run on (logs, go.annotate_databases, kegg.reactome_membership, datarepo.protein_names: their searched databases; go.resolve_members, ptmqtl: their searches; differential.register: the one deposit whose stage it is; none for logs.register_orthology, go.categorize_terms or kegg.reactome_release)", "*")
             .Option("--store", Args.Kind.Value, "the instance's bundle store", required: true)
             .Option("--input", Args.Kind.Append, "an input file by role; repeatable", metavar: "ROLE=PATH")
             .Option("--bundle", Args.Kind.Append, "pin a dataset to one bundle id", metavar: "PXD=ID")
@@ -191,13 +191,14 @@ internal static class RunCommand
                 Console.WriteLine($"done     {reference.Engine} artefact {reference.ArtefactId} already exists; nothing re-run");
             return 0;
         }
-        var go = engine is GoReferenceEngines.AnnotateDatabases or GoReferenceEngines.ResolveMembers or ReactomeEngines.Membership;
+        var go = engine is GoReferenceEngines.AnnotateDatabases or GoReferenceEngines.ResolveMembers or ReactomeEngines.Membership or ProteinNamesEngine.Engine;
         // go's and kegg's published definition ids; each run refuses a call without one.
         var result = engine switch
         {
             GoReferenceEngines.AnnotateDatabases => GoReferenceEngines.AnnotateDatabasesRun(store, bundles, inputs, GoReferenceEngines.AccessionDefinitionId),
             GoReferenceEngines.ResolveMembers => GoReferenceEngines.ResolveMembersRun(store, bundles, inputs, GoReferenceEngines.MemberDefinitionId),
             ReactomeEngines.Membership => ReactomeEngines.MembershipRun(store, bundles, inputs, ReactomeEngines.DefinitionId),
+            ProteinNamesEngine.Engine => ProteinNamesEngine.Run(store, bundles, inputs),
             _ => LogsEngine.Run(store, bundles, inputs),
         };
         foreach (var reference in result.Written)
@@ -220,6 +221,11 @@ internal static class RunCommand
             if (engine == ReactomeEngines.Membership)
             {
                 ReportReactomeMembership(summary, Console.Out);
+                continue;
+            }
+            if (engine == ProteinNamesEngine.Engine)
+            {
+                Console.WriteLine($"  database {summary?.GetValueOrDefault("database")}  entries named {summary?.GetValueOrDefault("entries_named")}  names {PyFormat.Repr(summary?.GetValueOrDefault("names_by_kind"))}");
                 continue;
             }
             Console.WriteLine($"  outcomes {PyFormat.Repr(summary?.GetValueOrDefault("outcome_counts"))}");

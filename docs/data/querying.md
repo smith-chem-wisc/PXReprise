@@ -446,6 +446,18 @@ ORDER BY g.gene_symbol NULLS FIRST, a.accession;
 A NULL `outcome` means logs has not resolved that file (`catalog_checks` of kind `engine-coverage`), not that the
 accession has no gene.
 
+### Protein names
+
+From catalog format 22 `protein_names` holds the names the searched databases give each protein. To find a protein by name, use `datarepo_search`. To label
+rows, join on the accession **with `is_main`**, or each protein comes back once per name:
+
+```sql
+SELECT p.protein_accession, n.name, n.organism_name, p.n_datasets_1pct
+FROM protein_index p
+LEFT JOIN protein_names n ON n.accession = p.protein_accession AND n.is_main
+WHERE p.gene = 'MAPT';
+```
+
 ### The Reactome pathways of a protein, and the proteins of a pathway
 
 From catalog format 19 Reactome is reference data too, in GO's shape (kegg's `kegg:DEF-REACTOME-MEMBERSHIP v2`).

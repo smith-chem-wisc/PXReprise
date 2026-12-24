@@ -67,12 +67,12 @@ annotation_sources: 0
 assay_runs: 0
 assays: 2
 catalog_bundles: 1
-catalog_checks: 75
+catalog_checks: 76
 catalog_engine_artefacts: 0
 catalog_meta: 1
 catalog_reconciliation: 5
 catalog_study_bundles: 0
-catalog_tables: 101
+catalog_tables: 102
 clock_features: 0
 clock_models: 0
 curated_design_factors: 0
@@ -132,6 +132,7 @@ protein_groups: 5
 protein_groups_1pct: 3
 protein_index: 62
 protein_localizations: 0
+protein_names: 0
 protein_orthologs: 0
 protein_reactome: 0
 proteins: 62

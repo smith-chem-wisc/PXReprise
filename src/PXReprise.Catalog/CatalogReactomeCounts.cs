@@ -143,7 +143,8 @@ public static partial class CatalogBuilder
     internal static DerivedDoc ReactomePathwaySizesDoc() => new(
         "How many proteins each Reactome pathway has in each set of searched databases: " + SizeWords + " An isoform counts as its entry. One row for each pathway of "
         + "a species the set covers, 0 included; a species it does not cover has no row, which is not known, never 0. The size depends on the databases, so take a "
-        + "dataset's from `reactome_dataset_pathways`, and `reactome_pathway_size_range` for a pathway on its own.",
+        + "dataset's from `reactome_dataset_pathways`, and `reactome_pathway_size_range` for a pathway on its own. A foreign proteome added for entrapment is left out once a search "
+        + "identified one of its proteins, and only entrapment ones; one of which nothing was identified is not recognised, and its pathways have rows (kegg 021).",
         new Dictionary<string, string>(StringComparer.Ordinal)
         {
             ["annotation_db_sha256"] = "The set of databases, as `protein_reactome.annotation_db_sha256`.",

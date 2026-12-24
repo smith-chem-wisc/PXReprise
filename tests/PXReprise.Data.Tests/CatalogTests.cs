@@ -716,6 +716,7 @@ public class CatalogTests
             .Concat(CatalogBuilder.GoReferenceTables)
             .Concat(CatalogBuilder.ReactomeTables)
             .Concat(CatalogBuilder.DifferentialTables)
+            .Append(CatalogBuilder.ProteinNamesTable)
             .Order(StringComparer.Ordinal);
         Assert.That(documented, Is.EqualTo(derived));
         Assert.That(CatalogBuilder.DerivedColumnDocs["samples"]["organism_part_name"], Does.StartWith(

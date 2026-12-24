@@ -111,8 +111,8 @@ public sealed partial class CatalogServer
     /// <summary>One line of the <c>searched</c> block: what was looked in, and what was actually in it.</summary>
     /// <remarks><c>searchedColumns</c> is what makes an absence readable. <c>rows: 57, hits: 0</c> looks like a
     /// considered negative; it is not one when the columns that were matched against are NULL on all 57 rows. The
-    /// columns are named whether or not they are empty, because an agent also needs to know that a protein NAME
-    /// query never touched a name column -- there is no such column in the schema.</remarks>
+    /// columns are named whether or not they are empty, because an agent also needs to know which
+    /// columns a query never touched.</remarks>
     private Dictionary<string, object?> Source(string table, int hits, string? note = null, IReadOnlyList<string>? searchedColumns = null)
     {
         var info = TablesInCatalog().GetValueOrDefault(table);
@@ -162,6 +162,7 @@ public sealed partial class CatalogServer
 
     private (List<Dictionary<string, object?>>, List<Dictionary<string, object?>>) SearchProtein(string query, int limit)
     {
+        if (NamesServed()) return SearchProteinByName(query, limit);
         var upper = PyValues.Upper(query);
         var like = $"{upper}%";
         // `proteins` is the search's protein LIST, so `protein_index` holds the decoys too. They are not hidden -- a
@@ -176,6 +177,19 @@ public sealed partial class CatalogServer
             + "(upper(protein_accession) = ? OR upper(coalesce(gene, '')) = ?) DESC, "
             + "n_datasets_1pct DESC, protein_accession",
             [upper, upper, like, upper, upper], limit);
+        var notes = ProteinHitNotes(rows);
+        notes.Add(Box.HasTable(CatalogBuilder.ProteinNamesTable) ? NoNamesRead :
+            "matched on ACCESSION (exact) and GENE SYMBOL (exact, then prefix) ONLY. There is no "
+            + "protein name or description column anywhere in this schema, so a query like "
+            + "'cytochrome c oxidase' cannot match however many rows this table holds -- zero hits "
+            + "for a protein NAME is 'never searched', not 'not present'. Search the gene symbol "
+            + "instead (COX4I1, NDUFA9)");
+        return (rows, [Source("protein_index", rows.Count, string.Join("; ", notes), ["protein_accession", "gene"])]);
+    }
+
+    /// <summary>What every protein hit has to say about its counts and its labels, whichever way it was found.</summary>
+    private static List<string> ProteinHitNotes(List<Dictionary<string, object?>> rows)
+    {
         var notes = new List<string>();
         if (rows.Count > 0)
             // ALWAYS, not only when every hit is zero. `EIF1AY` comes back `n_datasets_1pct: 2` and sits in ZERO
@@ -197,13 +211,7 @@ public sealed partial class CatalogServer
                 + "whose search labelled this accession a contaminant, out of n_datasets. Human "
                 + "albumin is a target in a human search and a contaminant in a rodent one. Use "
                 + "protein_datasets.is_contaminant for one dataset");
-        notes.Add(
-            "matched on ACCESSION (exact) and GENE SYMBOL (exact, then prefix) ONLY. There is no "
-            + "protein name or description column anywhere in this schema, so a query like "
-            + "'cytochrome c oxidase' cannot match however many rows this table holds -- zero hits "
-            + "for a protein NAME is 'never searched', not 'not present'. Search the gene symbol "
-            + "instead (COX4I1, NDUFA9)");
-        return (rows, [Source("protein_index", rows.Count, string.Join("; ", notes), ["protein_accession", "gene"])]);
+        return notes;
     }
 
     private (List<Dictionary<string, object?>>, List<Dictionary<string, object?>>) SearchPeptide(string query, int limit)

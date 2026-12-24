@@ -117,6 +117,10 @@ public static class Runner
     /// (<see cref="GoDatabaseRole"/>).</summary>
     public const string ReactomeDatabaseRole = GoDatabaseRole;
 
+    /// <summary>Every name each searched database gives its entries, one artefact per database file (<c>CatalogProteinNames.cs</c>). Its
+    /// input role is <see cref="GoDatabaseRole"/>.</summary>
+    public const string ProteinNames = "datarepo.protein_names";
+
     /// <summary>ptmQtl's engines: site pairs per search, pooled per species, and site-trait fits.</summary>
     public const string PtmQtlSitePairs = "ptmqtl.site_pairs";
 

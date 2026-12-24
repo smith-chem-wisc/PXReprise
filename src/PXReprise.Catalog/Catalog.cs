@@ -289,7 +289,8 @@ public static partial class CatalogBuilder
     /// <c>differential_results.n_individuals_numerator</c> and <c>n_individuals_denominator</c> (mzLib #1711). Its
     /// <c>definitions</c> hold QuantProject's layout definitions (<c>CatalogFilterCounts.cs</c>). "21" was released in PXReprise 1.5.0. "22" adds <c>dataset_checks</c>,
     /// <c>dataset_fitness</c> and <c>dataset_overview.checks</c> (<c>CatalogDatasetChecks.cs</c>; aging REQ-DATAREPO-8), and
-    /// <c>reactome_pathway_sizes</c>, <c>reactome_dataset_pathways</c> and <c>reactome_pathway_size_range</c> (<c>CatalogReactomeCounts.cs</c>; REQ-DATAREPO-12).</remarks>
+    /// <c>reactome_pathway_sizes</c>, <c>reactome_dataset_pathways</c> and <c>reactome_pathway_size_range</c> (<c>CatalogReactomeCounts.cs</c>; REQ-DATAREPO-12), and
+    /// <c>protein_names</c> (<c>CatalogProteinNames.cs</c>; REQ-DATAREPO-10).</remarks>
     public static string CatalogVersion => SchemaContract.IsPython0320 ? "8" : "22";
 
     /// <summary>Bundle tables a catalog does not hold. PSMs are archived per deposit, never in a catalog (PXReprise's
@@ -650,6 +651,7 @@ public static partial class CatalogBuilder
         // kegg's Reactome tables (CatalogReactome.cs): "the pathways of protein X" starts from an accession.
         (ReactomeMembershipTable, "accession"),
         (ProteinReactomeTable, "protein_accession"),
+        (ProteinNamesTable, "accession"),
     ];
 
     /// <summary><c>peptidoforms_1pct</c>'s description: its rule (D78, <see cref="PeptidoformsConfidenceRule"/>), and that
@@ -1526,6 +1528,7 @@ public static partial class CatalogBuilder
         [CoElutingFormsTable] = CoElutingFormsDoc(),
         [DatasetChecksTable] = DatasetChecksDoc(),
         [ReactomePathwaySizesTable] = ReactomePathwaySizesDoc(),
+        [ProteinNamesTable] = ProteinNamesDoc(),
         [ReactomeDatasetPathwaysTable] = ReactomeDatasetPathwaysDoc(),
         [ReactomePathwaySizeRangeView] = ReactomePathwaySizeRangeDoc(),
         [DatasetFitnessView] = DatasetFitnessDoc(),
@@ -2011,6 +2014,7 @@ public static partial class CatalogBuilder
         {
             SelectGo(store, bundles, chosen, checks);
             SelectReactome(store, bundles, chosen, checks);
+            SelectProteinNames(store, bundles, chosen, checks);
             SelectOrthology(store, chosen, checks);
             SelectPtmQtl(store, bundles, chosen, checks);
             SelectDifferential(store, bundles, chosen, checks);
@@ -2264,6 +2268,8 @@ public static partial class CatalogBuilder
                 Lap("go");
                 foreach (var (k, v) in BuildReactome(con, bundles, engines)) rowCounts[k] = v;
                 Lap("reactome");
+                if (GoActive) rowCounts[ProteinNamesTable] = BuildProteinNames(con, engines);
+                Lap("protein names");
                 if (AnnotationsActive)
                 {
                     CreateAnnotations(con, annotations);
@@ -2291,7 +2297,7 @@ public static partial class CatalogBuilder
                 checks.AddRange(CheckStudy(con, study));
                 Lap("checks: study");
                 checks.AddRange(CheckEngines(con, engines.Where(r => !Runner.GoEngines.Contains(r.Engine) && !Runner.ReactomeEngines.Contains(r.Engine)
-                    && !PtmQtlTables.ContainsKey(r.Engine)).ToList()));
+                    && r.Engine != Runner.ProteinNames && !PtmQtlTables.ContainsKey(r.Engine)).ToList()));
                 checks.AddRange(CheckGoTables(con, bundles, engines));
                 checks.AddRange(CheckReactomeTables(con, bundles, engines));
                 checks.AddRange(CheckOrthology(con, engines));
@@ -2810,6 +2816,7 @@ public static partial class CatalogBuilder
         taken.UnionWith(OrthologyTables);
         taken.UnionWith(GoReferenceTables);
         taken.UnionWith(ReactomeTables);
+        taken.Add(ProteinNamesTable);
         taken.UnionWith(DifferentialTables);
         foreach (var (layer, tables) in SchemaContract.StudyLayers)
         {
@@ -3685,6 +3692,7 @@ public static partial class CatalogBuilder
         if (ReactomeActive)
             foreach (var name in ReactomeTables)
                 Exec(con, "INSERT INTO catalog_tables VALUES (?, ?, ?)", name, Count(con, $"SELECT count(*) FROM \"{name}\""), ReactomeTableKind(name));
+        if (GoActive) Exec(con, "INSERT INTO catalog_tables VALUES (?, ?, ?)", ProteinNamesTable, rowCounts[ProteinNamesTable], $"engine:{Runner.ProteinNames}");
         // The differential layer's seven tables (format 18), likewise in every catalog of the current rules.
         if (GoActive)
             foreach (var name in DifferentialTables)
