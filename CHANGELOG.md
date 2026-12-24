@@ -49,6 +49,9 @@ A new version of the engine never changes a finished result. Methods live in ver
   `DifferentialResults.tsv`, and `differential.register` refused any column it did not know. Both are served in `differential_results`: NULL
   means not known, never "as many as samples". This must be on the publishing machine before the engine takes that mzLib.
   **Adopting:** a swap and a catalog rebuild. Registered statistics stay valid, with NULL in both until they are run again with that mzLib.
+- **The catalog explains the warnings about age and layout.** `definitions` gains QuantProject's `DEF-TMT-LAYOUT` (isobaric datasets) and
+  `DEF-RUN-LAYOUT` (label-free and DIA), in QuantProject's words: what a comparison may be used for when age follows the TMT channel or the run order.
+  **Adopting:** a swap and a catalog rebuild. Nothing is ingested again.
 
 ## 1.4.3 (2026-12-24)
 

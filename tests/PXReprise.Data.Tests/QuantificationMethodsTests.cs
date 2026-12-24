@@ -99,6 +99,19 @@ public class QuantificationMethodsTests
         });
     }
 
+    /// <summary>LAYOUTDEF-1: a label-free dataset's catalog has the text of the definition that a warning about run order names, though no
+    /// stored number cites it. The bundle does not carry it, so no bundle id moves.</summary>
+    [Test]
+    public void ALabelFreeDatasetHasTheRunOrderDefinition()
+    {
+        var row = Query(_catalog, "SELECT definition_id, version, owner_project, text FROM definitions WHERE definition_id LIKE '%LAYOUT'").Single();
+        Assert.That(row[..3], Is.EqualTo(new object?[] { "QuantProject:DEF-RUN-LAYOUT", "v3.56", "QuantProject" }));
+        Assert.That((string)row[3]!, Does.Contain("**`caution`** when T is above 2."));
+        Assert.That(PXReprise.Bundle.ArrowTables.ReadParquet(Path.Combine(_bundle, "definitions.parquet")).Rows.Select(r => (string)r["definition_id"]!), Has.None.EndWith("LAYOUT"));
+        using var server = new CatalogServer(_catalog);
+        Assert.That(PydanticJson.Serialize(server.Describe("QuantProject:DEF-RUN-LAYOUT")), Does.Contain("when T is above 2"));
+    }
+
     /// <summary>A catalog whose searches wrote no such file sends no reader to an empty table, and one built before the table
     /// existed (format 18 and earlier) to none at all.</summary>
     [TestCase("DELETE FROM")]

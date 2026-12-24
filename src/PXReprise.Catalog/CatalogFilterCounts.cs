@@ -28,7 +28,7 @@ public static partial class CatalogBuilder
     /// <summary>One number the build files for a dataset.</summary>
     private sealed record FilterCount(string Name, double Value, Def Definition, string Source);
 
-    /// <summary>Files every bundle's filter counts and their definitions' texts, leaves out the contaminant shares nobody
+    /// <summary>Files every bundle's filter counts and their definitions' texts, and the text of its layout's definition, leaves out the contaminant shares nobody
     /// computed and the warnings about empty channels, and gives each <c>metrics</c> row the version its bundle's
     /// <c>definitions</c> names.</summary>
     /// <returns>How many rows were added (below 0: left out), by bundle and table, for the check that a copied table holds its
@@ -37,19 +37,23 @@ public static partial class CatalogBuilder
     {
         var added = new Dictionary<(string, string), long>();
         if (SchemaContract.IsPython0320) return added;
-        var releases = Query(con, "SELECT bundle_id, search_engine_version FROM datasets").ToDictionary(x => (string)x[0]!, x => x[1] as string, StringComparer.Ordinal);
+        var datasets = Query(con, "SELECT bundle_id, search_engine_version, quant_method FROM datasets")
+            .ToDictionary(x => (string)x[0]!, x => (Release: x[1] as string, Quantified: x[2] as string), StringComparer.Ordinal);
         foreach (var r in bundles)
         {
-            var counts = FilterCounts(r, releases.GetValueOrDefault(r.BundleId));
-            if (counts.Count == 0) continue;
+            var (release, quantified) = datasets.GetValueOrDefault(r.BundleId);
+            var counts = FilterCounts(r, release);
+            // A layout definition says what a comparison may be used for. No stored number cites it, so no bundle carries it (LAYOUTDEF-1).
+            var layout = quantified switch { "isobaric" => Definitions.TmtLayout, "label_free" => Definitions.RunLayout, _ => null };
+            if (layout is not null) Define(r, layout);
             foreach (var c in counts)
             {
                 Exec(con, "INSERT INTO metrics (dataset_id, bundle_id, scope, scope_id, name, value, definition_id, source) VALUES (?, ?, 'dataset', ?, ?, ?, ?, ?)",
                     r.DatasetId, r.BundleId, r.DatasetId, c.Name, c.Value, c.Definition.DefinitionId, c.Source);
-                Exec(con, "INSERT INTO definitions (dataset_id, bundle_id, definition_id, version, owner_project, text, url) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                    r.DatasetId, r.BundleId, c.Definition.DefinitionId, c.Definition.Version, c.Definition.OwnerProject, c.Definition.Text, c.Definition.Url);
+                Define(r, c.Definition);
             }
-            foreach (var table in FilterCountTables) added[(r.BundleId, table)] = counts.Count;
+            added[(r.BundleId, "metrics")] = counts.Count;
+            added[(r.BundleId, "definitions")] = counts.Count + (layout is null ? 0 : 1);
         }
         // An ingest before cs-1.7.0 stored a contaminant intensity share of 0 where the search recorded no file's share. That 0 is
         // a number nobody computed, and it reads as "no contamination".
@@ -61,6 +65,10 @@ public static partial class CatalogBuilder
         Exec(con, $"ALTER TABLE metrics ADD COLUMN {DefinitionVersionColumn} VARCHAR");
         Exec(con, $"UPDATE metrics SET {DefinitionVersionColumn} = d.version FROM definitions d WHERE d.bundle_id = metrics.bundle_id AND d.definition_id = metrics.definition_id");
         return added;
+
+        void Define(BundleRef r, Def d) =>
+            Exec(con, "INSERT INTO definitions (dataset_id, bundle_id, definition_id, version, owner_project, text, url) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                r.DatasetId, r.BundleId, d.DefinitionId, d.Version, d.OwnerProject, d.Text, d.Url);
 
         void LeaveOut(string table, string condition)
         {

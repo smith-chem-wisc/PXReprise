@@ -286,7 +286,8 @@ public static partial class CatalogBuilder
     /// spectra of a peptidoform that pass the search's own rule (<c>CatalogPeptidoformPsms.cs</c>; aging REQ-DATAREPO-9), with a check,
     /// and fills <c>differential_results.genes</c> from <c>protein_groups</c> where mzLib wrote none. "20" was released in PXReprise 1.4.3. "21" adds
     /// <c>dia_co_eluting_forms</c> and <c>precursors_1pct.co_elutes_with_unmodified</c> (<c>CatalogCoElutingForms.cs</c>; PXR-R101), and
-    /// <c>differential_results.n_individuals_numerator</c> and <c>n_individuals_denominator</c> (mzLib #1711).</remarks>
+    /// <c>differential_results.n_individuals_numerator</c> and <c>n_individuals_denominator</c> (mzLib #1711). Its
+    /// <c>definitions</c> hold QuantProject's layout definitions (<c>CatalogFilterCounts.cs</c>).</remarks>
     public static string CatalogVersion => SchemaContract.IsPython0320 ? "8" : "21";
 
     /// <summary>Bundle tables a catalog does not hold. PSMs are archived per deposit, never in a catalog (PXReprise's
