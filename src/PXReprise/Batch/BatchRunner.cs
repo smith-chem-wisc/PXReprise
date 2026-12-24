@@ -69,6 +69,7 @@ public sealed partial class BatchRunner
     // Those [workers] search_workers names, or the one with no name.
     private readonly IReadOnlyList<Searcher> _searchers;
     private readonly int _searchWindow;
+    private readonly HashSet<string> _notLeft = new(StringComparer.Ordinal);   // offered to a search worker and not taken: searched here
     private readonly List<Task> _takingIn = new();   // the walk's own, as its searches are
     private readonly SemaphoreSlim _oneReturnedAtATime = new(1, 1);
 
@@ -654,10 +655,13 @@ public sealed partial class BatchRunner
         var running = new List<(Task Task, string Organism)>();
         var consumed = new HashSet<string>(StringComparer.Ordinal);
         bool ranOut = false, stopped = false;
+        Task<bool>? stocking = null;   // a deposit on its way to a search worker while this walk waits for a slot
         try
         {
             while (!ct.IsCancellationRequested)
             {
+                // Begun while the last deposit waited for its slot. One pick at a time: it ends before the next is made.
+                if (stocking is not null) { await stocking.ConfigureAwait(false); stocking = null; }
                 if (File.Exists(StopFile)) { stopped = true; break; }
                 if (FreeGb() < _m.MinFreeGb) { Log($"free space {FreeGb():0} GB below {_m.MinFreeGb:0} GB floor: stopping"); break; }
                 var ready = await NextReadyAsync(queue, consumed, running, ct).ConfigureAwait(false);
@@ -667,9 +671,23 @@ public sealed partial class BatchRunner
                     break;
                 }
                 if (ready is null) { stopped = File.Exists(StopFile); ranOut = !ct.IsCancellationRequested && !stopped; break; }
+                bool nothingToLeave = false;
                 while (running.Count >= slots)
                 {
-                    var done = await Task.WhenAny(running.Select(r => r.Task)).ConfigureAwait(false);
+                    var searches = running.Select(r => r.Task);
+                    // The search workers are looked after meanwhile: this wait can last hours, and they stood idle through it.
+                    if (_searchers.Count > 0 && _searchWindow > 0)
+                    {
+                        if (!nothingToLeave) stocking ??= StockSearchWorkersAsync(queue, consumed, ct);
+                        Task look = stocking ?? Task.Delay(WorkerPoll, CancellationToken.None);
+                        if (await Task.WhenAny(searches.Append(look)).ConfigureAwait(false) == look)
+                        {
+                            nothingToLeave = stocking is not null && !await stocking.ConfigureAwait(false);
+                            stocking = null;
+                            continue;
+                        }
+                    }
+                    var done = await Task.WhenAny(searches).ConfigureAwait(false);
                     running.RemoveAll(r => r.Task == done);
                     await done.ConfigureAwait(false);   // a search that threw ends the driver, as it always did
                 }
@@ -686,6 +704,7 @@ public sealed partial class BatchRunner
                 // Task.Run: the search begins with the full-file QC, which is synchronous and must not hold up the next fetch.
                 running.Add((Task.Run(() => SearchSlotAsync(e, profile, ct), CancellationToken.None), e.Organism));
             }
+            if (stocking is not null) { await stocking.ConfigureAwait(false); stocking = null; }
             if (stopped)
             {
                 if (running.Count == 0) Log("STOP file present: finishing (no search under way)");
@@ -695,7 +714,7 @@ public sealed partial class BatchRunner
         finally
         {
             // STOP drains: every search under way finishes and is delivered before the walk ends.
-            await Task.WhenAll(running.Select(r => r.Task)).ConfigureAwait(false);
+            await Task.WhenAll(running.Select(r => r.Task).Append(stocking ?? Task.CompletedTask)).ConfigureAwait(false);
             await Task.WhenAll(_takingIn).ConfigureAwait(false);
             _takingIn.Clear();
         }
@@ -803,6 +822,8 @@ public sealed partial class BatchRunner
             {
                 if (_m.Workers is not null) TendWorker(queue, consumed);
                 TendSearchWorker(ct);
+                // Before any other pick: a deposit that passed its probe costs this machine nothing to leave to a search worker with room.
+                while (await LeaveAPassAsync(queue, consumed, ct).ConfigureAwait(false)) { }
                 // Asked again at each pick: a search can end while a deposit here is probed.
                 var busy = SpeciesBeingSearched(running);
                 bool catchUpTurn = _m.CatchUpEvery > 0 && (_started + 1) % _m.CatchUpEvery == 0;
@@ -861,7 +882,9 @@ public sealed partial class BatchRunner
     /// deposit the probe worker passed skips the probe (v0.4.26), after this machine's own duplicate screen. Null too when
     /// the search worker has room for it (decision 0115, <see cref="LeaveToSearchWorkerAsync"/>): it fetches the rest and searches.
     /// </summary>
-    private async Task<Profile?> PrepareAsync(QueueEntry e, CancellationToken ct)
+    /// <param name="searchHere">False for a deposit prepared for a search worker only (<see cref="LeaveAsync"/>): one that no
+    /// worker takes after all is not fetched, but waits as a pass, to be fetched here in its turn with no second probe.</param>
+    private async Task<Profile?> PrepareAsync(QueueEntry e, CancellationToken ct, bool searchHere = true)
     {
         if (PrepareForTest is { } prepare) return await prepare(e, ct).ConfigureAwait(false);
         // v0.4.45: before the probe's fetch rewrites the fetch manifest, an interrupted search's finished calibrations become
@@ -873,6 +896,12 @@ public sealed partial class BatchRunner
         else
             profile = await (ProbeForTest ?? ProbeAsync)(e, ct).ConfigureAwait(false);
         if (profile is not null && await LeaveToSearchWorkerAsync(e, profile, ct).ConfigureAwait(false)) return null;
+        if (profile is not null && !searchHere)
+        {
+            _notLeft.Add(e.Accession);
+            Record(e.Accession, ("status", ProbedByWorkerStatus), ("profile", profile.Key), ("probed_by", Entry(e.Accession)?["probed_by"]?.DeepClone() ?? Environment.MachineName));
+            return null;
+        }
         return profile is not null && await (FetchWholeForTest ?? FetchWholeAsync)(e, profile, ct).ConfigureAwait(false) ? profile : null;
     }
 
@@ -3526,6 +3555,74 @@ public sealed partial class BatchRunner
         }
     }
 
+    /// <summary>The search worker with the most room in <c>search_window</c> (the first named, when equal), or null when none that is alive has any.</summary>
+    private WorkerShare? SearcherWithRoom()
+    {
+        if (_searchWindow <= 0) return null;
+        var left = LeftToSearchers();
+        return _searchers.Select(w => (Worker: w, Has: left.Count(x => x.Worker == w.Share.Name))).Where(x => x.Has < _searchWindow && !SearcherQuiet(x.Worker))
+            .OrderBy(x => x.Has).Select(x => x.Worker.Share).FirstOrDefault();
+    }
+
+    /// <summary>False when the share names another build or question: a worker on it is about to be switched, and its search would come back refused, hours later.</summary>
+    private bool RunsThisRelease(WorkerShare share) =>
+        share.ReadCurrent()?.Pxreprise == Provenance.RunRecord.Versions()["pxreprise"] && share.QuestionIdentity() == _questionIdentity;
+
+    /// <summary>True when a search worker would take a deposit now. A share that does not read has no room.</summary>
+    private bool RoomAtASearchWorker()
+    {
+        if (File.Exists(StopFile) || _diskShort || FreeGb() < _m.MinFreeGb) return false;
+        try { return SearcherWithRoom() is { } share && RunsThisRelease(share); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or UsageException) { return false; }
+    }
+
+    /// <summary>
+    /// Leaves the next deposit that already passed its probe to a search worker with room, ahead of every other pick, the
+    /// deposits a person asked for included: each of those is probed here first, one at a time, and on 2026-12-23 two search
+    /// workers would have stood idle beside four passes. The species does not matter: a worker writes no library. False when no worker has room
+    /// or no pass is one a worker takes.
+    /// </summary>
+    private async Task<bool> LeaveAPassAsync(IReadOnlyList<QueueEntry> queue, HashSet<string> consumed, CancellationToken ct)
+    {
+        if (ct.IsCancellationRequested || !RoomAtASearchWorker()) return false;
+        var skip = new HashSet<string>(consumed, StringComparer.Ordinal);
+        foreach (var (acc, o) in State()["datasets"]!.AsObject())
+            if (StatusOf(o) == ProbedByWorkerStatus && (_notLeft.Contains(acc) || WorkerPassProfile(acc) is not { } p || Search.DiaSearch.IsDia(p)
+                                                        || o![SearchHereKey] is not null || DownloadedBeyondProbe(acc))) skip.Add(acc);
+        if (WorkerPassFirst(queue, skip, new HashSet<string>()) is not { } e) return false;
+        await LeaveAsync(e, consumed, ct).ConfigureAwait(false);
+        return true;
+    }
+
+    /// <summary>
+    /// One look after the search workers while every slot here is taken: their finished searches are taken in, and a worker with
+    /// room gets the next deposit that passed its probe, or else the next one is probed for it, a deposit a person asked for
+    /// first. One with raw files here, or the probe worker's, is left alone. False when there was nothing to leave.
+    /// </summary>
+    private async Task<bool> StockSearchWorkersAsync(IReadOnlyList<QueueEntry> queue, HashSet<string> consumed, CancellationToken ct)
+    {
+        await Task.Yield();
+        TendWorker(queue, consumed);
+        TendSearchWorker(ct);
+        if (await LeaveAPassAsync(queue, consumed, ct).ConfigureAwait(false)) return true;
+        if (ct.IsCancellationRequested || !RoomAtASearchWorker()) return false;
+        var next = UpcomingProbes(queue, consumed).Where(x => !x.CatchUp && Entry(x.Entry.Accession)?[SearchHereKey] is null).Select(x => x.Entry)
+            .OrderBy(e => Entry(e.Accession) is { } o && StatusOf(o) == "requeued_user" ? o["updated_utc"]?.GetValue<string>() ?? "" : "~", StringComparer.Ordinal).FirstOrDefault();
+        if (next is null) return false;
+        Log($"{next.Accession} probed now for a search worker with room, while the searches here run");
+        Record(next.Accession, ("status", "probing"), ("title", next.Title), ("organism", next.Organism));
+        await LeaveAsync(next, consumed, ct).ConfigureAwait(false);
+        return true;
+    }
+
+    /// <summary>Prepares a deposit for a search worker. It is this walk's until it is settled or left; one no worker took waits as a pass.</summary>
+    private async Task LeaveAsync(QueueEntry e, HashSet<string> consumed, CancellationToken ct)
+    {
+        consumed.Add(e.Accession);
+        await PrepareAsync(e, ct, searchHere: false).ConfigureAwait(false);
+        if (StatusOf(Entry(e.Accession)) == SearchAssignedStatus || _notLeft.Contains(e.Accession)) consumed.Remove(e.Accession);
+    }
+
     /// <summary>
     /// Leaves a deposit that passed its probe to the search worker with the most room in <c>search_window</c> (the first named, when
     /// equal), when one is alive and the share has this driver's release and question: the worker fetches the deposit whole and searches it. Its facts go to the share
@@ -3538,9 +3635,7 @@ public sealed partial class BatchRunner
     {
         string acc = e.Accession;
         if (Search.DiaSearch.IsDia(profile) || File.Exists(StopFile)) return false;
-        var left = LeftToSearchers();
-        if (_searchers.Select(w => (Worker: w, Has: left.Count(x => x.Worker == w.Share.Name))).Where(x => x.Has < _searchWindow && !SearcherQuiet(x.Worker))
-                .OrderBy(x => x.Has).Select(x => x.Worker.Share).FirstOrDefault() is not { } share) return false;
+        if (SearcherWithRoom() is not { } share) return false;
         string label = SearcherLabel(share.Name);
         var o = Entry(acc)!;
         if (o[SearchHereKey] is not null || DownloadedBeyondProbe(acc)) return false;
@@ -3548,9 +3643,7 @@ public sealed partial class BatchRunner
         var raws = new JsonObject();
         try
         {
-            // A worker on another build or question is about to be switched: its search would come back refused, hours later.
-            string self = Provenance.RunRecord.Versions()["pxreprise"];
-            if (share.ReadCurrent()?.Pxreprise != self || share.QuestionIdentity() != _questionIdentity)
+            if (!RunsThisRelease(share))
             {
                 Log($"{acc} not left to {label}: the share's release or question is not this driver's (`pxreprise worker release` publishes this build); searched here");
                 return false;

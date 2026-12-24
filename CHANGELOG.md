@@ -15,6 +15,18 @@ A new version of the engine never changes a finished result. Methods live in ver
 
 ## Unreleased
 
+## 1.4.2 (2026-12-23)
+
+Search workers no longer stand idle beside deposits that are ready for them.
+
+**MetaMorpheus:** no change. **Machine file:** no change. **Safe mid-batch?** Yes. **Adopting:** a swap only.
+
+- **A deposit that passed its probe goes to a search worker with room before anything else is picked.** Deposits asked for with `batch retry` or
+  `batch research` were taken first, and each had to be probed on the delivering machine, one at a time, while the ready ones waited.
+- **Search workers are kept supplied while every search slot of the delivering machine is taken.** The driver waited for a slot and did nothing
+  else, for hours when the searches were long. It now takes in their finished searches and gives them ready deposits, and probes the next
+  deposit for a worker that has room. A deposit probed this way that no worker takes, such as a DIA one, waits as a pass and is not probed again.
+
 ## 1.4.1 (2026-12-23)
 
 Two faults that stopped or slowed a batch in 1.4.0 are fixed: a site build refused after a re-search was queued, and a deposit held back by
