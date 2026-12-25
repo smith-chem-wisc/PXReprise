@@ -95,14 +95,15 @@ public static class DifferentialStage
     /// <summary>Runs the stage and returns its provenance, also written to <c>provenance.json</c> in <paramref name="outDir"/>.</summary>
     /// <param name="searchDir">A finished search's folder (<c>04_search</c>): <c>provenance.json</c> and <c>mm/Task*SearchTask</c>.</param>
     /// <param name="outDir">Where to write (<c>06_differential</c>); this stage's earlier outputs there are replaced.</param>
-    /// <param name="correctedSdrf">An isobaric search's corrected SDRF; see <see cref="CorrectedDesign"/>.</param>
+    /// <param name="correctedSdrf">The search's corrected SDRF; see <see cref="CorrectedDesign"/> (isobaric) and
+    /// <see cref="CorrectedLabelFreeDesign"/>.</param>
     /// <param name="maxThreads">As <see cref="DifferentialAnalysis.Run"/>; the output does not depend on it.</param>
     /// <param name="strata">The question's strata for this deposit (<see cref="PlanStrata"/>): SDRF columns or
     /// <see cref="PlexStratum"/>; empty for none; null for GR-5's <see cref="DefaultStrata"/>.</param>
     /// <param name="groupOrder">The question's order of this deposit's groups (<see cref="OrderedContrasts"/>): each is put over
     /// every group after it. Null for every pair in mzLib's alphabetical direction.</param>
     /// <exception cref="InvalidDataException">A search folder whose tables cannot be read.</exception>
-    /// <exception cref="UsageException">A corrected SDRF for a label-free search, or one that changes more than the sample type.</exception>
+    /// <exception cref="UsageException">A corrected SDRF whose design the search's stored values do not cover.</exception>
     public static JsonObject Run(string searchDir, string outDir, string? correctedSdrf = null, int maxThreads = -1, IReadOnlyList<string>? strata = null,
         IReadOnlyList<string>? groupOrder = null)
     {
@@ -119,8 +120,6 @@ public static class DifferentialStage
         var searchProv = JsonNode.Parse(File.ReadAllText(searchProvFile)) as JsonObject
                          ?? throw new InvalidDataException($"{searchProvFile} is not a JSON object");
         bool isobaric = File.Exists(Path.Combine(task, "TmtDesign.txt"));
-        if (correctedSdrf is not null && !isobaric)
-            throw new UsageException("--sdrf corrects an isobaric search's channel design; this search is label-free");
         if (correctedSdrf is not null && !File.Exists(correctedSdrf)) throw new UsageException($"--sdrf {correctedSdrf} does not exist");
 
         Directory.CreateDirectory(outDir);
@@ -132,7 +131,7 @@ public static class DifferentialStage
         try
         {
             if (isobaric) run.Isobaric(correctedSdrf);
-            else run.LabelFree();
+            else run.LabelFree(correctedSdrf);
         }
         catch (StageRefusal r)
         {
@@ -260,24 +259,74 @@ public static class DifferentialStage
     /// <summary>
     /// PXR-T41: each (file, channel) of <paramref name="sdrf"/> whose value in any of <paramref name="conditionColumns"/> is
     /// unknown (<see cref="IsReserved"/>), keyed <c>file&lt;TAB&gt;channel</c> as <see cref="CorrectedDesign"/> keys rows, with
-    /// those columns. Read from the SDRF's own cells, since mzLib joins a condition's values into one name.
+    /// those columns. Read from the SDRF's own cells, since mzLib joins a condition's values into one name. A label-free
+    /// SDRF (<paramref name="kit"/> null) has no channels, and its keys are the files alone.
     /// </summary>
-    internal static SortedDictionary<string, List<string>> UnknownFactors(string sdrf, IReadOnlyList<string> conditionColumns, string kit)
+    internal static SortedDictionary<string, List<string>> UnknownFactors(string sdrf, IReadOnlyList<string> conditionColumns, string? kit)
     {
         var found = new SortedDictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
-        if (!IsobaricMassTag.TryGetIsobaricMassTag(kit, out var tag) || tag is null) return found;
+        IsobaricMassTag? tag = null;
+        if (kit is not null && (!IsobaricMassTag.TryGetIsobaricMassTag(kit, out tag) || tag is null)) return found;
         var lines = File.ReadAllLines(sdrf).Where(l => l.Length > 0).Select(l => l.TrimEnd('\r').Split('\t')).ToList();
         int Col(string name) => Array.FindIndex(lines[0], h => h.Trim().TrimStart('\uFEFF').Equals(name, StringComparison.OrdinalIgnoreCase));
         int file = Col("comment[data file]"), label = Col("comment[label]");
         var columns = conditionColumns.Select(c => (Name: c, Index: Col(c))).Where(c => c.Index >= 0).ToList();
-        if (file < 0 || label < 0) return found;
+        if (file < 0 || (tag is not null && label < 0)) return found;
         foreach (var row in lines.Skip(1))
         {
             string Cell(int i) => i < row.Length ? row[i].Trim() : "";
             var unknown = columns.Where(c => IsReserved(Cell(c.Index))).Select(c => c.Name).ToList();
-            if (unknown.Count > 0) found[$"{Normalize(Cell(file))}\t{Channel(tag, Cell(label))}"] = unknown;
+            if (unknown.Count > 0) found[Normalize(Cell(file)) + (tag is null ? "" : $"\t{Channel(tag, Cell(label))}")] = unknown;
         }
         return found;
+    }
+
+    /// <summary>
+    /// A label-free search's design with the groups a corrected SDRF gives its samples (G234). A search on the engine's
+    /// default design puts every file in one group, so it has nothing to compare; its quantities are the same whatever the
+    /// groups are called. What the quantities do depend on may not change: the files, which files are one sample, and
+    /// each file's fraction and technical replicate. A sample is one (condition, biological replicate), as FlashLFQ has it.
+    /// </summary>
+    /// <returns>The design, under the search's file names; the columns the condition was built from; the files whose
+    /// group is unknown in any of them, each with those columns; and how many files changed group.</returns>
+    /// <exception cref="UsageException">The SDRF gives no design, or one the stored quantities do not cover.</exception>
+    internal static (SampleExperimentalDesign Design, IReadOnlyList<string> ConditionColumns, SortedDictionary<string, List<string>> UnknownFactors, int Changed)
+        CorrectedLabelFreeDesign(string correctedSdrf, SampleExperimentalDesign search)
+    {
+        var searched = search.FileNameSampleInfoDictionary.Select(kv => (File: kv.Key, Info: (SpectraFileInfo)kv.Value.Single())).ToList();
+        // The SDRF names the raw files; the search's design names the calibrated ones it read.
+        var d = SdrfLabelFreeDesign.Read(correctedSdrf, new SdrfLabelFreeDesignOptions
+        {
+            SearchedFiles = searched.Select(s => Normalize(s.File) + ".raw").ToList(), UnknownFactorIsOwnCondition = true,
+        });
+        if (!d.IsValid) throw new UsageException($"--sdrf {correctedSdrf} gives no design: {string.Join(" | ", d.Refusals)}");
+        var corrected = d.Files.ToDictionary(f => Normalize(f.FullFilePathWithExtension), StringComparer.OrdinalIgnoreCase);
+        var problems = searched.Where(s => !corrected.ContainsKey(Normalize(s.File))).Select(s => $"it has no row for {s.File}").ToList();
+        if (problems.Count == 0)
+        {
+            var pairs = searched.Select(s => (s.File, Search: s.Info, Sheet: corrected[Normalize(s.File)])).ToList();
+            static string Sample(SpectraFileInfo f) => $"{f.Condition} {f.BiologicalReplicate + 1}";
+            problems.AddRange(pairs.GroupBy(p => Sample(p.Sheet)).Where(g => g.Select(p => Sample(p.Search)).Distinct().Count() > 1)
+                .Select(g => $"sample {g.Key} joins files the search quantified as {string.Join(" and ", g.Select(p => Sample(p.Search)).Distinct())}"));
+            problems.AddRange(pairs.GroupBy(p => Sample(p.Search)).Where(g => g.Select(p => Sample(p.Sheet)).Distinct().Count() > 1)
+                .Select(g => $"the search's sample {g.Key} is split into {string.Join(" and ", g.Select(p => Sample(p.Sheet)).Distinct())}"));
+            problems.AddRange(pairs.Where(p => (p.Search.Fraction, p.Search.TechnicalReplicate) != (p.Sheet.Fraction, p.Sheet.TechnicalReplicate))
+                .Select(p => $"{p.File} is fraction {p.Search.Fraction + 1}, technical replicate {p.Search.TechnicalReplicate + 1} in the search, "
+                    + $"and fraction {p.Sheet.Fraction + 1}, technical replicate {p.Sheet.TechnicalReplicate + 1} in the SDRF"));
+        }
+        if (problems.Count > 0)
+            throw new UsageException($"--sdrf {correctedSdrf} does not describe the samples this search quantified, so its stored quantities do not cover it: "
+                + string.Join("; ", problems.Take(5)) + (problems.Count > 5 ? $"; and {problems.Count - 5} more" : "") + ". It needs a new quantification");
+
+        var design = new SampleExperimentalDesign();
+        int changed = 0;
+        foreach (var (file, info) in searched)
+        {
+            var sheet = corrected[Normalize(file)];
+            if (!string.Equals(sheet.Condition, info.Condition, StringComparison.Ordinal)) changed++;
+            design.Add(file, new SpectraFileInfo(file, sheet.Condition, sheet.BiologicalReplicate, info.TechnicalReplicate, info.Fraction) { IsReference = sheet.IsReference });
+        }
+        return (design, d.ConditionColumns, UnknownFactors(correctedSdrf, d.ConditionColumns, null), changed);
     }
 
     // ------------------------------------------------------------------ strata (GR-5; PXR-T40, PXR-T43)
@@ -687,6 +736,12 @@ public static class DifferentialStage
                 ? ("written_sdrf", Path.Combine(task, WrittenSdrfFileName)) : ("design_sdrf", given);
         public Dictionary<string, FileEntry> Inputs { get; } = new(StringComparer.Ordinal);
 
+        /// <summary>A corrected label-free SDRF's files with an unknown factor in a condition column (PXR-T41); never compared.</summary>
+        private SortedDictionary<string, List<string>> _unknownFactors = new(StringComparer.OrdinalIgnoreCase);
+
+        private static int Groups(SampleExperimentalDesign design) =>
+            design.FileNameSampleInfoDictionary.Values.SelectMany(s => s).Select(s => s.Condition).Distinct(StringComparer.Ordinal).Count();
+
         private static int Plexes(IEnumerable<TmtRow> rows) => rows.Select(r => r.Plex).Distinct(StringComparer.OrdinalIgnoreCase).Count();
 
         private static readonly DesignSpec Spec = new() { Factors = new[] { new FactorSpec(AnalysisSample.ConditionFactor) } };
@@ -700,7 +755,7 @@ public static class DifferentialStage
 
         private DifferentialInput Role(string role, string path) => new(role, Path.GetFileName(path), Input(path).Sha256);
 
-        public void LabelFree()
+        public void LabelFree(string? correctedSdrf)
         {
             string designFile = Path.Combine(task, "ExperimentalDesign.tsv"), peptidesFile = Path.Combine(task, "AllQuantifiedPeptides.tsv"),
                 groupsFile = Path.Combine(task, "AllQuantifiedProteinGroups.tsv"), peaks = Path.Combine(task, "AllQuantifiedPeaks.tsv");
@@ -708,6 +763,22 @@ public static class DifferentialStage
             if (missing.Count > 0) throw new StageRefusal("no_quantification", $"the search wrote no label-free quantification table ({string.Join(", ", missing)})");
 
             var design = LabelFreeDesign(designFile);
+            if (correctedSdrf is not null)
+            {
+                int groups0 = Groups(design);
+                (design, _conditionColumns, _unknownFactors, int changed) = CorrectedLabelFreeDesign(correctedSdrf, design);
+                // The corrected SDRF is the design analysed, so it names the individuals and strata too.
+                _samplesSdrf = ("corrected_sdrf", Path.GetFullPath(correctedSdrf));
+                Corrected = new JsonObject
+                {
+                    ["sdrf"] = Path.GetFullPath(correctedSdrf), ["sdrf_sha256"] = Input(correctedSdrf).Sha256,
+                    ["changed"] = new JsonObject { ["Condition"] = changed },
+                    ["groups"] = new JsonObject { ["search"] = groups0, ["corrected"] = Groups(design) },
+                    ["condition_columns"] = new JsonArray(_conditionColumns.Select(c => (JsonNode?)c).ToArray()),
+                    ["condition_columns_from"] = "corrected_sdrf",
+                    ["unknown_factor_files"] = _unknownFactors.Count,
+                };
+            }
             var entries = design.FileNameSampleInfoDictionary.Values.SelectMany(s => s).ToList();
             var samples = Samples(design, entries, designFile, tag: null);
             var peptides = new QuantifiedPeptideFile(peptidesFile);
@@ -729,7 +800,14 @@ public static class DifferentialStage
             {
                 Role("experimental_design", designFile), Role("peptide_quant", peptidesFile), Role("protein_group_quant", groupsFile),
             };
-            if (_individualsUsed) inputs.Add(Role(SamplesSdrf.Role, SamplesSdrf.Path));
+            if (correctedSdrf is not null || _individualsUsed) inputs.Add(Role(SamplesSdrf.Role, SamplesSdrf.Path));
+            if (Corrected is not null && MatchBetweenRuns == true)
+                Findings.Add(new JsonObject
+                {
+                    ["kind"] = "transfers_scored_in_one_group",
+                    ["detail"] = "the groups come from a corrected SDRF, and the search did not know them: FlashLFQ scored each transfer between "
+                        + "two groups as it scores one within a group, so mbr_kept may hold other transfers than a search with these groups; msms_only is not affected",
+                });
             foreach (var basis in MatchBetweenRuns == true ? new[] { QuantBasis.MsmsOnly, QuantBasis.MbrKept } : new[] { QuantBasis.MsmsOnly })
             {
                 ObservationTable table;
@@ -872,14 +950,16 @@ public static class DifferentialStage
             };
             if (!leftOutAlready)
             {
-                var drop = samples.Where(s => IsReserved(s.Factors[AnalysisSample.ConditionFactor])).ToList();
+                var unknownFactor = entries.Where(e => _unknownFactors.ContainsKey(Normalize(e.FullFilePathWithExtension))).Select(AnalysisSample.IdFor).ToHashSet(StringComparer.Ordinal);
+                bool NotKnown(AnalysisSample s) => IsReserved(s.Factors[AnalysisSample.ConditionFactor]) || unknownFactor.Contains(s.SampleId);
+                var drop = samples.Where(NotKnown).ToList();
                 foreach (var s in drop)
                     LeftOut.Add(new JsonObject
                     {
                         ["sample"] = s.SampleId, ["condition"] = s.Factors[AnalysisSample.ConditionFactor],
                         ["files"] = new JsonArray(entries.Where(e => AnalysisSample.IdFor(e) == s.SampleId).Select(e => (JsonNode?)Path.GetFileName(e.FullFilePathWithExtension)).ToArray()),
                     });
-                samples = samples.Where(s => !IsReserved(s.Factors[AnalysisSample.ConditionFactor])).ToList();
+                samples = samples.Where(s => !NotKnown(s)).ToList();
 
                 // GR-5 (the isobaric strata are planned on its channels, before its design is rebuilt).
                 var ids = samples.Select(s => s.SampleId).ToHashSet(StringComparer.Ordinal);

@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Omics.Modifications;
 using PXReprise.Batch;
+using PXReprise.Cli;
 using PXReprise.Config;
 using PXReprise.Differential;
 using PXReprise.Discovery;
@@ -47,10 +48,11 @@ public class DifferentialStageTests
     /// P1 four times as abundant in B as in A. With <paramref name="mbr"/>, each file but <paramref name="lostFile"/> holds a
     /// transferred value; the peaks table gives the lost file two MBR peaks that failed. The SDRF the search wrote holds
     /// <paramref name="individual"/> and <paramref name="sdrfColumns"/>, one value per file; <paramref name="conditionColumns"/>
-    /// are the columns the search's provenance says the condition was built from.
+    /// are the columns the search's provenance says the condition was built from. With <paramref name="oneGroup"/> the
+    /// search ran on the engine's default design: the same quantities, every file its own sample of the group <c>all</c>.
     /// </summary>
     private static string LabelFree(string[] conditions, bool mbr = true, int? lostFile = null, Func<int, string>? individual = null,
-        (string Column, Func<int, string> Value)[]? sdrfColumns = null, string[]? conditionColumns = null)
+        (string Column, Func<int, string> Value)[]? sdrfColumns = null, string[]? conditionColumns = null, bool oneGroup = false)
     {
         string search = Path.Combine(TestSupport.TempDir(), "04_search"), task = Path.Combine(search, "mm", "Task3SearchTask");
         Directory.CreateDirectory(task);
@@ -62,7 +64,10 @@ public class DifferentialStageTests
         var bioreps = new Dictionary<string, int>();
         var design = new List<string> { "FileName\tCondition\tBiorep\tFraction\tTechrep" };
         for (int i = 0; i < n; i++)
-            design.Add($"{files[i]}.mzML\t{conditions[i]}\t{bioreps[conditions[i]] = bioreps.GetValueOrDefault(conditions[i]) + 1}\t1\t1");
+        {
+            string group = oneGroup ? "all" : conditions[i];
+            design.Add($"{files[i]}.mzML\t{group}\t{bioreps[group] = bioreps.GetValueOrDefault(group) + 1}\t1\t1");
+        }
         File.WriteAllLines(Path.Combine(task, "ExperimentalDesign.tsv"), design);
 
         var rnd = new Random(7);
@@ -247,6 +252,76 @@ public class DifferentialStageTests
         Assert.That(rows.Skip(1), Has.None.Contain("Not Available").And.None.Contain("not applicable"), "no comparison names them");
     }
 
+    /// <summary>A label-free SDRF of f1.raw, f2.raw, ...: one row per file, its group, replicate, fraction and individual.</summary>
+    private static string LabelFreeSdrf(params (string Group, int Biorep, int Fraction, string Individual)[] files)
+    {
+        string path = Path.Combine(TestSupport.TempDir(), "corrected.sdrf.tsv");
+        File.WriteAllLines(path, files.Select((f, i) => string.Join('\t', $"{f.Group} {f.Biorep}", f.Individual, f.Biorep, "label free sample", f.Fraction, 1, $"f{i + 1}.raw", f.Group))
+            .Prepend(string.Join('\t', "source name", "characteristics[individual]", "characteristics[biological replicate]", "comment[label]",
+                "comment[fraction identifier]", "comment[technical replicate]", "comment[data file]", "factor value[age]")));
+        return path;
+    }
+
+    // G234: a search on the default design has one group, so nothing to compare. A corrected SDRF names its groups, and the
+    // stage computes what a search with those groups in its design gives from the same quantities.
+    [Test]
+    public void ACorrectedSdrfGivesALabelFreeSearchItsGroups()
+    {
+        var groups = new[] { "A", "A", "A", "B", "B", "B" };
+        string search = LabelFree(groups, oneGroup: true);
+        Assert.That(DifferentialStage.Run(search, Out(), maxThreads: 2)["analysed"]!.GetValue<bool>(), Is.False, "one group: nothing to compare");
+
+        string sdrf = LabelFreeSdrf([("A", 1, 1, "m1"), ("A", 2, 1, "m2"), ("A", 3, 1, "m3"), ("B", 1, 1, "m4"), ("B", 2, 1, "m5"), ("B", 3, 1, "m6")]);
+        var r = DifferentialStage.Run(search, Out(), sdrf, maxThreads: 2);
+        Assert.That(r["analyses"]!.AsArray().Select(a => a!["name"]!.GetValue<string>()), Is.EqualTo(new[] { "msms_only", "mbr_kept" }), r.ToJsonString());
+        Assert.That(r["corrected_sdrf"]!["groups"]!.ToJsonString(), Is.EqualTo("""{"search":1,"corrected":2}"""));
+        Assert.That(r["corrected_sdrf"]!["changed"]!["Condition"]!.GetValue<int>(), Is.EqualTo(6));
+        Assert.That(r["individuals"]!["source"]!.GetValue<string>(), Is.EqualTo("corrected_sdrf"));
+        Assert.That(r["findings"]!.AsArray().Select(f => f!["kind"]!.GetValue<string>()), Is.EqualTo(new[] { "transfers_scored_in_one_group" }));
+
+        static double[] Effects(JsonObject record) => File.ReadAllLines(Path.Combine(record["analyses"]![0]!["dir"]!.GetValue<string>(), "DifferentialResults.tsv"))
+            .Select(l => l.Split('\t')).ToList() is var rows
+            ? rows.Skip(1).Select(x => double.Parse(x[Array.IndexOf(rows[0], "log2_effect")], Inv)).ToArray() : [];
+        var named = DifferentialStage.Run(LabelFree(groups), Out(), maxThreads: 2);
+        Assert.That(Effects(r), Is.EqualTo(Effects(named)).Within(1e-9), "the same quantities, searched with the groups named");
+
+        var noTransfers = DifferentialStage.Run(LabelFree(groups, mbr: false, oneGroup: true), Out(), sdrf, maxThreads: 2);
+        Assert.That(noTransfers["findings"]!.AsArray(), Is.Empty, "no match-between-runs: no transfer was scored");
+    }
+
+    // PXR-T41, label-free: a file whose group nobody knows keeps its quantities and is never compared.
+    [Test]
+    public void AFileOfUnknownGroupIsLeftOutOfALabelFreeCorrection()
+    {
+        string search = LabelFree(["A", "A", "A", "B", "B", "B", "B"], mbr: false, oneGroup: true);
+        var r = DifferentialStage.Run(search, Out(), LabelFreeSdrf([("A", 1, 1, "m1"), ("A", 2, 1, "m2"), ("A", 3, 1, "m3"), ("B", 1, 1, "m4"),
+            ("B", 2, 1, "m5"), ("B", 3, 1, "m6"), ("not available", 1, 1, "m7")]), maxThreads: 2);
+        Assert.That(r["analyses"]![0]!["samples"]!.GetValue<int>(), Is.EqualTo(6), r.ToJsonString());
+        Assert.That(r["samples_left_out"]!.AsArray().Single()!["files"]!.AsArray().Single()!.GetValue<string>(), Is.EqualTo("f7-calib.mzML"));
+        Assert.That(r["corrected_sdrf"]!["unknown_factor_files"]!.GetValue<int>(), Is.EqualTo(1));
+    }
+
+    // The stored quantities belong to the samples the search had: an SDRF that groups its files into others needs a new one.
+    [Test]
+    public void ALabelFreeCorrectionMayNotChangeWhatWasQuantified()
+    {
+        string search = LabelFree(["A", "A", "B", "B"], mbr: false, oneGroup: true);
+        string Refusal(string sdrf) => Assert.Throws<UsageException>(() => DifferentialStage.Run(search, Out(), sdrf, maxThreads: 2))!.Message;
+        Assert.That(Refusal(LabelFreeSdrf([("A", 1, 1, "m1"), ("A", 1, 2, "m1"), ("B", 1, 1, "m2"), ("B", 1, 2, "m2")])),
+            Does.Contain("sample A 1 joins files the search quantified as all 1 and all 2").And.Contain("needs a new quantification"), "two fractions of one sample");
+        Assert.That(Refusal(LabelFreeSdrf([("A", 1, 2, "m1"), ("A", 2, 1, "m2"), ("B", 1, 1, "m3"), ("B", 2, 1, "m4")])),
+            Does.Contain("f1-calib.mzML is fraction 1, technical replicate 1 in the search, and fraction 2"));
+        Assert.That(Refusal(LabelFreeSdrf([("A", 1, 1, "m1"), ("A", 2, 1, "m2"), ("B", 1, 1, "m3")])), Does.Contain("f4"), "a file the SDRF leaves out");
+        string twoRuns = LabelFree(["A", "A", "B", "B"], mbr: false, oneGroup: true);
+        string design = Path.Combine(twoRuns, "mm", "Task3SearchTask", "ExperimentalDesign.tsv");
+        File.WriteAllText(design, File.ReadAllText(design).Replace("f2-calib.mzML\tall\t2\t1\t1", "f2-calib.mzML\tall\t1\t1\t2"));
+        Assert.That(Assert.Throws<UsageException>(() => DifferentialStage.Run(twoRuns, Out(), LabelFreeSdrf([("A", 1, 1, "m1"), ("A", 2, 1, "m2"), ("B", 1, 1, "m3"), ("B", 2, 1, "m4")]), maxThreads: 2))!.Message,
+            Does.Contain("the search's sample all 1 is split into A 1 and A 2"));
+        string words = LabelFreeSdrf([("A", 1, 1, "m1"), ("A", 2, 1, "m2"), ("B", 1, 1, "m3"), ("B", 2, 1, "m4")]);
+        File.WriteAllText(words, File.ReadAllText(words).Replace("\t1\tf1.raw", "\trun 1\tf1.raw"));
+        Assert.That(Refusal(words), Does.Contain("gives no design").And.Contain("run 1"));
+    }
+
     // PXR-T19: a file that lost every transfer while its siblings kept theirs is named, with its MBR peaks and the smallest
     // PIP q-value among them.
     [Test]
@@ -388,7 +463,7 @@ public class DifferentialStageTests
         Assert.That((await Verb("differential", "--out", Out())).Exit, Is.EqualTo(2), "--search is required");
         Assert.That((await Verb("differential", "--search", Path.Combine(search, "nowhere"), "--out", Out())).Exit, Is.EqualTo(2));
         Assert.That((await Verb("differential", "--search", search, "--out", Out(), "--threads", "0")).Exit, Is.EqualTo(2));
-        Assert.That((await Verb("differential", "--search", search, "--out", Out(), "--sdrf", "x.tsv")).Exit, Is.EqualTo(2), "--sdrf is for an isobaric search");
+        Assert.That((await Verb("differential", "--search", search, "--out", Out(), "--sdrf", "x.tsv")).Exit, Is.EqualTo(2), "the corrected SDRF does not exist");
         Assert.That((await Verb("differential", "x", "--search", search, "--out", Out())).Exit, Is.EqualTo(2));
 
         string noTask = Path.Combine(TestSupport.TempDir(), "04_search");

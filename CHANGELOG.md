@@ -15,6 +15,13 @@ A new version of the engine never changes a finished result. Methods live in ver
 
 ## Unreleased
 
+- **A corrected SDRF gives a label-free search its groups** (`pxreprise differential --sdrf`; [decision 0158](docs/decisions/0158-a-corrected-sdrf-names-a-label-free-searchs-groups.md)).
+  A deposit searched with no design has one group and so no comparison. When its groups become known, the statistics now run on the stored quantities, as they already
+  did for TMT. The SDRF may only name groups, individuals and strata: one that joins or splits the samples the search quantified, or gives a file another
+  fraction or technical replicate, is refused by name, since that needs a new quantification. A file of unknown group is left out and listed. When match-between-runs
+  was on, a `transfers_scored_in_one_group` finding says that `mbr_kept` was scored without the groups; `msms_only` is not affected.
+  **Adopting:** a swap only. Nothing changes until you give a dataset a corrected SDRF.
+
 ## 1.6.0 (2026-12-25)
 
 A search machine with nothing to search probes a deposit itself, and the catalog says what was checked, how much of each pathway was measured, and what each
