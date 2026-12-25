@@ -15,6 +15,12 @@ A new version of the engine never changes a finished result. Methods live in ver
 
 ## Unreleased
 
+- **A search worker with nothing to search probes a deposit itself.** A deposit goes to a search worker only once it has passed its probe, and probes ran one at a
+  time on each of two machines, so a machine that searches faster stood idle beside a long queue. It is now given one untested deposit, those a person asked for
+  first, and hands the probe back; a pass is screened by the delivering machine as before and assigned whole. A pass always goes before a probe. The probe's raw files
+  stay on the worker and are deleted, so the whole search downloads them again (three files at most, as a rule)
+  ([decision 0157](docs/decisions/0157-an-idle-search-worker-probes.md)).
+  **Adopting:** a swap only, on every machine of the batch. No machine-file change: it is on wherever `[workers] search_window` is above 0.
 - **Every dataset can say what was checked, and what was not** (catalog format 22). The operator registers checks in the manifest (`dataset_checks`) and names a
   file of results; the build writes `not_checked` for every dataset without one, and for every result made on an earlier bundle. `dataset_checks` holds the results,
   `dataset_fitness` the worst per dataset and check, and `dataset_overview.checks` the states. A `datarepo_sql` answer names the checks its datasets did not pass

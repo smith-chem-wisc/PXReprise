@@ -37,6 +37,8 @@ chain with one writer. The controller already builds a library version from a se
 returned search, onto the chain's current version, not the frozen one the worker read. A worker's provenance records the
 library version it read.
 
+Since [decision 0157](0157-an-idle-search-worker-probes.md) a search worker with nothing to search also probes, one deposit at a time.
+
 ### Consequences
 
 * Good, because nothing but the controller ever writes a chain, so a chain's history stays one line that `Rollback` and

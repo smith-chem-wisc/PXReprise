@@ -383,8 +383,9 @@ public class SearchAssignmentTests
         await run;
         Assert.Multiple(() =>
         {
-            Assert.That(stillWaiting, Is.True, "all of it happened with the slot taken, the one a person asked for first");
-            Assert.That(whileWaiting, Does.Contain("probe PXD000905; probe PXD000903; probe PXD000904").And.Not.Contain("search PXD000902"));
+            Assert.That(stillWaiting, Is.True, "all of it happened with the slot taken");
+            Assert.That(whileWaiting, Does.Contain("probe PXD000903; probe PXD000904").And.Not.Contain("probe PXD000905").And.Not.Contain("search PXD000902"),
+                "the worker, with nothing yet, probes the one asked for itself (decision 0157)");
             Assert.That(dia, Is.EqualTo(BatchRunner.ProbedByWorkerStatus), "probed, taken by no worker, and kept as a pass");
             Assert.That(Of(b.Share), Is.EquivalentTo(new[] { "PXD000904", "PXD000905", "PXD000906" }));
             Assert.That(b.Did.Count(d => d == "probe PXD000903"), Is.EqualTo(1), "searched here in its turn with no second probe");
@@ -512,5 +513,195 @@ public class SearchAssignmentTests
         await run;
         Assert.That(b.Entry("PXD000972")["duplicate_of"]!.GetValue<string>(), Is.EqualTo("PXD000971"));
         Assert.That(b.Log, Does.Contain("PXD000972 SCREENED OUT (excluded_duplicate): all 2 raw files (name and size) are in PXD000971, being searched now"));
+    }
+
+    // ------------------------------------------------------------------ decision 0157: an idle search worker probes
+
+    /// <summary>What a search worker hands back for a probe.</summary>
+    private static void ProbePackage(Batch b, WorkerShare share, string acc, string outcome = "passed", string? version = null)
+    {
+        string run = Path.Combine(TestSupport.TempDir(), acc);
+        Directory.CreateDirectory(Path.Combine(run, "02b_qc_probe"));
+        File.WriteAllText(Path.Combine(run, "02b_qc_probe", "qc_report.json"), "{\"r1.raw\": {}}");
+        share.WritePackage(run, acc, new JsonObject { ["status"] = "probing", ["profile"] = Dda.Key, ["detail"] = outcome == "passed" ? null : "said so", ["worker_assigned_utc"] = "x" },
+            Array.Empty<string>(), new JsonObject
+            {
+                ["outcome"] = outcome, ["profile"] = Dda.Key, ["attempt"] = b.Entry(acc)["worker_attempt"]!.GetValue<int>(), ["machine"] = "LAB",
+                ["pxreprise"] = version ?? Self, ["question_identity"] = b.Share.QuestionIdentity(),
+            }, withRaw: false, probe: true);
+    }
+
+    /// <summary>The first deposit is held in its probe here until <paramref name="release"/>; its whole search stays here too.</summary>
+    private static void HoldTheFirst(Batch b, TaskCompletionSource release)
+    {
+        b.Runner.Record("PXD000901", (BatchRunner.SearchHereKey, "its assignment is older than 72 h"));
+        b.Runner.ProbeForTest = async (e, ct) => { b.Note($"probe {e.Accession}"); await release.Task.WaitAsync(ct); return Dda; };
+    }
+
+    private static void Asked(Batch b, string acc, string utc) =>
+        b.Runner.Record(acc, ("status", "requeued_user"), ("updated_utc", utc), ("title", "t"), ("organism", "human"), ("researched", new JsonArray("why")));
+
+    private static (string, bool)[] Rows(WorkerShare share) => share.ReadAssignments().Select(a => (a.Accession, a.Probe)).ToArray();
+
+    // 2026-12-24: LabAdmin stood idle for an hour behind one probe here, with 66 deposits waiting for theirs.
+    [Test]
+    public async Task AnIdleSearchWorkerProbesOneDepositAndItsPassIsThenLeftToItWhole()
+    {
+        var b = Controller(window: 3);
+        var release = new TaskCompletionSource();
+        HoldTheFirst(b, release);
+        b.Runner.Record("PXD000902", (BatchRunner.SearchHereKey, "why"));
+        b.Runner.Record("PXD000903", ("status", "requeued_user"), ("updated_utc", "2026-12-01T00:00:00+00:00"), ("research_profile", Dda.Key));
+        Asked(b, "PXD000905", "2026-12-22T00:00:00+00:00");
+        Asked(b, "PXD000906", "2026-12-21T00:00:00+00:00");
+        // PXD000901 is asked for before them all, so this machine takes it.
+        Asked(b, "PXD000901", "2026-11-01T00:00:00+00:00");
+        using var cts = Limit();
+        var run = b.Run(cts.Token, "PXD000901", "PXD000902", "PXD000903", "PXD000904", "PXD000905", "PXD000906");
+        await Until(() => b.Share.ReadAssignments().Count > 0, cts.Token);
+        await Task.Delay(300, cts.Token);   // several looks: the second deposit is not given while the first is out
+        var first = Rows(b.Share);
+        ProbePackage(b, b.Share, "PXD000906");
+        await Until(() => Rows(b.Share) is [("PXD000906", false)], cts.Token);
+        await Task.Delay(300, cts.Token);
+        var second = Rows(b.Share);
+        b.Stop();
+        release.SetResult();
+        await run;
+        Assert.Multiple(() =>
+        {
+            Assert.That(first, Is.EqualTo(new[] { ("PXD000906", true) }), "the oldest request it may have, and one at a time");
+            Assert.That(second, Is.EqualTo(new[] { ("PXD000906", false) }), "its pass is left whole, and no probe beside a search");
+            Assert.That(b.Did.Where(d => d.StartsWith("probe")), Is.EqualTo(new[] { "probe PXD000901" }));
+            Assert.That(b.Entry("PXD000906")["probed_by"]!.GetValue<string>(), Is.EqualTo("LAB"));
+            Assert.That(b.Entry("PXD000906")["researched"], Is.Not.Null, "the record of its re-search stays");
+            Assert.That(b.Entry("PXD000906")["worker_assigned_utc"], Is.Null);
+            Assert.That(b.Log, Does.Contain("PXD000906 ASSIGNED to the search worker, which has nothing to search, for its probe (attempt 1)")
+                .And.Contain("PXD000906 PROBE PACKAGE taken from LAB (attempt 1): passed").And.Contain("PXD000906 ASSIGNED to the search worker (attempt 2, label-free-dda@1)"));
+        });
+    }
+
+    [Test]
+    public async Task APassGoesToAWorkerThatProbesAndToOneWithNothingFirst()
+    {
+        var b = Controller(window: 1, names: TwoNames);
+        var lab = Alive(b, "labadmin");
+        var beefy = Alive(b, "beefyboy");
+        var release = new TaskCompletionSource();
+        HoldTheFirst(b, release);
+        using var cts = Limit();
+        var run = b.Run(cts.Token, "PXD000901", "PXD000902");
+        await Until(() => Rows(lab).Length == 1, cts.Token);
+        foreach (string acc in new[] { "PXD000903", "PXD000904" })
+        {
+            Passed(b, acc);
+            await Until(() => Of(lab).Concat(Of(beefy)).Contains(acc), cts.Token);
+            b.Runner.Record(acc, ("search_worker_raws", new JsonObject { [$"{acc}.raw"] = 5 }));   // or the duplicate screen takes the next for it
+        }
+        b.Stop();
+        release.SetResult();
+        await run;
+        Assert.That(Rows(lab), Is.EqualTo(new[] { ("PXD000902", true), ("PXD000904", false) }), "a probe takes no place of a whole search's");
+        Assert.That(Rows(beefy), Is.EqualTo(new[] { ("PXD000903", false) }));
+    }
+
+    [TestCase("quiet")]
+    [TestCase("late")]
+    public async Task AProbeTakenBackPutsTheDepositWhereItWas(string why)
+    {
+        var b = Controller(names: "search_workers = ['labadmin']\n");
+        var lab = Alive(b, "labadmin");
+        var release = new TaskCompletionSource();
+        HoldTheFirst(b, release);
+        Asked(b, "PXD000901", "2026-11-01T00:00:00+00:00");
+        Asked(b, "PXD000902", "2026-12-21T00:00:00+00:00");
+        using var cts = Limit();
+        var run = b.Run(cts.Token, "PXD000901", "PXD000902");
+        await Until(() => Rows(lab).Length == 1, cts.Token);
+        if (why == "quiet") lab.WriteHeartbeat(new JsonObject { ["state"] = "stopped: STOP" });
+        else b.Runner.Record("PXD000902", ("assigned_utc", DateTime.UtcNow.AddHours(-25).ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'")));
+        await Until(() => Rows(lab).Length == 0, cts.Token);
+        await Task.Delay(200, cts.Token);
+        var e = b.Entry("PXD000902").DeepClone();
+        // It hands the probe back after all: too late, and nothing here waits for it.
+        ProbePackage(b, lab, "PXD000902");
+        await Until(() => b.Log.Contains("PXD000902 probe package from the worker not used: this machine has the deposit as requeued_user"), cts.Token);
+        b.Stop();
+        release.SetResult();
+        await run;
+        Assert.Multiple(() =>
+        {
+            Assert.That((e["status"]!.GetValue<string>(), e["updated_utc"]!.GetValue<string>()), Is.EqualTo(("requeued_user", "2026-12-21T00:00:00+00:00")), "its own place among the requests");
+            Assert.That(e["researched"], Is.Not.Null);
+            Assert.That(e[BatchRunner.NotProbedAwayKey]?.GetValue<string>(), why == "late" ? Does.Contain("older than 24 h and no package came back") : Is.Null);
+            Assert.That(Rows(lab), Is.Empty, "and one that ran out of time is not given again");
+        });
+    }
+
+    // A driver that starts finds what an earlier one, on another release, left for its probe.
+    [TestCase("made before", true)]
+    [TestCase("made by another build", false)]
+    [TestCase("damaged", false)]
+    [TestCase("not JSON", false)]
+    [TestCase("not an object", false)]
+    public void AProbeHandedBackAcrossAReleaseIsTakenAndOneThatDoesNotFitIsAssignedAgain(string what, bool taken)
+    {
+        const string acc = "PXD000902";
+        var b = Controller();
+        b.Runner.Record(acc, ("status", BatchRunner.SearchProbeStatus), ("title", "t"), ("organism", "human"), ("worker_attempt", 1),
+            ("assigned_utc", DateTime.UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'")), (BatchRunner.ProbeTakenFromKey, new JsonObject { ["status"] = null, ["updated_utc"] = null }));
+        b.Runner.Record(acc, (BatchRunner.ProbeAssignedUnderKey, new JsonArray(new JsonObject
+            { ["pxreprise"] = "0.0.0+before", ["question"] = b.Share.QuestionIdentity(), ["question_stamp"] = b.Runner.SearchQuestionStamp(acc) })));
+        ProbePackage(b, b.Share, acc, version: what == "made by another build" ? "0.0.0+never-here" : "0.0.0+before");
+        string dir = Path.Combine(b.Share.Deposits, acc);
+        if (what == "damaged") File.AppendAllText(Path.Combine(dir, "02b_qc_probe", "qc_report.json"), "x");
+        if (what == "not JSON") File.WriteAllText(Path.Combine(dir, WorkerShare.ReadyName), "{");
+        if (what == "not an object") File.WriteAllText(Path.Combine(dir, WorkerShare.ReadyName), "[]");
+        Assert.That(WorkerShare.IsProbe(dir), Is.EqualTo(!what.StartsWith("not")));
+        b.Runner.TendSearchWorker();
+        Assert.That(b.Entry(acc)["status"]!.GetValue<string>(), Is.EqualTo(taken ? BatchRunner.ProbedByWorkerStatus : BatchRunner.SearchProbeStatus));
+        Assert.That(Rows(b.Share), Is.EqualTo(taken ? Array.Empty<(string, bool)>() : new[] { (acc, true) }));
+        Assert.That(b.Entry(acc)["worker_attempt"]!.GetValue<int>(), Is.EqualTo(taken ? 1 : 2));
+        if (taken) return;
+        foreach (int _ in new[] { 2, 3 }) { ProbePackage(b, b.Share, acc, version: "0.0.0+never-here"); b.Runner.TendSearchWorker(); }
+        Assert.That(b.Entry(acc)["status"]!.GetValue<string>(), Is.EqualTo(BatchRunner.WorkerFallbackStatus), "after three refusals it is probed here");
+    }
+
+    // A search worker switched to a new release stops as soon as it has handed off.
+    [Test]
+    public void AProbeHandedOffByAWorkerThatThenStoppedIsNotTakenBack()
+    {
+        var b = Controller();
+        b.Runner.Record("PXD000902", ("status", BatchRunner.SearchProbeStatus), ("title", "t"), ("organism", "human"), ("worker_attempt", 1),
+            ("assigned_utc", DateTime.UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'")), (BatchRunner.ProbeTakenFromKey, new JsonObject()));
+        ProbePackage(b, b.Share, "PXD000902", "excluded_dia");
+        b.Share.WriteHeartbeat(new JsonObject { ["state"] = "stopped: STOP" });
+        // It cannot be moved in at this look: a file stands where its folder goes.
+        string inTheWay = Path.Combine(Directory.CreateDirectory(Path.Combine(b.Dir, "runs")).FullName, "PXD000902");
+        File.WriteAllText(inTheWay, "");
+        b.Runner.TendSearchWorker();
+        File.Delete(inTheWay);
+        Assert.That(b.Entry("PXD000902")["status"]!.GetValue<string>(), Is.EqualTo(BatchRunner.SearchProbeStatus));
+        b.Runner.TendSearchWorker();
+        Assert.That(b.Entry("PXD000902")["status"]!.GetValue<string>(), Is.EqualTo("excluded_dia"), "a park is recorded as the worker left it");
+        Assert.That(b.Entry("PXD000902")["detail"]!.GetValue<string>(), Is.EqualTo("said so"));
+    }
+
+    [TestCase("stop")]
+    [TestCase("release")]
+    public async Task NoProbeIsLeftWhileStopDrainsOrToAWorkerOnAnotherRelease(string why)
+    {
+        var b = Controller(release: why == "release" ? "0.0.1+another" : null);
+        var release = new TaskCompletionSource();
+        HoldTheFirst(b, release);
+        if (why == "stop") b.Runner.ProbeForTest = async (e, ct) => { b.Stop(); await release.Task.WaitAsync(ct); return Dda; };
+        using var cts = Limit();
+        var run = b.Run(cts.Token, "PXD000901", "PXD000902");
+        await Task.Delay(400, cts.Token);
+        Assert.That(b.Share.ReadAssignments(), Is.Empty);
+        b.Stop();
+        release.SetResult();
+        await run;
+        Assert.That(b.Log, Does.Not.Contain("ASSIGNED"));
     }
 }

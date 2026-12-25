@@ -451,4 +451,52 @@ public class SearchWorkerTests
         Assert.That(Log(dir), Does.Contain("search worker: not starting").And.Contain(why));
         Assert.That(share.Heartbeat().State, Does.StartWith("not started"));
     }
+
+    // Decision 0157: with nothing to search it probes, and then searches the same deposit whole when the pass comes back to it.
+    [TestCase("passed")]
+    [TestCase("excluded_dia")]
+    public async Task AProbeAssignmentIsHandedBackAsAProbePackageWithoutRaws(string outcome)
+    {
+        const string acc = "PXD000851";
+        var (runner, dir, share) = SearchWorker();
+        // It searched this deposit whole once: nothing of that may travel back as the probe's.
+        runner.Record(acc, ("status", "handed_off"), ("handed_off_attempt", 1), ("handed_off_assigned_utc", "2026-12-01T00:00:00Z"), ("worker_assigned_utc", "2026-12-01T00:00:00Z"),
+            ("psms_1pct", 5), (BatchRunner.RouteClassesKey, new JsonArray("phospho")));
+        share.WriteAssignments(new[] { new WorkerShare.Assignment(acc, "Human", 2, "2026-12-14T00:00:00Z", "t", Probe: true) });
+        var calls = new List<string>();
+        int probes = 0;
+        runner.ProbeForTest = (e, ct) =>
+        {
+            Assert.That(e.Organism, Is.EqualTo("human"));
+            Directory.CreateDirectory(Runs(dir, acc, "02_fetch", "spectra"));
+            File.WriteAllText(Runs(dir, acc, "02_fetch", "spectra", "r1.raw"), "raw bytes");
+            if (++probes == 1) { runner.Record(acc, ("status", "probe_fetch_unavailable"), ("unavailable_passes", 1)); return Task.FromResult<Profile?>(null); }
+            runner.Record(acc, ("status", outcome == "passed" ? "probing" : outcome), ("profile", "label-free-dda@1"));
+            return Task.FromResult(outcome == "passed" ? Profiles["label-free-dda@1"] : null);
+        };
+        runner.FetchWholeForTest = Fetch(runner, dir, calls);
+        runner.SearchForTest = Search(runner, dir, calls);
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+
+        var run = runner.RunAsync(Array.Empty<QueueEntry>(), cts.Token);
+        await Until(() => share.ReadyPackages().Count == 1 && Log(dir).Contains("PROBE FILES deleted"), cts.Token);
+        var (pkg, problems) = WorkerShare.Verify(Path.Combine(share.Deposits, acc));
+        Assert.Multiple(() =>
+        {
+            Assert.That(problems, Is.Empty);
+            Assert.That((pkg!.Outcome, pkg.Attempt, probes), Is.EqualTo((outcome, 2, 2)), "a probe PRIDE could not finish is tried again");
+            Assert.That(pkg.Entry["unavailable_passes"]!.GetValue<int>(), Is.EqualTo(1), "within one assignment the entry goes on");
+            Assert.That((pkg.Entry["psms_1pct"], pkg.Entry[BatchRunner.RouteClassesKey]), Is.EqualTo(((JsonNode?)null, (JsonNode?)null)));
+            Assert.That(Directory.EnumerateFiles(share.Deposits, "*.raw", SearchOption.AllDirectories), Is.Empty);
+            Assert.That(Directory.EnumerateFiles(Runs(dir, acc), "*.raw", SearchOption.AllDirectories), Is.Empty);
+        });
+        // The controller takes it in and leaves the whole search here.
+        WorkerShare.DeleteTree(pkg!.Dir);
+        share.WriteAssignments(new[] { Assign(share, acc, utc: "2026-12-14T09:00:00Z") });
+        await Until(() => share.ReadyPackages().Count == 1, cts.Token);
+        File.WriteAllText(share.StopFile, "test");
+        await run;
+        Assert.That(calls, Is.EqualTo(new[] { $"fetch {acc}", $"search {acc}" }));
+        Assert.That(WorkerShare.IsProbe(Path.Combine(share.Deposits, acc)), Is.False);
+    }
 }
