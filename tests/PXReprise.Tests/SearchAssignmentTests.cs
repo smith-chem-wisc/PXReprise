@@ -299,6 +299,8 @@ public class SearchAssignmentTests
     public async Task EachOfTwoSearchWorkersIsFilledToTheWindowTheOneWithMoreRoomFirst()
     {
         var b = Controller(window: 2, names: TwoNames);
+        // No look at the workers while a probe here is under way: on a slow machine it gave the idle ones probes (decision 0157).
+        b.Runner.WorkerPoll = TimeSpan.FromSeconds(3);
         var lab = Alive(b, "labadmin");
         var beefy = Alive(b, "beefyboy");
         using var cts = Limit();
@@ -449,6 +451,8 @@ public class SearchAssignmentTests
     public async Task OneQuietSearchWorkersDepositsGoToTheOtherWhichKeepsItsOwn()
     {
         var b = Controller(window: 2, names: TwoNames);
+        // No look at the workers while a probe here is under way: on a slow machine it gave the idle ones probes (decision 0157).
+        b.Runner.WorkerPoll = TimeSpan.FromSeconds(3);
         var lab = Alive(b, "labadmin");
         var beefy = Alive(b, "beefyboy");
         using var cts = Limit();

@@ -15,6 +15,16 @@ A new version of the engine never changes a finished result. Methods live in ver
 
 ## Unreleased
 
+## 1.6.0 (2026-12-25)
+
+A search machine with nothing to search probes a deposit itself, and the catalog says what was checked, how much of each pathway was measured, and what each
+protein is called.
+
+**MetaMorpheus:** no change. **Machine file:** no change. **Safe mid-batch?** Yes: stop, let the search under way finish, and start on 1.6.0. Searches and probes
+the other machines have under way for 1.5.0 are still taken in. Update every machine of the batch, since only a worker on 1.6.0 can be given a probe.
+**Adopting:** a swap and a catalog rebuild (catalog format 22), which the next publish does; the first one derives every deposit's rows once more. Nothing is
+ingested again. Searching by protein name also needs one run of `datarepo run datarepo.protein_names`, whenever it suits; until then a search says names were never read.
+
 - **A search worker with nothing to search probes a deposit itself.** A deposit goes to a search worker only once it has passed its probe, and probes ran one at a
   time on each of two machines, so a machine that searches faster stood idle beside a long queue. It is now given one untested deposit, those a person asked for
   first, and hands the probe back; a pass is screened by the delivering machine as before and assigned whole. A pass always goes before a probe. The probe's raw files
