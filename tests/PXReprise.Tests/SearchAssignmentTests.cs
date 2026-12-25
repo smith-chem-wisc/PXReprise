@@ -643,6 +643,7 @@ public class SearchAssignmentTests
     [TestCase("made by another build", false)]
     [TestCase("damaged", false)]
     [TestCase("not JSON", false)]
+    [TestCase("not an object", false)]
     public void AProbeHandedBackAcrossAReleaseIsTakenAndOneThatDoesNotFitIsAssignedAgain(string what, bool taken)
     {
         const string acc = "PXD000902";
@@ -655,7 +656,8 @@ public class SearchAssignmentTests
         string dir = Path.Combine(b.Share.Deposits, acc);
         if (what == "damaged") File.AppendAllText(Path.Combine(dir, "02b_qc_probe", "qc_report.json"), "x");
         if (what == "not JSON") File.WriteAllText(Path.Combine(dir, WorkerShare.ReadyName), "{");
-        Assert.That(WorkerShare.IsProbe(dir), Is.EqualTo(what != "not JSON"));
+        if (what == "not an object") File.WriteAllText(Path.Combine(dir, WorkerShare.ReadyName), "[]");
+        Assert.That(WorkerShare.IsProbe(dir), Is.EqualTo(!what.StartsWith("not")));
         b.Runner.TendSearchWorker();
         Assert.That(b.Entry(acc)["status"]!.GetValue<string>(), Is.EqualTo(taken ? BatchRunner.ProbedByWorkerStatus : BatchRunner.SearchProbeStatus));
         Assert.That(Rows(b.Share), Is.EqualTo(taken ? Array.Empty<(string, bool)>() : new[] { (acc, true) }));
@@ -674,8 +676,11 @@ public class SearchAssignmentTests
             ("assigned_utc", DateTime.UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'")), (BatchRunner.ProbeTakenFromKey, new JsonObject()));
         ProbePackage(b, b.Share, "PXD000902", "excluded_dia");
         b.Share.WriteHeartbeat(new JsonObject { ["state"] = "stopped: STOP" });
-        string ready = Path.Combine(b.Share.Deposits, "PXD000902", WorkerShare.ReadyName);
-        using (File.Open(ready, FileMode.Open, FileAccess.ReadWrite, FileShare.None)) b.Runner.TendSearchWorker();   // cannot be read at this look
+        // It cannot be moved in at this look: a file stands where its folder goes.
+        string inTheWay = Path.Combine(Directory.CreateDirectory(Path.Combine(b.Dir, "runs")).FullName, "PXD000902");
+        File.WriteAllText(inTheWay, "");
+        b.Runner.TendSearchWorker();
+        File.Delete(inTheWay);
         Assert.That(b.Entry("PXD000902")["status"]!.GetValue<string>(), Is.EqualTo(BatchRunner.SearchProbeStatus));
         b.Runner.TendSearchWorker();
         Assert.That(b.Entry("PXD000902")["status"]!.GetValue<string>(), Is.EqualTo("excluded_dia"), "a park is recorded as the worker left it");

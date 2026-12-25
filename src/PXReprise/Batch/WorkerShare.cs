@@ -419,7 +419,7 @@ public sealed class WorkerShare(string root, string role = WorkerConfig.ProbeRol
     public static bool IsProbe(string dir)
     {
         try { return JsonNode.Parse(File.ReadAllText(Path.Combine(dir, ReadyName)))?["schema"]?.GetValue<string>() == PackageSchema; }
-        catch (JsonException) { return false; }
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException) { return false; }
     }
 
     /// <summary>
