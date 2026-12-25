@@ -87,6 +87,14 @@ public sealed partial class BatchRunner
     /// <summary>Decision 0115: a deposit that passed its probe and is left whole to the search worker. No walk here takes it
     /// until it is taken back (<see cref="TendSearchWorker"/>).</summary>
     internal const string SearchAssignedStatus = "assigned_to_search_worker";
+    /// <summary>Decision 0157: a deposit an idle search worker probes. It is no pass yet, so nothing that reads a whole search's
+    /// assignment reads it; no walk here takes it until its package comes or it is taken back.</summary>
+    internal const string SearchProbeStatus = "probe_assigned_to_search_worker";
+    /// <summary>The state key that keeps, while a search worker probes a deposit, the status and time it had before, so a
+    /// take-back puts it where it was.</summary>
+    internal const string ProbeTakenFromKey = "probe_taken_from";
+    /// <summary>The state key that keeps a deposit's probe from the search workers: why it is not left to one again.</summary>
+    internal const string NotProbedAwayKey = "not_probed_by_search_worker";
     /// <summary>Decision 0115: the search worker's finished search is here, and is being made this machine's
     /// (<see cref="FinishReturnedAsync"/>). A driver that stops meanwhile leaves it so, and the next start goes on.</summary>
     internal const string SearchReturnedStatus = "returned_by_search_worker";
@@ -198,7 +206,7 @@ public sealed partial class BatchRunner
                 e["earlier_detail"] = stale;
             }
             foreach (var (k, v) in fields) e[k] = v?.DeepClone();
-            e["updated_utc"] = DateTime.UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss'+00:00'");
+            if (fields.All(f => f.Key != "updated_utc")) e["updated_utc"] = DateTime.UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss'+00:00'");
             Save(st);
         }
     }
@@ -214,6 +222,9 @@ public sealed partial class BatchRunner
     private JsonObject? Entry(string acc) => State()["datasets"]![acc] as JsonObject;
 
     private static string? StatusOf(JsonNode? entry) => entry?["status"]?.GetValue<string>();
+
+    /// <summary>A search worker has the deposit, for its probe or its whole search, or its search is being taken in: no walk here picks it.</summary>
+    private static bool WithASearchWorker(JsonNode? entry) => StatusOf(entry) is SearchAssignedStatus or SearchProbeStatus or SearchReturnedStatus;
 
     /// <summary>
     /// v0.4.38: the PTM classes a deposit enriches, whose library spectra go to chains of their own (LibraryRouting; the
@@ -925,8 +936,9 @@ public sealed partial class BatchRunner
     /// <summary>
     /// <see cref="PrepareAsync"/> for this walk, with the workers looked after until it ends: its probe or its download can last
     /// hours. On 2026-12-24 two search workers stood idle beside six passes through one probe, and a search one had handed back
-    /// was not taken in for four hours, until a driver of the next release refused it. Only deposits that passed are left
-    /// meanwhile: a second probe would slow the one under way. While STOP drains, finished searches are still taken in.
+    /// was not taken in for four hours, until a driver of the next release refused it. Deposits that passed are left meanwhile, and
+    /// a search worker with nothing at all probes one itself (<see cref="LeaveProbes"/>): a second probe here would slow the
+    /// one under way. While STOP drains, finished searches are still taken in.
     /// </summary>
     private async Task<Profile?> PrepareWhileStockingAsync(QueueEntry e, IReadOnlyList<QueueEntry> queue, HashSet<string> consumed, CancellationToken ct, bool searchHere = true)
     {
@@ -938,6 +950,7 @@ public sealed partial class BatchRunner
             if (_m.Workers is not null && !File.Exists(StopFile)) TendWorker(queue, consumed);
             TendSearchWorker(ct);
             while (!preparing.IsCompleted && await LeaveAPassAsync(queue, consumed, ct).ConfigureAwait(false)) { }
+            LeaveProbes(queue, consumed);
         }).ConfigureAwait(false);
         return await preparing.ConfigureAwait(false);
     }
@@ -1021,7 +1034,7 @@ public sealed partial class BatchRunner
             // 2026-10-22 with 81 D39 re-searches due; only deposits no longer in the queue had been caught up.
             if (File.Exists(Path.Combine(Run(x.Accession), "04_search", "provenance.json"))) continue;
             var o = Entry(x.Accession);
-            if (StatusOf(o) is SearchAssignedStatus or SearchReturnedStatus) continue;
+            if (WithASearchWorker(o)) continue;
             string settled = Settled(x.Accession, o);
             if (settled.Length > 0) { Log($"{x.Accession} skipped: {settled} on a previous pass"); consumed.Add(x.Accession); continue; }
             if (!busy.Contains(x.Organism)) return x;
@@ -1043,7 +1056,7 @@ public sealed partial class BatchRunner
         {
             if (consumed.Contains(x.Accession) || ds[x.Accession]?["n_listed"] is not JsonValue nv || !nv.TryGetValue<int>(out int listed) || listed <= 0)
                 continue;
-            if (StatusOf(ds[x.Accession]) is SearchAssignedStatus or SearchReturnedStatus) continue;
+            if (WithASearchWorker(ds[x.Accession])) continue;
             string spectra = Path.Combine(Run(x.Accession), "02_fetch", "spectra");
             if (!Directory.Exists(spectra)) continue;
             // v0.4.45: a raw a calibrated stand-in replaces counts as here (PXD028799: 14 raws and 34 stand-ins of 48).
@@ -3404,7 +3417,7 @@ public sealed partial class BatchRunner
     {
         "status", "updated_utc", "earlier_detail", "worker_attempt", "assigned_utc", "handed_off_attempt", "handed_off_utc",
         "probe_outcome", "probe_attempt", "probe_files_deleted", "probe_files_deleted_gb", "local_deleted", "local_deleted_why",
-        "probe_assigned_utc", "handed_off_assigned_utc", "worker_organism",
+        "probe_assigned_utc", "handed_off_assigned_utc", "worker_organism", "worker_assigned_utc",
     };
 
     /// <summary>At the driver's start: the limits for the worker's probes, and a loud line when the worker's release is
@@ -3451,7 +3464,7 @@ public sealed partial class BatchRunner
             Log($"  workers  WARNING: the question could not be published to the share ({ex.Message}): the worker's packages are not used until it is");
             _questionIdentity = "unpublished";
         }
-        foreach (string acc in State()["datasets"]!.AsObject().Where(kv => StatusOf(kv.Value) == AssignedStatus).Select(kv => kv.Key).ToList())
+        foreach (string acc in State()["datasets"]!.AsObject().Where(kv => StatusOf(kv.Value) is AssignedStatus or SearchProbeStatus).Select(kv => kv.Key).ToList())
             NoteAssignedUnder(acc);
         WriteSharedLimits();
     }
@@ -3518,25 +3531,29 @@ public sealed partial class BatchRunner
     }
 
     /// <summary>The worker's assignments: every deposit assigned here, oldest first, written to <c>accessions\assigned.tsv</c>.</summary>
-    private void WriteAssignments() => WriteAssignments(_share!, AssignedStatus);
+    private void WriteAssignments() => WriteAssignments(_share!);
 
-    /// <summary>The deposits left to the search workers, each with its worker's name (null for one with no name).</summary>
-    private List<(string Accession, string? Worker)> LeftToSearchers() => State()["datasets"]!.AsObject()
-        .Where(kv => StatusOf(kv.Value) == SearchAssignedStatus).Select(kv => (kv.Key, SearcherOf(kv.Value))).ToList();
+    /// <summary>The deposits left to the search workers, each with its worker's name (null for one with no name), and whether it is
+    /// the probe that was left.</summary>
+    private List<(string Accession, string? Worker, bool Probe)> LeftToSearchers() => State()["datasets"]!.AsObject()
+        .Where(kv => StatusOf(kv.Value) is SearchAssignedStatus or SearchProbeStatus)
+        .Select(kv => (kv.Key, SearcherOf(kv.Value), StatusOf(kv.Value) == SearchProbeStatus)).ToList();
 
     private static string? SearcherOf(JsonNode? entry) => entry![SearchWorkerKey]?.GetValue<string>();
 
     private static string SearcherLabel(string? name) => name is null ? "the search worker" : $"the search worker {name}";
 
-    private void WriteAssignments(WorkerShare share, string status)
+    private void WriteAssignments(WorkerShare share)
     {
+        bool search = share.Role == WorkerConfig.SearchRole;
         var rows = State()["datasets"]!.AsObject()
-            .Where(kv => StatusOf(kv.Value) == status && (status != SearchAssignedStatus || SearcherOf(kv.Value) == share.Name))
+            .Where(kv => search ? StatusOf(kv.Value) is SearchAssignedStatus or SearchProbeStatus && SearcherOf(kv.Value) == share.Name : StatusOf(kv.Value) == AssignedStatus)
             .Select(kv => (Acc: kv.Key, O: kv.Value!.AsObject()))
             .OrderBy(x => x.O["assigned_utc"]?.GetValue<string>() ?? "", StringComparer.Ordinal).ThenBy(x => x.Acc, StringComparer.Ordinal)
             .Select(x => new WorkerShare.Assignment(x.Acc,
                 x.O["worker_organism"]?.GetValue<string>() ?? x.O["organism"]?.GetValue<string>() ?? "human",
-                x.O["worker_attempt"]?.GetValue<int>() ?? 1, x.O["assigned_utc"]?.GetValue<string>() ?? "", x.O["title"]?.GetValue<string>() ?? ""))
+                x.O["worker_attempt"]?.GetValue<int>() ?? 1, x.O["assigned_utc"]?.GetValue<string>() ?? "", x.O["title"]?.GetValue<string>() ?? "",
+                Probe: StatusOf(x.O) == SearchProbeStatus))
             .ToList();
         share.WriteAssignments(rows);
     }
@@ -3556,7 +3573,8 @@ public sealed partial class BatchRunner
     /// all of its own when it is quiet, or this machine's file no longer names it or assigns none any more (<c>search_window = 0</c>),
     /// and one older than <c>search_assignment_hours</c>. A deposit taken back waits as a pass does
     /// (<see cref="ProbedByWorkerStatus"/>), so it is fetched here with no second probe, or left to another search worker with
-    /// room. One whose time ran out stays here (<see cref="SearchHereKey"/>).
+    /// room. One whose time ran out stays here (<see cref="SearchHereKey"/>). A probe taken back is no pass: the deposit goes back
+    /// where it was, a person's request at its own place (decision 0157).
     /// </summary>
     internal void TendSearchWorker(CancellationToken ct = default)
     {
@@ -3572,14 +3590,26 @@ public sealed partial class BatchRunner
                               : $"{label} is quiet ({LastSeen(w.Share)}): {(_searchers.Count > 1 ? "no whole search is left to it" : "every full search runs here")} until it is back");
             w.Off = off;
         }
-        foreach (var (acc, name) in LeftToSearchers())
+        foreach (var (acc, name, probe) in LeftToSearchers())
         {
-            string off = _searchers.FirstOrDefault(w => w.Share.Name == name) is { } its ? its.Off!
+            var worker = _searchers.FirstOrDefault(w => w.Share.Name == name);
+            string off = worker is not null ? worker.Off!
                 : _searchers.Count == 0 ? "this machine's file assigns no whole searches" : "this machine's search_workers does not name it";
             var since = DateTime.Parse(Entry(acc)!["assigned_utc"]!.GetValue<string>(), CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal);
-            bool late = open && DateTime.UtcNow - since > TimeSpan.FromHours(_m.Workers!.SearchAssignmentHours);
-            string why = late ? $"its assignment is older than {_m.Workers!.SearchAssignmentHours:0.#} h and no search came back" : off;
+            double limit = !open ? 0 : probe ? _m.Workers!.AssignmentHours : _m.Workers!.SearchAssignmentHours;
+            bool late = open && DateTime.UtcNow - since > TimeSpan.FromHours(limit);
+            string why = late ? $"its assignment is older than {limit:0.#} h and no {(probe ? "package" : "search")} came back" : off;
             if (why == "") continue;
+            if (probe)
+            {
+                // Handed off since the look above, by a worker that then stopped for a switch: taken in at the next look.
+                if (open && worker is not null && File.Exists(Path.Combine(worker.Share.Deposits, acc, WorkerShare.ReadyName))) continue;
+                Log($"{acc} probe taken back from {SearcherLabel(name)} ({why}): back at its place, to be probed here or by another machine");
+                var was = Entry(acc)![ProbeTakenFromKey]!;
+                Record(acc, ("status", was["status"]), ("updated_utc", was["updated_utc"]), ("detail", why), (SearchWorkerKey, null), (ProbeTakenFromKey, null),
+                    (NotProbedAwayKey, late ? why : null));
+                continue;
+            }
             Log($"{acc} taken back from {SearcherLabel(name)} ({why}): {(late || _searchers.Count < 2 ? "fetched and searched here" : "left to another search worker with room, or fetched and searched here")}");
             Record(acc, ("status", ProbedByWorkerStatus), ("detail", why));
             if (late) Record(acc, (SearchHereKey, why));
@@ -3595,7 +3625,7 @@ public sealed partial class BatchRunner
         {
             lock (_assignmentsGate)
                 foreach (var share in _searchers.Select(w => w.Share).Concat(WorkerShare.SearchersSeen(_searchers[0].Share.Root)).DistinctBy(s => s.Name ?? ""))
-                    WriteAssignments(share, SearchAssignedStatus);
+                    WriteAssignments(share);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -3607,9 +3637,10 @@ public sealed partial class BatchRunner
     private WorkerShare? SearcherWithRoom()
     {
         if (_searchWindow <= 0) return null;
+        // A probe takes no place of a whole search's: a pass goes to a worker that probes too, though to one with nothing first.
         var left = LeftToSearchers();
-        return _searchers.Select(w => (Worker: w, Has: left.Count(x => x.Worker == w.Share.Name))).Where(x => x.Has < _searchWindow && !SearcherQuiet(x.Worker))
-            .OrderBy(x => x.Has).Select(x => x.Worker.Share).FirstOrDefault();
+        return _searchers.Select(w => (Worker: w, Has: left.Where(x => x.Worker == w.Share.Name).ToList())).Where(x => x.Has.Count(h => !h.Probe) < _searchWindow && !SearcherQuiet(x.Worker))
+            .OrderBy(x => x.Has.Count).Select(x => x.Worker.Share).FirstOrDefault();
     }
 
     /// <summary>False when the share names another build or question: a worker on it is about to be switched, and its search would come back refused, hours later.</summary>
@@ -3653,14 +3684,43 @@ public sealed partial class BatchRunner
         TendWorker(queue, consumed);
         TendSearchWorker(ct);
         if (await LeaveAPassAsync(queue, consumed, ct).ConfigureAwait(false)) return true;
+        LeaveProbes(queue, consumed);
         if (ct.IsCancellationRequested || !RoomAtASearchWorker()) return false;
-        var next = UpcomingProbes(queue, consumed).Where(x => !x.CatchUp && Entry(x.Entry.Accession)?[SearchHereKey] is null).Select(x => x.Entry)
-            .OrderBy(e => Entry(e.Accession) is { } o && StatusOf(o) == "requeued_user" ? o["updated_utc"]?.GetValue<string>() ?? "" : "~", StringComparer.Ordinal).FirstOrDefault();
-        if (next is null) return false;
+        if (NextProbeForASearcher(queue, consumed) is not { } next) return false;
         Log($"{next.Accession} probed now for a search worker with room, while the searches here run");
         if (!TakeKeptPass(next.Accession)) Record(next.Accession, ("status", "probing"), ("title", next.Title), ("organism", next.Organism));
         await LeaveAsync(next, consumed, () => PrepareWhileStockingAsync(next, queue, consumed, ct, searchHere: false)).ConfigureAwait(false);
         return true;
+    }
+
+    /// <summary>The next deposit to probe for a search worker: one a person asked for first (the oldest request), then the queue's order.
+    /// Not a catch-up re-search, nor one whose whole search stays here.</summary>
+    private QueueEntry? NextProbeForASearcher(IReadOnlyList<QueueEntry> queue, ISet<string> consumed)
+    {
+        var ds = State()["datasets"]!.AsObject();
+        return UpcomingProbes(queue, consumed).Where(x => !x.CatchUp && ds[x.Entry.Accession]?[SearchHereKey] is null).Select(x => x.Entry)
+            .OrderBy(e => StatusOf(ds[e.Accession]) == "requeued_user" ? $"{ds[e.Accession]!["updated_utc"]}" : "~", StringComparer.Ordinal).FirstOrDefault();
+    }
+
+    /// <summary>
+    /// Decision 0157: a search worker with nothing at all is given one deposit to probe, when no pass is left for it. It probes as a
+    /// probe worker does and hands back a probe package (<see cref="Adopt"/>); a pass is then screened here and left like any
+    /// other. On 2026-12-24 a search worker stood idle for an hour behind one probe here, with 66 deposits waiting for theirs.
+    /// Called only while a deposit is prepared here or waits for a slot, so this machine has made its own pick already.
+    /// </summary>
+    private void LeaveProbes(IReadOnlyList<QueueEntry> queue, HashSet<string> consumed)
+    {
+        if (!RoomAtASearchWorker()) return;
+        var busy = LeftToSearchers().Select(x => x.Worker ?? "").ToHashSet(StringComparer.Ordinal);
+        // Not one with a kept pass, which needs no probe, nor a re-search under a profile a person named, which no worker is told.
+        string[] here = [NotProbedAwayKey, ProbePassedKey, "research_profile"];
+        var skip = State()["datasets"]!.AsObject().Where(kv => here.Any(k => kv.Value![k] is not null)).Select(kv => kv.Key).Concat(consumed).ToHashSet(StringComparer.Ordinal);
+        foreach (var w in _searchers.Where(w => !busy.Contains(w.Share.Name ?? "") && !SearcherQuiet(w)))
+        {
+            if (NextProbeForASearcher(queue, skip) is not { } e) return;
+            AssignProbe(e, w.Share);
+            TryWriteSearchAssignments();
+        }
     }
 
     /// <summary>Prepares a deposit for a search worker. It is this walk's until it is settled or left; one no worker took waits as a pass.</summary>
@@ -3761,7 +3821,9 @@ public sealed partial class BatchRunner
     {
         try
         {
-            foreach (string dir in w.Share.ReadyPackages()) TakeInSearch(dir, w.Share.Name, ct);
+            foreach (string dir in w.Share.ReadyPackages())
+                if (StatusOf(Entry(Path.GetFileName(dir))) == SearchProbeStatus || WorkerShare.IsProbe(dir)) Adopt(dir, w.Share);
+                else TakeInSearch(dir, w.Share.Name, ct);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or InvalidDataException or UsageException)
         {
@@ -4041,7 +4103,7 @@ public sealed partial class BatchRunner
         {
             if (room == 0) break;
             if (catchUp && !StartCatchUp(e)) continue;
-            AssignToWorker(e, catchUp);
+            AssignProbe(e, catchUp: catchUp);
             room--;
         }
     }
@@ -4065,7 +4127,7 @@ public sealed partial class BatchRunner
             if (File.Exists(Path.Combine(Run(x.Accession), "04_search", "provenance.json")) || Settled(x.Accession, o).Length > 0) continue;
             string? s = o?["status"]?.GetValue<string>();
             if (s is AssignedStatus or ProbedByWorkerStatus or WorkerFallbackStatus or "fetched" or "searching" or "search_interrupted" or "fetch_paused_disk") continue;
-            if (o?["probed_by"] is not null || s is SearchAssignedStatus or SearchReturnedStatus) continue;
+            if (o?["probed_by"] is not null || WithASearchWorker(o)) continue;
             string spectra = Path.Combine(Run(x.Accession), "02_fetch", "spectra");
             if (Directory.Exists(spectra) && Directory.EnumerateFiles(spectra, "*.raw").Any()) continue;
             yield return (x, false);
@@ -4081,17 +4143,22 @@ public sealed partial class BatchRunner
     }
 
     /// <summary>
-    /// Assigns <paramref name="e"/> to the worker. The attempt number only ever rises for a deposit, and the assignment time
-    /// is new, so the worker tells a new assignment from one it already handed off.
+    /// Assigns <paramref name="e"/>'s probe to the probe worker, or to <paramref name="searcher"/> (decision 0157). The attempt number
+    /// only ever rises for a deposit, and the assignment time is new, so the worker tells a new assignment from one it already
+    /// handed off.
     /// </summary>
-    private void AssignToWorker(QueueEntry e, bool catchUp)
+    private void AssignProbe(QueueEntry e, WorkerShare? searcher = null, bool catchUp = false)
     {
-        int attempt = (Entry(e.Accession)?["worker_attempt"]?.GetValue<int>() ?? 0) + 1;
-        Record(e.Accession, ("status", AssignedStatus), ("title", e.Title), ("organism", e.Organism), ("worker_organism", e.QueuedOrganism ?? e.Organism),
+        var was = Entry(e.Accession) ?? new JsonObject();
+        int attempt = (was["worker_attempt"]?.GetValue<int>() ?? 0) + 1;
+        if (searcher is not null) Record(e.Accession, (SearchWorkerKey, searcher.Name),
+            (ProbeTakenFromKey, new JsonObject { ["status"] = was["status"]?.DeepClone(), ["updated_utc"] = was["updated_utc"]?.DeepClone() }));
+        Record(e.Accession, ("status", searcher is null ? AssignedStatus : SearchProbeStatus), ("title", e.Title), ("organism", e.Organism), ("worker_organism", e.QueuedOrganism ?? e.Organism),
             ("assigned_utc", DateTime.UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", CultureInfo.InvariantCulture)), ("worker_attempt", attempt),
             ("probe_refusals", null), (ProbeAssignedUnderKey, null), (ProbePassedKey, null));
         NoteAssignedUnder(e.Accession);
-        Log($"{e.Accession} ASSIGNED to the probe worker (attempt {attempt}{(catchUp ? "; a catch-up re-search" : "")})");
+        Log($"{e.Accession} ASSIGNED to {(searcher is null ? "the probe worker" : $"{SearcherLabel(searcher.Name)}, which has nothing to search, for its probe")} (attempt {attempt}{(catchUp ? "; a catch-up re-search" : "")})");
+        if (searcher is not null) return;   // its list is written by the caller
         try { WriteAssignments(); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -4231,12 +4298,13 @@ public sealed partial class BatchRunner
     /// a profile the question here does not name or another database set, is set aside without its raw files and the deposit
     /// assigned again; after three refusals it is probed here.
     /// </summary>
-    private void Adopt(string dir)
+    /// <param name="searcher">The search worker that probed it (decision 0157); null for the probe worker.</param>
+    private void Adopt(string dir, WorkerShare? searcher = null)
     {
         string acc = Path.GetFileName(dir);
         var o = Entry(acc);
         string? s = o?["status"]?.GetValue<string>();
-        if (s != AssignedStatus)
+        if (searcher is null ? s != AssignedStatus : s != SearchProbeStatus || SearcherOf(o) != searcher.Name)
         {
             Log($"{acc} probe package from the worker not used: this machine has the deposit as {s ?? "unknown"}; package deleted");
             Directory.Delete(dir, recursive: true);
@@ -4354,7 +4422,8 @@ public sealed partial class BatchRunner
     /// A worker's driver. A probe worker probes the deposits the controller assigns, in its order, and hands each one back
     /// as a package (a pass with its probe files, or a park without them); it never fetches a whole deposit or searches. A
     /// search worker (decision 0115) fetches each assigned deposit whole and searches it, reading the controller's frozen
-    /// library chains, and hands the search back. Neither ingests or publishes. Both run only the release
+    /// library chains, and hands the search back; with nothing to search it is given a probe (decision 0157).
+    /// Neither ingests or publishes. Both run only the release
     /// <c>control\current.toml</c> names, check their databases (and a search worker its library set) against that release's
     /// sets before anything else, and stop between deposits when the release changes, so a new version is taken up at once
     /// and never half-way through a deposit.
@@ -4476,7 +4545,7 @@ public sealed partial class BatchRunner
                 if (!await WaitAsync(WorkerPoll, ct).ConfigureAwait(false)) return ct.IsCancellationRequested ? "cancelled" : "STOP";
                 continue;
             }
-            if (IsSearchWorker) await SearchAndHandOffAsync(next, current, dbIdentity, libraryIdentity, retryAfter, ct).ConfigureAwait(false);
+            if (IsSearchWorker && !next.Probe) await SearchAndHandOffAsync(next, current, dbIdentity, libraryIdentity, retryAfter, ct).ConfigureAwait(false);
             else await ProbeAndHandOffAsync(next, current, dbIdentity, retryAfter, ct).ConfigureAwait(false);
         }
         return "cancelled";
@@ -4491,7 +4560,9 @@ public sealed partial class BatchRunner
 
     /// <summary>
     /// One assignment: the probe (unless this attempt was already probed and only its hand-off failed), then the package.
-    /// A probe PRIDE could not finish is tried again after <c>pass_wait_minutes</c>; it is not handed off.
+    /// A probe PRIDE could not finish is tried again after <c>pass_wait_minutes</c>; it is not handed off. A search worker with
+    /// nothing to search does the same (decision 0157), but its raw files stay off the network: this deposit's whole
+    /// fetch, on whichever machine searches it, downloads them again.
     /// </summary>
     private async Task ProbeAndHandOffAsync(WorkerShare.Assignment a, WorkerShare.Current current, string? dbIdentity,
         Dictionary<string, DateTime> retryAfter, CancellationToken ct)
@@ -4505,6 +4576,8 @@ public sealed partial class BatchRunner
                 var e = WithQuestionSpecies(new QueueEntry(acc, a.Title, a.Organism.ToLowerInvariant()));
                 _doing = new WorkerDoing(acc, "probing");
                 Log($"{acc} PROBE for the controller (attempt {a.Attempt})");
+                // An earlier whole search here left its result in the entry, which would travel back as this probe's.
+                if (IsSearchWorker && o?["worker_assigned_utc"]?.GetValue<string>() != a.AssignedUtc) StartEntryAnew(acc, a.AssignedUtc);
                 // A deposit assigned again (its earlier package refused) is probed into a fresh folder, deleted again once received.
                 Record(acc, ("status", "probing"), ("title", e.Title), ("organism", e.Organism), ("worker_attempt", a.Attempt), ("local_deleted", false));
                 var profile = await (ProbeForTest ?? ProbeAsync)(e, ct).ConfigureAwait(false);
@@ -4518,10 +4591,21 @@ public sealed partial class BatchRunner
                 Record(acc, ("probe_outcome", profile is not null ? "passed" : status), ("probe_attempt", a.Attempt), ("probe_assigned_utc", a.AssignedUtc));
             }
             string outcome = Entry(acc)!["probe_outcome"]!.GetValue<string>();
-            if (HandOff(a, PackageMeta(outcome, a, current, dbIdentity), withRaw: outcome == "passed", retryAfter))
+            if (HandOff(a, PackageMeta(outcome, a, current, dbIdentity), withRaw: outcome == "passed" && !IsSearchWorker, retryAfter))
                 DeleteProbeFiles(acc, "handed off");
         }
         finally { _doing = null; }
+    }
+
+    /// <summary>Forgets what this worker's state says of a deposit, but that it handed one off, for a new assignment.</summary>
+    private void StartEntryAnew(string acc, string assignedUtc)
+    {
+        lock (_gate)
+        {
+            var st = State();
+            st["datasets"]![acc] = new JsonObject { ["handed_off_attempt"] = st["datasets"]![acc]?["handed_off_attempt"]?.DeepClone(), ["worker_assigned_utc"] = assignedUtc };
+            Save(st);
+        }
     }
 
     /// <summary>What every package's READY.json says of the worker beside its files.</summary>
@@ -4540,7 +4624,7 @@ public sealed partial class BatchRunner
         string? profile = meta["profile"]?.GetValue<string>();
         _doing = new WorkerDoing(acc, "handing off");
         string dest;
-        try { dest = _share!.WritePackage(Run(acc), acc, Entry(acc)!, DecisionLinesFor(acc), meta, withRaw); }
+        try { dest = _share!.WritePackage(Run(acc), acc, Entry(acc)!, DecisionLinesFor(acc), meta, withRaw, a.Probe); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             Log($"{acc} HAND-OFF failed ({ex.GetType().Name}: {ex.Message}); tried again in {_m.PassWaitMinutes:0} min");

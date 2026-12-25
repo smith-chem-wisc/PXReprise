@@ -76,17 +76,19 @@ public sealed class WorkerShare(string root, string role = WorkerConfig.ProbeRol
 
     // ------------------------------------------------------------------ assignments
 
-    /// <summary>One deposit the controller asks the worker to probe. <see cref="Attempt"/> rises when a package is refused.</summary>
-    public sealed record Assignment(string Accession, string Organism, int Attempt, string AssignedUtc, string Title);
+    /// <summary>One deposit the controller asks the worker to probe or, a search worker, to search whole. <see cref="Attempt"/> rises
+    /// when a package is refused. <see cref="Probe"/>: a search worker is asked for the probe only (decision 0157); in the row,
+    /// not the facts, so one read of the list says what is asked and when.</summary>
+    public sealed record Assignment(string Accession, string Organism, int Attempt, string AssignedUtc, string Title, bool Probe = false);
 
-    private const string AssignmentsHeader = "accession\torganism\tattempt\tassigned_utc\ttitle";
+    private const string AssignmentsHeader = "accession\torganism\tattempt\tassigned_utc\ttitle\ttask", ProbeTask = "probe";
 
     /// <summary>Replaces the assignments whole (written beside, then renamed), and only when they changed.</summary>
     public bool WriteAssignments(IReadOnlyList<Assignment> rows)
     {
         var text = new StringBuilder(AssignmentsHeader).Append('\n');
         foreach (var a in rows)
-            text.Append(string.Join('\t', a.Accession, a.Organism, a.Attempt.ToString(CultureInfo.InvariantCulture), a.AssignedUtc, Clean(a.Title))).Append('\n');
+            text.Append(string.Join('\t', a.Accession, a.Organism, a.Attempt.ToString(CultureInfo.InvariantCulture), a.AssignedUtc, Clean(a.Title), a.Probe ? ProbeTask : "")).Append('\n');
         return WriteIfChanged(AssignmentsFile, text.ToString());
     }
 
@@ -106,7 +108,8 @@ public sealed class WorkerShare(string root, string role = WorkerConfig.ProbeRol
             string Get(string name) => col.TryGetValue(name, out int i) && i < c.Length ? c[i].Trim() : "";
             if (!Accession.IsMatch(Get("accession"))) continue;
             rows.Add(new Assignment(Get("accession"), Get("organism"),
-                int.TryParse(Get("attempt"), NumberStyles.Integer, CultureInfo.InvariantCulture, out int n) ? n : 1, Get("assigned_utc"), Get("title")));
+                int.TryParse(Get("attempt"), NumberStyles.Integer, CultureInfo.InvariantCulture, out int n) ? n : 1, Get("assigned_utc"), Get("title"),
+                Get("task") == ProbeTask));
         }
         return rows;
     }
@@ -373,7 +376,8 @@ public sealed class WorkerShare(string root, string role = WorkerConfig.ProbeRol
     /// only with a pass (<paramref name="withRaw"/>); partial downloads and files set aside never travel. An earlier,
     /// unfinished copy of the same deposit is replaced.
     /// </summary>
-    public string WritePackage(string runDir, string accession, JsonObject entry, IReadOnlyList<string> decisionLines, JsonObject meta, bool withRaw)
+    /// <param name="probe">A probe package, whatever the role: what a search worker hands back for a probe (decision 0157).</param>
+    public string WritePackage(string runDir, string accession, JsonObject entry, IReadOnlyList<string> decisionLines, JsonObject meta, bool withRaw, bool probe = false)
     {
         if (!Accession.IsMatch(accession)) throw new ArgumentException($"not an accession: {accession}", nameof(accession));
         // Decision 0115: the controller fetched nothing for a whole search; it checks the raws by their PRIDE checksums.
@@ -396,7 +400,7 @@ public sealed class WorkerShare(string root, string role = WorkerConfig.ProbeRol
         File.WriteAllText(Path.Combine(dest, StateEntryName), entry.ToJsonString(new JsonSerializerOptions { WriteIndented = true, Encoder = Envelope.Json.Encoder }) + "\n");
         File.WriteAllText(Path.Combine(dest, DecisionsName), string.Concat(decisionLines.Select(l => l + "\n")));
         foreach (string name in new[] { StateEntryName, DecisionsName }) files.Add(Listed(Path.Combine(dest, name), name));
-        meta["schema"] = Schema;
+        meta["schema"] = probe ? PackageSchema : Schema;
         meta["accession"] = accession;
         meta["written_utc"] = DateTime.UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture);
         meta["files"] = files;
@@ -410,6 +414,13 @@ public sealed class WorkerShare(string root, string role = WorkerConfig.ProbeRol
             ? Directory.EnumerateDirectories(Deposits).Where(d => Accession.IsMatch(Path.GetFileName(d)) && File.Exists(Path.Combine(d, ReadyName)))
                 .OrderBy(d => d, StringComparer.Ordinal).ToList()
             : new List<string>();
+
+    /// <summary>True when a package's READY.json says it is a probe's, not a whole search's. One that does not parse says neither.</summary>
+    public static bool IsProbe(string dir)
+    {
+        try { return JsonNode.Parse(File.ReadAllText(Path.Combine(dir, ReadyName)))?["schema"]?.GetValue<string>() == PackageSchema; }
+        catch (JsonException) { return false; }
+    }
 
     /// <summary>
     /// Checks a package against its READY.json: every listed file present with its size and SHA-256, nothing unlisted,

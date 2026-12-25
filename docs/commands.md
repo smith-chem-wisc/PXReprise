@@ -224,6 +224,10 @@ The delivering machine leaves it deposits when `[workers] search_window` is abov
 - **When:** before the delivering machine picks a deposit for itself, so one that passed its probe goes ahead of those asked for with
   `batch retry` or `batch research`. While it probes or downloads a deposit of its own, or all its search slots are taken, it goes on
   taking in finished searches and leaving ready deposits. With its slots taken it also probes the next one for a worker with room.
+- **A probe, when it has nothing to search** ([decision 0157](decisions/0157-an-idle-search-worker-probes.md)): with nothing assigned to it and no
+  pass waiting, a search worker is given one deposit to probe, those asked for first. The row in `assigned.tsv` says `probe` under
+  `task`. It hands back a probe package in the same `out\` folder, without raw files, and a pass is then screened and assigned like any other.
+  A probe taken back (after `search_quiet_hours`, or `assignment_hours` on one deposit) puts the deposit back at its place.
 - **What stays on the delivering machine:** a deposit under a DIA profile, one whose raw files beyond the probe's are there
   already, every deposit while the worker is quiet or the share's release is not the delivering machine's build, and
   every deposit while STOP drains.

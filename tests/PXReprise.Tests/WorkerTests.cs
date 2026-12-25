@@ -140,8 +140,9 @@ public class WorkerTests
         share.WriteAssignments(new[]
         {
             new WorkerShare.Assignment("PXD000403", "mouse", 2, "2026-10-19T01:00:00Z", "a\ttabbed title"),
-            new WorkerShare.Assignment("PXD000404", "rat", 1, "2026-10-19T02:00:00Z", "b"),
+            new WorkerShare.Assignment("PXD000404", "rat", 1, "2026-10-19T02:00:00Z", "b", Probe: true),
         });
+        Assert.That(share.ReadAssignments().Select(a => a.Probe), Is.EqualTo(new[] { false, true }));
         Assert.That(share.WriteAssignments(share.ReadAssignments()), Is.False, "unchanged assignments are not rewritten");
         File.WriteAllText(share.AssignmentsFile, "title\taccession\tassigned_utc\tattempt\torganism\r\nx\tPXD000405\t2026-10-19T03:00:00Z\t3\thuman\r\nnot an accession\tfoo\t\t\t\r\n");
         var rows = share.ReadAssignments();
@@ -329,10 +330,10 @@ public class WorkerTests
     // Decision 0115: a search worker runs its own driver (SearchWorkerTests), never the probe worker's, and needs its
     // release's sets named.
     [Test]
-    public async Task ASearchWorkerNeverProbes()
+    public async Task ASearchWorkerDoesNotStartWithoutItsSetsNamed()
     {
         var (runner, dir, share) = Worker(role: WorkerConfig.SearchRole);
-        runner.ProbeForTest = (e, ct) => throw new AssertionException("a search worker never probes");
+        runner.ProbeForTest = (e, ct) => throw new AssertionException("it did not start");
         new WorkerShare(share.Root, WorkerConfig.SearchRole).WriteAssignments(new[] { new WorkerShare.Assignment("PXD000651", "human", 1, "2026-12-14T00:00:00Z", "a") });
         await runner.RunAsync(Array.Empty<QueueEntry>(), CancellationToken.None);
         Assert.That(Log(dir), Does.Contain("search worker: not starting").And.Contain("names no database_set"));
