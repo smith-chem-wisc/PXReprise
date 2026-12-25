@@ -15,6 +15,14 @@ A new version of the engine never changes a finished result. Methods live in ver
 
 ## Unreleased
 
+## 1.6.1 (2026-12-25)
+
+A label-free dataset that was searched with no experimental design can get its comparisons later, from a corrected SDRF, with no new search.
+
+**MetaMorpheus:** no change. **Machine file:** no change. **Safe mid-batch?** Yes: stop, let the search under way finish, and start on 1.6.1. Searches and probes
+the other machines have under way for 1.6.0 are still taken in.
+**Adopting:** a swap only. The catalog format stays 22, and nothing is ingested again.
+
 - **A corrected SDRF gives a label-free search its groups** (`pxreprise differential --sdrf`; [decision 0158](docs/decisions/0158-a-corrected-sdrf-names-a-label-free-searchs-groups.md)).
   A deposit searched with no design has one group and so no comparison. When its groups become known, the statistics now run on the stored quantities, as they already
   did for TMT. The SDRF may only name groups, individuals and strata: one that joins or splits the samples the search quantified, or gives a file another
