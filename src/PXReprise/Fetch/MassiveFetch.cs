@@ -47,7 +47,8 @@ public sealed class MassiveFiles : IMassiveFiles
 }
 
 /// <summary>
-/// The MassIVE source, part 4b: a deposit MassIVE hosts, fetched as <see cref="FetchStage"/> fetches one from PRIDE, into
+/// The MassIVE source, part 4b, and jPOST's (decision 0159; the <see cref="RepositoryHost"/> says which, and jPOST's fields are
+/// <c>jpost_*</c>): a deposit the repository hosts, fetched as <see cref="FetchStage"/> fetches one from PRIDE, into
 /// the same folders and the same manifest and provenance shape, so the QC, the search and datarepo read it unchanged.
 /// <list type="bullet">
 /// <item>Runs are mzLib's (<see cref="MassiveRuns.Of"/>): only single-file vendor runs ending in the request's extension
@@ -68,28 +69,29 @@ public sealed class MassiveFiles : IMassiveFiles
 public static class MassiveFetch
 {
     /// <summary>MassIVE's name in <c>hosting_repository</c>, as ProteomeXchange gives it, and in this fetch's records.</summary>
-    public const string Repository = "MassIVE";
+    public static string Repository => RepositoryHost.Massive.Name;
 
     /// <summary>The folder below <c>02_fetch</c> that mzLib downloads into before a file is moved into <c>spectra/</c>.</summary>
     public const string StagingFolder = "massive";
 
-    public static async Task<JsonObject> RunAsync(FetchRequest r, IMassiveFiles massive, CancellationToken ct, Action<string>? log = null)
+    public static async Task<JsonObject> RunAsync(FetchRequest r, IMassiveFiles massive, CancellationToken ct, Action<string>? log = null, RepositoryHost? host = null)
     {
+        host ??= RepositoryHost.Massive;
         string outDir = Path.GetFullPath(r.OutDir);
         Directory.CreateDirectory(outDir);
         string paramsFile = Path.Combine(outDir, "params.json");
         File.WriteAllText(paramsFile, JsonSerializer.Serialize(r, Envelope.Json));
         var prov = new AgingProvenance("fetch", r.WorkRoot, paramsFile,
-            JsonSerializer.SerializeToNode(new { repository = "massive", pick = FetchStage.Snake(r.Pick), max_files = r.MaxFiles,
+            JsonSerializer.SerializeToNode(new { repository = host.Key, pick = FetchStage.Snake(r.Pick), max_files = r.MaxFiles,
                 max_file_mb = r.MaxFileMb, extension = r.Extension, parallel_downloads = r.ParallelDownloads, max_attempts = r.MaxAttempts })!, null);
         prov.Set("accession", (JsonNode)r.Accession);
-        prov.Set("repository", (JsonNode)Repository);
-        // A split search's key (PXD027754-mouse) names the search; MassIVE is asked for the deposit.
+        prov.Set("repository", (JsonNode)host.Name);
+        // A split search's key (PXD027754-mouse) names the search; the repository is asked for the deposit.
         string deposit = Config.SearchKey.Accession(r.Accession);
         if (deposit != r.Accession) prov.Set("deposit_accession", (JsonNode)deposit);
         string discover = Path.Combine(Path.GetDirectoryName(outDir)!, "..", "01_discover", "provenance.json");
         if (File.Exists(discover)) prov.Upstream(discover);
-        prov.Command(new[] { "mzLib.MassiveClient.GetDatasetFilesAsync", deposit });
+        prov.Command(new[] { host == RepositoryHost.Massive ? "mzLib.MassiveClient.GetDatasetFilesAsync" : "PXReprise.JPostFiles.ListFilesAsync", deposit });
         var flags = new List<string>();
 
         var (listing, nListing) = await FetchStage.ListWithRetry(async () => (await massive.ListFilesAsync(deposit, ct).ConfigureAwait(false)).ToList(),
@@ -97,11 +99,11 @@ public static class MassiveFetch
         prov.Set("listing_attempts", (JsonNode)nListing);
         if (nListing > 1) flags.Add($"listing_retried: x{nListing}");
         string msv = listing.Count > 0 ? listing[0].DatasetAccession : "";
-        prov.Set("massive_accession", (JsonNode)msv);
+        prov.Set(host.AccessionField, (JsonNode)msv);
 
         var (raws, others) = Runs(listing, r.Extension);
         int nRuns = raws.Count + others.Count;
-        prov.Set("massive_runs", new JsonObject { ["listed"] = nRuns, ["fetchable"] = raws.Count, ["not_fetched"] = others.Count });
+        prov.Set(host.Key + "_runs", new JsonObject { ["listed"] = nRuns, ["fetchable"] = raws.Count, ["not_fetched"] = others.Count });
         if (others.Count > 0)
             flags.Add($"runs_not_fetched: {others.Count} of {nRuns} run(s) are not single {r.Extension} files ({Kinds(others)}); only {r.Extension} runs are fetched");
 
@@ -116,7 +118,7 @@ public static class MassiveFetch
         // Windows folds case, so two names differing only by case would collide on disk too.
         var repeated = raws.GroupBy(f => f.FileName, StringComparer.OrdinalIgnoreCase).Where(g => g.Count() > 1).ToList();
         if (repeated.Count > 0)
-            throw new InvalidDataException($"{r.Accession}: MassIVE holds {repeated.Count} raw file name(s) in more than one folder ("
+            throw new InvalidDataException($"{r.Accession}: {host.Name} holds {repeated.Count} raw file name(s) in more than one folder ("
                 + string.Join("; ", repeated.Select(g => string.Join(" and ", g.Select(f => f.Path))))
                 + "). A run is known by its file name from the fetch on, so a person chooses which to search (an [exceptions] selection)");
         int nListed = raws.Count;
@@ -129,7 +131,7 @@ public static class MassiveFetch
             flags.Add($"subset_of_deposit: {chosen.Count} of {nListed} raw files (pick={FetchStage.Snake(r.Pick)}"
                       + (nOversize > 0 ? $", {nOversize} above max_file_mb={r.MaxFileMb}" : "") + "); results describe this subset, not the experiment");
         if (chosen.FirstOrDefault(f => r.Replace?.ContainsKey(f.FileName) == true) is { } replaced)
-            throw new InvalidDataException($"{replaced.FileName}: the question replaces it, but a replacement is matched to PRIDE's SHA-1, and MassIVE "
+            throw new InvalidDataException($"{replaced.FileName}: the question replaces it, but a replacement is matched to PRIDE's SHA-1, and {host.Name} "
                 + "gives no checksum to match it to. A person decides (drop the replacement, or the file)");
 
         var sdrfs = listing.Where(f => f.IsDepositedSdrf()).ToList();
@@ -148,7 +150,7 @@ public static class MassiveFetch
         var standIn = chosen.Where(f => earlier.ContainsKey(f.FileName) && !File.Exists(Path.Combine(spectraDir, f.FileName)))
             .Select(f => f.FileName).ToHashSet(StringComparer.Ordinal);
         r.Floor?.Check(chosen.Where(f => !standIn.Contains(f.FileName)).Sum(f => StillToFetch(f, spectraDir)), $"{r.Accession}'s {chosen.Count} raw file(s)");
-        prov.Command(new[] { "mzLib.MassiveClient.DownloadFileAsync" }.Concat(chosen.Where(f => !standIn.Contains(f.FileName)).Concat(sdrfs).Select(f => f.Path))
+        prov.Command(new[] { host == RepositoryHost.Massive ? "mzLib.MassiveClient.DownloadFileAsync" : "mzLib.PrideArchiveClient.DownloadFileAsync" }.Concat(chosen.Where(f => !standIn.Contains(f.FileName)).Concat(sdrfs).Select(f => f.Path))
             .Append("overwrite=False"));
         var results = new (string Path, double Seconds, int Attempts)[chosen.Count];
         int done = 0;
@@ -166,7 +168,7 @@ public static class MassiveFetch
                         return;
                     }
                     r.Floor?.Check(StillToFetch(f, spectraDir), f.FileName);
-                    results[i] = await DownloadWithRetry(massive, f, spectraDir, staging, r.MaxAttempts, r.Backoff, ct, r.StallAfter, log).ConfigureAwait(false);
+                    results[i] = await DownloadWithRetry(massive, f, spectraDir, staging, r.MaxAttempts, r.Backoff, ct, r.StallAfter, log, host: host).ConfigureAwait(false);
                     r.OnFileReady?.Invoke(results[i].Path);
                     var (_, s, a) = results[i];
                     log?.Invoke($"{Interlocked.Increment(ref done)} of {chosen.Count} done: {f.FileName} {f.SizeBytes / 1e6:0} MB in {s:0} s" + (a > 1 ? $", attempt {a}" : ""));
@@ -187,7 +189,7 @@ public static class MassiveFetch
 
         var gotSdrf = new List<string>();
         foreach (var s in sdrfs)
-            gotSdrf.Add((await DownloadWithRetry(massive, s, metaDir, staging, r.MaxAttempts, r.Backoff, ct, r.StallAfter, log).ConfigureAwait(false)).Path);
+            gotSdrf.Add((await DownloadWithRetry(massive, s, metaDir, staging, r.MaxAttempts, r.Backoff, ct, r.StallAfter, log, host: host).ConfigureAwait(false)).Path);
         // Nothing is left below the staging folder once every file has moved; a partial from a failed file keeps it.
         if (Directory.Exists(staging) && !Directory.EnumerateFiles(staging, "*", SearchOption.AllDirectories).Any())
             Directory.Delete(staging, recursive: true);
@@ -205,7 +207,7 @@ public static class MassiveFetch
             }
             files.Add(new JsonObject
             {
-                ["file"] = results[i].Path, ["name"] = f.FileName, ["massive_path"] = f.Path, ["massive_size_bytes"] = f.SizeBytes,
+                ["file"] = results[i].Path, ["name"] = f.FileName, [host.Key + "_path"] = f.Path, [host.Key + "_size_bytes"] = f.SizeBytes,
                 ["local_size_bytes"] = new FileInfo(results[i].Path).Length, ["sha256"] = FetchStage.Sha(results[i].Path),
                 // datarepo keeps a manifest entry only when its category is RAW; a null drops it, and its SHA-256 with it.
                 ["category"] = "RAW",
@@ -215,15 +217,14 @@ public static class MassiveFetch
         {
             // rest_raw_count is PRIDE's name for the raw files this fetch is responsible for (after the question's
             // selection), kept because the batch reads it by that name.
-            ["accession"] = r.Accession, ["repository"] = Repository, ["massive_accession"] = msv,
+            ["accession"] = r.Accession, ["repository"] = host.Name, [host.AccessionField] = msv,
             ["rest_raw_count"] = nListed, ["deposit_raw_count"] = nDeposit,
             ["files"] = files, ["sdrf"] = new JsonArray(gotSdrf.Select(n => (JsonNode?)n).ToArray()),
         };
         File.WriteAllText(manifestFile, manifest.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
         if (standIn.Count > 0)
             prov.Set("calibrated_stand_ins", new JsonArray(standIn.Order(StringComparer.Ordinal).Select(n => (JsonNode?)n).ToArray()));
-        prov.Note("MassIVE gives no checksum for its files. mzLib checked each one against the size MassIVE's listing gives, the server's SIZE "
-                  + "(and MDTM, before resuming a download) and the bytes written; the sha256 of each file is this fetch's own, taken after the "
+        prov.Note($"{host.Name} gives no checksum for its files. {host.SizeCheck}; the sha256 of each file is this fetch's own, taken after the "
                   + "download. No repository checksum is claimed, so the manifest has no pride_checksum.");
         foreach (var (p, _, _) in results.Where(x => !standIn.Contains(Path.GetFileName(x.Path)))) prov.Output(p);
         foreach (string s in gotSdrf) prov.Output(s);
@@ -278,14 +279,15 @@ public static class MassiveFetch
 
     /// <summary>
     /// One file into <paramref name="targetDir"/> under its own name, retried on transient failures. A file already there
-    /// at MassIVE's listed size is kept (MassIVE gives nothing more to check it by); one of another size is deleted and
+    /// at the listed size is kept (the repository gives nothing more to check it by); one of another size is deleted and
     /// fetched again. mzLib downloads below <paramref name="staging"/>, resuming its own <c>.partial</c>; the stall watch
     /// reads that <c>.partial</c>.
     /// </summary>
     internal static async Task<(string Path, double Seconds, int Attempts)> DownloadWithRetry(IMassiveFiles massive, MassiveFile f, string targetDir,
         string staging, int attempts, TimeSpan backoff, CancellationToken ct, TimeSpan stallAfter = default, Action<string>? log = null,
-        TimeSpan? poll = null, TimeSpan? abandonGrace = null)
+        TimeSpan? poll = null, TimeSpan? abandonGrace = null, RepositoryHost? host = null)
     {
+        host ??= RepositoryHost.Massive;
         var sw = Stopwatch.StartNew();
         Directory.CreateDirectory(targetDir);
         string target = Path.Combine(targetDir, f.FileName);
@@ -297,7 +299,7 @@ public static class MassiveFetch
             {
                 long had = new FileInfo(target).Length;
                 if (had == size) return (target, Math.Round(sw.Elapsed.TotalSeconds, 1), a);
-                log?.Invoke($"{f.FileName} on disk is {had:N0} bytes, MassIVE lists {size:N0}: deleted, downloading again");
+                log?.Invoke($"{f.FileName} on disk is {had:N0} bytes, {host.Name} lists {size:N0}: deleted, downloading again");
                 File.Delete(target);
             }
             var transfer = Stopwatch.StartNew();
@@ -309,10 +311,10 @@ public static class MassiveFetch
                 if (got != size)
                 {
                     File.Delete(staged);
-                    throw new HttpIOException(HttpRequestError.ResponseEnded, $"{f.FileName}: received {got:N0} bytes, MassIVE lists {size:N0}");
+                    throw new HttpIOException(HttpRequestError.ResponseEnded, $"{f.FileName}: received {got:N0} bytes, {host.Name} lists {size:N0}");
                 }
                 File.Move(staged, target);
-                log?.Invoke($"{f.FileName} arrived from MassIVE's FTP server (attempt {a}): {got / 1048576.0:F0} MB in {transfer.Elapsed.TotalSeconds:F0} s, size checked by mzLib");
+                log?.Invoke($"{f.FileName} arrived from {host.Server} (attempt {a}): {got / 1048576.0:F0} MB in {transfer.Elapsed.TotalSeconds:F0} s, size checked by mzLib");
                 return (target, Math.Round(sw.Elapsed.TotalSeconds, 1), a);
             }
             catch (Exception e) when (FetchStage.IsTransient(e))
