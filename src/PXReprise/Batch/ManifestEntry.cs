@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using PXReprise.Config;
 using PXReprise.Discovery;
+using PXReprise.Fetch;
 
 namespace PXReprise.Batch;
 
@@ -240,7 +241,7 @@ public static class ManifestEntry
             notes.Add("DIA AMOUNTS ARE PROVISIONAL: MetaMorpheus's DIA amounts failed our accuracy test, so no differential statistics were run. What was identified stands. The deposit is to be searched again when the amounts are fixed.");
         }
         notes.Add($"Searched by PXReprise under profile {profile.Key}" + (extras.Count > 0 ? $", with extra databases {string.Join(", ", extras)}" : "") + ".");
-        notes.Add($"{Capitalise(e.Organism)}; {Uncapitalise(profile.Description)}. Raw spectra were deleted after the search; {repository}{(fetch?["massive_accession"]?.GetValue<string>() is { Length: > 0 } msv ? $" ({msv})" : "")} is the source of truth and the fetch provenance holds every SHA-256.");
+        notes.Add($"{Capitalise(e.Organism)}; {Uncapitalise(profile.Description)}. Raw spectra were deleted after the search; {repository}{(fetch?[(RepositoryHost.Named(repository)?.AccessionField) ?? ""]?.GetValue<string>() is { Length: > 0 } msv ? $" ({msv})" : "")} is the source of truth and the fetch provenance holds every SHA-256.");
         if (reSearch)
             notes.Add($"{marker} (was {research!["previous_profile"] ?? "?"}; the earlier output is in {research["moved_to"]}): {research["reason"]}.");
         if (replacing is not null)

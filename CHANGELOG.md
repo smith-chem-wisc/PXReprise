@@ -15,6 +15,13 @@ A new version of the engine never changes a finished result. Methods live in ver
 
 ## Unreleased
 
+## Unreleased
+
+- **The batch takes deposits jPOST hosts** ([decision 0159](docs/decisions/0159-the-batch-takes-deposits-jpost-hosts.md)). A queued deposit that PRIDE has no record of
+  and jPOST hosts is screened, probed, fetched, searched and delivered as a MassIVE one is. It needs the question's own SDRF first (`waiting_jpost_sdrf` until then), and only
+  its single `.raw` files are searched. jPOST gives no checksum, so each file is checked by its exact size. `pxreprise fetch --repository jpost` fetches one by hand.
+  **Adopting:** a swap only, on every machine of the batch. No machine-file change. A jPOST deposit already settled as `waiting_other_repository` gets one more look by itself.
+
 ## 1.6.1 (2026-12-25)
 
 A label-free dataset that was searched with no experimental design can get its comparisons later, from a corrected SDRF, with no new search.

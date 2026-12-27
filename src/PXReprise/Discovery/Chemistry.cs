@@ -25,9 +25,10 @@ public static class ChemistrySource
     public const string ProbeSpectra = "probe_spectra";
     /// <summary>The modifications a MassIVE submitter declared on the record (UNIMOD terms): what they searched with, not
     /// what was identified, as PRIDE's PTMs are. Never filed as <see cref="PridePtm"/>.</summary>
-    public const string MassiveDeclaredModifications = "massive_declared_modifications";
-    /// <summary>MassIVE's dataset record, for any other value read from it. It gives no quantification methods today.</summary>
-    public const string MassiveRecord = "massive_dataset_record";
+    public const string MassiveDeclaredModifications = "massive" + DeclaredModifications;
+    internal const string DeclaredModifications = "_declared_modifications";
+    /// <summary>After the repository's key: its dataset record, for any other value read from it. It gives no quantification methods today.</summary>
+    internal const string DatasetRecord = "_dataset_record";
 }
 
 /// <summary>
@@ -48,11 +49,12 @@ public sealed record RepositoryChemistry(string Text, IReadOnlyList<string> Ptms
 
     /// <summary>MassIVE's dataset record: its title and summary (it has no protocols), the modifications its submitter
     /// declared (<see cref="ChemistrySource.MassiveDeclaredModifications"/>), and no quantification methods, which it does
-    /// not give. So a label is decided by an SDRF, the text or the probe's spectra, never by this record.</summary>
-    public static RepositoryChemistry From(MassiveDataset d) => new(
+    /// not give. <paramref name="key"/> files them under another repository's own word (jPOST's, decision 0159). So
+    /// a label is decided by an SDRF, the text or the probe's spectra, never by this record.</summary>
+    public static RepositoryChemistry From(MassiveDataset d, string key = "massive") => new(
         string.Join(" ", d.Title, d.Summary),
-        (d.Modifications ?? []).Select(m => m.Name).Where(n => !string.IsNullOrWhiteSpace(n)).ToList(), ChemistrySource.MassiveDeclaredModifications,
-        [], ChemistrySource.MassiveRecord);
+        (d.Modifications ?? []).Select(m => m.Name).Where(n => !string.IsNullOrWhiteSpace(n)).ToList(), key + ChemistrySource.DeclaredModifications,
+        [], key + ChemistrySource.DatasetRecord);
 }
 
 /// <summary>One fact (a protease, an alkylation, a label), where it came from, and the words it was read from.</summary>

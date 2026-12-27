@@ -265,6 +265,7 @@ public class MassiveFetchTests
     [TestCase("PRIDE", "pride")]
     [TestCase("massive", "massive")]
     [TestCase("MassIVE", "massive")]
+    [TestCase("jPOST", "jpost")]
     public void FetchsRepositoryIsPrideByDefaultOrMassive(string? option, string repository) =>
         Assert.That(Program.FetchRepository(option), Is.EqualTo(repository));
 
@@ -278,7 +279,7 @@ public class MassiveFetchTests
         Assert.Multiple(() =>
         {
             Assert.That(exit, Is.EqualTo(2));
-            Assert.That(output.ToString(), Does.Contain("--repository is pride (the default) or massive, not 'iprox'").And.Not.Contain("none.toml"));
+            Assert.That(output.ToString(), Does.Contain("--repository is pride (the default), massive or jpost, not 'iprox'").And.Not.Contain("none.toml"));
         });
     }
 

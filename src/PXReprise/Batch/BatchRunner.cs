@@ -486,11 +486,12 @@ public sealed partial class BatchRunner
             return "";
         // v0.4.46 (G69): an isobaric deposit waiting for its design gets ONE more look when the question's design SDRF for it
         // is added or changed; the look records the new stamp, so a design that still gives none settles it again.
-        // The same for a MassIVE deposit waiting for its design SDRF. One an earlier release settled because it could not fetch
-        // from MassIVE gets its look now; this release never writes that status for a MassIVE deposit.
-        if (s == OtherRepositoryStatus && HostedByMassive(entry0))
+        // The same for a MassIVE or jPOST deposit waiting for its design SDRF. One an earlier release settled because it could not
+        // fetch from its repository gets its look now; this release never writes that status for such a deposit.
+        var otherHost = HostOf(entry0);
+        if (s == OtherRepositoryStatus && otherHost is not null)
             return "";
-        if (s is IsobaricDesignStatus or MassiveDesignStatus && entry0?["design_stamp"]?.GetValue<string>() != DesignStamp(acc))
+        if (s is not null && (s == IsobaricDesignStatus || s == otherHost?.DesignStatus) && entry0?["design_stamp"]?.GetValue<string>() != DesignStamp(acc))
             return "";
         // Decision 0151: a DIA deposit no library fitted gets another look once the machine names one that does.
         if (s == DiaLibraryChoice.WaitingStatus && entry0?["dia_energies"] is JsonObject set && entry0["organism"]?.GetValue<string>() is { } organism
@@ -1225,7 +1226,7 @@ public sealed partial class BatchRunner
             rec = hits.FirstOrDefault(h => h.Accession == SearchKey.Accession(acc)) is { } h ? new PrideProjectSearchResultLike(h) : null;
         }
         catch (Exception ex) when (Envelope.IsUnavailable(ex)) { Log($"{acc} screen: PRIDE unavailable ({ex.Message}); retry next pass"); return null; }
-        DepositWords? words = null;   // MassIVE's, for a deposit it hosts
+        DepositWords? words = null;   // MassIVE's or jPOST's, for a deposit one of them hosts
         if (rec is null)
         {
             // PRIDE has no record. A dataset hosted at another repository (MassIVE, iProX, jPOST) never gets one, and was
@@ -1238,13 +1239,13 @@ public sealed partial class BatchRunner
                     ? ProteomeXchangeRecord.HostingRepository(xml) : null;
             }
             catch (Exception ex) when (Envelope.IsUnavailable(ex)) { Log($"{acc} screen: PRIDE has no record and ProteomeXchange is unavailable ({ex.Message}); retry next pass"); return null; }
-            if (host is not null && host.Equals(MassiveFetch.Repository, StringComparison.OrdinalIgnoreCase))
+            if (RepositoryHost.Named(host) is { } other)
             {
-                if ((words = await ScreenMassiveAsync(e, ct).ConfigureAwait(false)) is null) return null;
+                if ((words = await ScreenHostedAsync(e, other, ct).ConfigureAwait(false)) is null) return null;
             }
             else if (host is not null && !host.Equals("PRIDE", StringComparison.OrdinalIgnoreCase))
             {
-                string why = $"PRIDE has no record of it, and ProteomeXchange names {host} as its hosting repository; the batch fetches PRIDE's and MassIVE's deposits only";
+                string why = $"PRIDE has no record of it, and ProteomeXchange names {host} as its hosting repository; the batch fetches PRIDE's, MassIVE's and jPOST's deposits only";
                 Log($"{acc} SCREENED OUT ({OtherRepositoryStatus}): {why}");
                 Record(acc, ("status", OtherRepositoryStatus), ("detail", why), ("hosting_repository", host));
                 return null;
@@ -1255,7 +1256,7 @@ public sealed partial class BatchRunner
                 return null;
             }
         }
-        else if (OnMassive(acc)) Record(acc, ("hosting_repository", null));   // PRIDE has it now
+        else if (HostOf(acc) is not null) Record(acc, ("hosting_repository", null));   // PRIDE has it now
 
         var acq = AcquisitionClassifier.Classify(words ?? DepositWords.From(rec!.Record));
         // 2026-11-20 (PXD033714): the record's words read non-specific cleavage (an immunopeptidome named beside a tryptic
@@ -1281,7 +1282,7 @@ public sealed partial class BatchRunner
         xr.Species(e.Organism, e.QueuedOrganism is { } queued
             ? $"question exception (the queue, from the PRIDE project record, says {queued})"
             : words is null ? "queue (the census reads it from the PRIDE project record)" : "queue");
-        string recordWord = words is null ? "pride_record" : "massive_record";
+        string recordWord = words is null ? "pride_record" : HostOf(acc)!.RecordWord;
         xr.Screen(acq, recordWord);
         if (sheetEnrichment is { } fromSheet) xr.Fact("enrichment", fromSheet.Kind, ChemistrySource.CuratedSdrf, fromSheet.Evidence);
         RecordSheetEnrichment(acc);
@@ -1342,7 +1343,7 @@ public sealed partial class BatchRunner
             try
             {
                 if (words is not null)
-                    onMassive = MassiveOrganismPark((await MassiveRecordAsync(acc, ct).ConfigureAwait(false))!, e.Organism, profile.Databases[e.Organism].Taxon); // the screen read it
+                    onMassive = MassiveOrganismPark((await MassiveRecordAsync(acc, ct).ConfigureAwait(false))!, e.Organism, profile.Databases[e.Organism].Taxon, Host(acc)); // the screen read it
                 named = words is not null ? new List<string>() : (await _search.TryGetProjectAsync(acc, ct).ConfigureAwait(false))?.Organisms
                     .Select(o => o.Name).Where(n => !string.IsNullOrWhiteSpace(n)).ToList() ?? new List<string>();
             }
@@ -1912,7 +1913,7 @@ public sealed partial class BatchRunner
     internal const string IsobaricDesignStatus = "waiting_isobaric_design";
 
     /// <summary>A deposit PRIDE has no record of, which ProteomeXchange says a repository the engine cannot fetch from hosts
-    /// (iProX, jPOST). MassIVE's are taken (<see cref="ScreenMassiveAsync"/>, decision 0150).</summary>
+    /// (iProX). MassIVE's and jPOST's are taken (<see cref="ScreenHostedAsync"/>, decisions 0150 and 0159).</summary>
     internal const string OtherRepositoryStatus = "waiting_other_repository";
 
     /// <summary>
@@ -3090,7 +3091,7 @@ public sealed partial class BatchRunner
     {
         string dir = Path.Combine(Run(acc), "01_chemistry");
         Directory.CreateDirectory(dir);
-        var record = OnMassive(acc) ? await MassiveRecordAsync(acc, ct).ConfigureAwait(false) is { } massive ? RepositoryChemistry.From(massive) : null
+        var record = HostOf(acc) is { } host ? await MassiveRecordAsync(acc, ct).ConfigureAwait(false) is { } hosted ? RepositoryChemistry.From(hosted, host.Key) : null
             : RepositoryChemistry.From(await _search.TryGetProjectAsync(acc, ct).ConfigureAwait(false));
         Readers.SdrfDocument? deposited = null, curated = null;
         var sdrf = all.FirstOrDefault(f => f.FileName.EndsWith(".sdrf.tsv", StringComparison.OrdinalIgnoreCase))
