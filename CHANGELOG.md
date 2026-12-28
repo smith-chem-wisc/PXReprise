@@ -15,6 +15,10 @@ A new version of the engine never changes a finished result. Methods live in ver
 
 ## Unreleased
 
+- **A batch can keep its largest datasets for its largest machine** ([decision 0160](docs/decisions/0160-each-machine-has-its-own-size-limit.md)). `[workers.search_max_est_ms2]`
+  gives a named search machine the largest search it is assigned, in estimated MS2 spectra, and `[workers] here_max_est_ms2` is the delivering machine's own: a larger dataset
+  waits for a machine that takes it. Until now a dataset went to whichever search machine had the most room, so one limit had to suit the smallest. Leave both out and
+  nothing changes. **Adopting:** a swap only; the settings go in the delivering machine's file and are read at its start.
 - **UniProt modifications keep their masses under MetaMorpheus 1.1.14 and later.** datarepo reads which modifications carry a formal charge from
   `PSI-MOD.obo.xml`, which MetaMorpheus no longer ships since mzLib 1.0.597: it ships `PsiModFormalCharges.tsv`. Without the old file, every UniProt
   modification that cites PSI-MOD was stored with no mass, and `ptmqtl.site_pairs` stopped on some datasets with "mzLib gives ... no mass". datarepo now reads the new

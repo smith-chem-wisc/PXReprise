@@ -101,3 +101,4 @@ Records marked *provisional* are good guesses, made fast on purpose. Each says w
 | [0157](0157-an-idle-search-worker-probes.md) | A search worker with nothing to search probes a deposit | accepted | 2026-12-24 |
 | [0158](0158-a-corrected-sdrf-names-a-label-free-searchs-groups.md) | A corrected SDRF may name a label-free search's groups, and change nothing else | accepted | 2026-12-25 |
 | [0159](0159-the-batch-takes-deposits-jpost-hosts.md) | The batch takes deposits jPOST hosts | accepted | 2026-12-26 |
+| [0160](0160-each-machine-has-its-own-size-limit.md) | Each machine has its own size limit | accepted | 2026-12-28 |

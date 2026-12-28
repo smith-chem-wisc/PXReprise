@@ -221,6 +221,19 @@ The delivering machine leaves it deposits when `[workers] search_window` is abov
 - **What it is assigned:** a deposit that passed its probe, on either machine, while fewer than `search_window` are out. With several
   search workers the window is each one's, and the one with the most room gets the next deposit (the first named, when equal).
   The delivering machine writes `facts.json`, then the deposit's row in `assigned.tsv`, and fetches nothing more of it.
+- **How large** ([decision 0160](decisions/0160-each-machine-has-its-own-size-limit.md)): with no limit set, any deposit goes to any search worker. To keep large
+  ones off a small machine, give its limit in estimated MS2, and the delivering machine its own:
+
+  ```toml
+  [workers]
+  search_workers = ["labadmin", "beefyboy"]
+  here_max_est_ms2 = 5_000_000        # a larger one waits for a search worker that takes it
+  [workers.search_max_est_ms2]
+  beefyboy = 5_000_000                # labadmin has no limit of its own
+  ```
+
+  `[deposit_limits] max_est_ms2` still decides whether a deposit is searched at all. These two are read at the driver's start. While the worker that takes a large
+  deposit is away, the driver waits for it and does not end; STOP ends it.
 - **When:** before the delivering machine picks a deposit for itself, so one that passed its probe goes ahead of those asked for with
   `batch retry` or `batch research`. While it probes or downloads a deposit of its own, or all its search slots are taken, it goes on
   taking in finished searches and leaving ready deposits. With its slots taken it also probes the next one for a worker with room.

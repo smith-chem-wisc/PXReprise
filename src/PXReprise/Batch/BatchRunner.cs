@@ -102,6 +102,9 @@ public sealed partial class BatchRunner
     internal const string SearchWorkerKey = "search_worker";
     /// <summary>The state key that keeps a deposit's whole search here: why it is not left to the search worker again.</summary>
     internal const string SearchHereKey = "search_here";
+
+    /// <summary>A deposit's MS2 estimated from its probe: the mean of the probe files times the number of files.</summary>
+    internal const string EstimatedMs2Key = "est_ms2";
     /// <summary>The state keys that say what a whole search was assigned under: the build, the question's copy, and what the
     /// question said of the deposit (<see cref="SearchQuestionStamp"/>).</summary>
     internal const string SearchBuildKey = "search_assigned_pxreprise", SearchQuestionKey = "search_assigned_question", SearchQuestionStampKey = "search_assigned_question_stamp";
@@ -866,16 +869,20 @@ public sealed partial class BatchRunner
                     if (_m.Workers is not null && !WorkerQuiet()) waiting.UnionWith(AssignedToWorker().Where(a => !consumed.Contains(a)));
                     // Decision 0115: and a whole search left to the search worker, until its quiet or assignment limit takes it back.
                     var away = LeftToSearchers();
-                    if (waiting.Count + away.Count == 0) return null;
+                    // Decision 0160: and a pass too large for this machine, until a search worker that takes it has room.
+                    var larger = WaitingForALargerSearcher();
+                    if (waiting.Count + away.Count + larger.Count == 0) return null;
                     // Everything left waits on the workers: look again in a while (STOP is watched meanwhile).
                     if (DateTime.UtcNow - _waitLogged > TimeSpan.FromMinutes(30))
                     {
                         if (waiting.Count > 0) Log($"waiting on the probe worker for {waiting.Count} deposit(s) ({Brief(waiting.Order(StringComparer.Ordinal).ToList())}); nothing else to start");
                         foreach (var g in away.GroupBy(x => x.Worker, x => x.Accession))
                             Log($"waiting on {SearcherLabel(g.Key)} for {g.Count()} deposit(s) ({Brief(g.Order(StringComparer.Ordinal).ToList())}); nothing else to start");
+                        if (larger.Count > 0) Log($"{larger.Count} deposit(s) too large to be searched here wait for a search worker that takes them ({Brief(larger.Order(StringComparer.Ordinal).ToList())})");
                         _waitLogged = DateTime.UtcNow;
                     }
                     consumed.ExceptWith(waiting);
+                    consumed.ExceptWith(larger);
                     waiting.Clear();
                     if (!await WaitAsync(WorkerPoll, ct).ConfigureAwait(false)) return null;
                     continue;
@@ -898,7 +905,7 @@ public sealed partial class BatchRunner
                     return (e, profile);
                 }
                 // Decision 0115: left to the search worker, not settled: this walk takes it again if it is taken back.
-                if (StatusOf(Entry(e.Accession)) == SearchAssignedStatus) consumed.Remove(e.Accession);
+                if (StatusOf(Entry(e.Accession)) == SearchAssignedStatus || WaitsForALargerSearcher(e.Accession)) consumed.Remove(e.Accession);
             }
             return null;
         }
@@ -925,9 +932,17 @@ public sealed partial class BatchRunner
             profile = await (ProbeForTest ?? ProbeAsync)(e, ct).ConfigureAwait(false);
         if (profile is not null) KeepPass(e.Accession, profile, WorkerPassProfile(e.Accession) is null ? null : Entry(e.Accession)!["probed_by"]);
         if (profile is not null && await LeaveToSearchWorkerAsync(e, profile, ct).ConfigureAwait(false)) return null;
-        if (profile is not null && !searchHere)
+        if (profile is not null && TooLargeHere(e.Accession) && !_searchers.Any(w => _m.Workers!.SearcherTakes(w.Share.Name, EstimatedMs2(e.Accession))))
         {
-            _notLeft[e.Accession] = true;
+            string why = $"estimated {Entry(e.Accession)![EstimatedMs2Key]!.GetValue<double>() / 1e6:0.00}M MS2, above [workers] here_max_est_ms2 and every search worker's search_max_est_ms2";
+            Log($"{e.Accession} DEFERRED: {why}. After raising one of them, put it back with `batch retry`.");
+            Record(e.Accession, ("status", "deferred_search_too_large"), ("detail", why), LimitsField());
+            return null;
+        }
+        if (profile is not null && (!searchHere || TooLargeHere(e.Accession)))
+        {
+            // Offered and not taken: searched here in its turn. One only its size kept from the worker with room is offered again.
+            if (!TooLargeHere(e.Accession) && !OnlyItsSizeKeepsIt(e.Accession)) _notLeft[e.Accession] = true;
             Record(e.Accession, ("status", ProbedByWorkerStatus), ("profile", profile.Key), ("probed_by", Entry(e.Accession)?["probed_by"]?.DeepClone() ?? Environment.MachineName));
             return null;
         }
@@ -1025,11 +1040,12 @@ public sealed partial class BatchRunner
     {
         if (DownloadedFirst(queue, consumed, busy) is { } ready) return ready;
         if (RequestedFirst(queue, consumed, busy) is { } asked) return asked;
-        if (_m.Workers is not null && WorkerPassFirst(queue, consumed, busy) is { } pass) return pass;
+        var larger = WaitingForALargerSearcher();
+        if (_m.Workers is not null && WorkerPassFirst(queue, larger.Count == 0 ? consumed : [.. consumed, .. larger], busy) is { } pass) return pass;
         QueueEntry? first = null;
         foreach (var x in queue)
         {
-            if (consumed.Contains(x.Accession)) continue;
+            if (consumed.Contains(x.Accession) || larger.Contains(x.Accession)) continue;
             // Not consumed (v0.4.29): a searched deposit stays a catch-up candidate. Marking it consumed hid every deposit the
             // queue lists from CatchUpCandidate, so from 2026-10-18 no catch-up started and the queue "ran out" on
             // 2026-10-22 with 81 D39 re-searches due; only deposits no longer in the queue had been caught up.
@@ -1576,16 +1592,10 @@ public sealed partial class BatchRunner
             return null;
         }
         var ms2 = report.Select(kv => kv.Value!["ms2"]!.GetValue<int>()).Where(x => x > 0).ToList();
-        if (dep.MaxEstimatedMs2 > 0 && ms2.Count > 0 && sizes.Count > 0)
+        if (TooManySpectra(acc, ms2, sizes.Count, dep.MaxEstimatedMs2) is { } tooMany)
         {
-            double est = ms2.Average() * sizes.Count;
-            if (est > dep.MaxEstimatedMs2)
-            {
-                Log($"{acc} DEFERRED: estimated {est / 1e6:0.00}M MS2 ({sizes.Count} files x {ms2.Average():N0}) > {dep.MaxEstimatedMs2 / 1e6:0.0}M.");
-                Record(acc, ("status", "deferred_search_too_large"), ("est_ms2", Math.Round(est)), ("n_files", sizes.Count), LimitsField());
-                Experiment(acc, xr, "deferred_search_too_large", $"estimated {est / 1e6:0.00}M MS2");
-                return null;
-            }
+            Experiment(acc, xr, "deferred_search_too_large", tooMany);
+            return null;
         }
         if (profile.ProbeSearch && !await ProbeSearchAsync(e, profile, acq, chemistry, report, xr, ct).ConfigureAwait(false))
             return null;
@@ -3431,6 +3441,9 @@ public sealed partial class BatchRunner
             + (w.SearchWindow == 0 ? "every full search runs here"
                 : $"up to {w.SearchWindow} whole search(es) at a time are left to {(w.SearchWorkers is { } names ? $"each of the search workers {string.Join(", ", names)}" : "the search worker")} (taken back after {w.SearchQuietHours:0.#} h without its "
                   + $"heartbeat, or {w.SearchAssignmentHours:0.#} h on one deposit), and the rest run here"));
+        if (w.SearchMaxEstimatedMs2 is { Count: > 0 } || w.HereMaxEstimatedMs2 is not null)
+            Log("  workers  largest search, in estimated MS2: " + string.Join(", ", (w.SearchMaxEstimatedMs2 ?? new Dictionary<string, long>())
+                .Select(l => $"{l.Key} {l.Value / 1e6:0.0#}M").Append(w.HereMaxEstimatedMs2 is { } here ? $"here {here / 1e6:0.0#}M (a larger one waits for a search worker)" : "here no limit")));
         string self = Provenance.RunRecord.Versions()["pxreprise"];
         try
         {
@@ -3634,13 +3647,51 @@ public sealed partial class BatchRunner
         }
     }
 
+    /// <summary>
+    /// Records a deposit's MS2 as its probe estimates it (decision 0160: which machine can search it), and defers it when that is
+    /// above <paramref name="most"/> (0: no limit). What it says when deferred, or null.
+    /// </summary>
+    internal string? TooManySpectra(string acc, IReadOnlyList<int> ms2, int files, long most)
+    {
+        if (ms2.Count == 0 || files == 0) return null;
+        double est = ms2.Average() * files;
+        Record(acc, (EstimatedMs2Key, Math.Round(est)));
+        if (most == 0 || est <= most) return null;
+        Log($"{acc} DEFERRED: estimated {est / 1e6:0.00}M MS2 ({files} files x {ms2.Average():N0}) > {most / 1e6:0.0}M.");
+        Record(acc, ("status", "deferred_search_too_large"), ("n_files", files), LimitsField());
+        return $"estimated {est / 1e6:0.00}M MS2";
+    }
+
+    /// <summary>The MS2 a deposit's probe estimated, or null for one probed by a release that recorded it only when it was too large.</summary>
+    private double? EstimatedMs2(string acc) => Entry(acc)?[EstimatedMs2Key]?.GetValue<double>();
+
+    /// <summary>
+    /// Decision 0160: true for a deposit above <c>here_max_est_ms2</c>. Not for one that can go to no search worker whatever its
+    /// size: a DIA deposit, one a worker did not manage (<see cref="SearchHereKey"/>), or one downloaded here already.
+    /// </summary>
+    private bool TooLargeHere(string acc) =>
+        _m.Workers?.HereMaxEstimatedMs2 is { } most && EstimatedMs2(acc) > most && Entry(acc)![SearchHereKey] is null
+        && !(WorkerPassProfile(acc) is { } p && DiaSearch.IsDia(p)) && !DownloadedBeyondProbe(acc);
+
+    /// <summary>A pass too large for this machine that some search worker takes, though none may have room now.</summary>
+    private bool WaitsForALargerSearcher(string acc) =>
+        StatusOf(Entry(acc)) == ProbedByWorkerStatus && WorkerPassProfile(acc) is not null && TooLargeHere(acc)
+        && _searchers.Any(w => _m.Workers!.SearcherTakes(w.Share.Name, EstimatedMs2(acc)));
+
+    private HashSet<string> WaitingForALargerSearcher() => _m.Workers?.HereMaxEstimatedMs2 is null ? []
+        : State()["datasets"]!.AsObject().Select(kv => kv.Key).Where(WaitsForALargerSearcher).ToHashSet(StringComparer.Ordinal);
+
+    /// <summary>A search worker has room, but none with room takes a deposit this large.</summary>
+    private bool OnlyItsSizeKeepsIt(string acc) => RoomAtASearchWorker() && !RoomAtASearchWorker(EstimatedMs2(acc));
+
     /// <summary>The search worker with the most room in <c>search_window</c> (the first named, when equal), or null when none that is alive has any.</summary>
-    private WorkerShare? SearcherWithRoom()
+    /// <param name="ms2">The deposit's estimated MS2: only a worker that takes a search this large (decision 0160). Null for any worker.</param>
+    private WorkerShare? SearcherWithRoom(double? ms2 = null)
     {
         if (_searchWindow <= 0) return null;
         // A probe takes no place of a whole search's: a pass goes to a worker that probes too, though to one with nothing first.
         var left = LeftToSearchers();
-        return _searchers.Select(w => (Worker: w, Has: left.Where(x => x.Worker == w.Share.Name).ToList())).Where(x => x.Has.Count(h => !h.Probe) < _searchWindow && !SearcherQuiet(x.Worker))
+        return _searchers.Select(w => (Worker: w, Has: left.Where(x => x.Worker == w.Share.Name).ToList())).Where(x => x.Has.Count(h => !h.Probe) < _searchWindow && _m.Workers!.SearcherTakes(x.Worker.Share.Name, ms2) && !SearcherQuiet(x.Worker))
             .OrderBy(x => x.Has.Count).Select(x => x.Worker.Share).FirstOrDefault();
     }
 
@@ -3649,10 +3700,10 @@ public sealed partial class BatchRunner
         share.ReadCurrent()?.Pxreprise == Provenance.RunRecord.Versions()["pxreprise"] && share.QuestionIdentity() == _questionIdentity;
 
     /// <summary>True when a search worker would take a deposit now. A share that does not read has no room.</summary>
-    private bool RoomAtASearchWorker()
+    private bool RoomAtASearchWorker(double? ms2 = null)
     {
         if (File.Exists(StopFile) || _diskShort || FreeGb() < _m.MinFreeGb) return false;
-        try { return SearcherWithRoom() is { } share && RunsThisRelease(share); }
+        try { return SearcherWithRoom(ms2) is { } share && RunsThisRelease(share); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or UsageException) { return false; }
     }
 
@@ -3668,7 +3719,7 @@ public sealed partial class BatchRunner
         var skip = new HashSet<string>(consumed, StringComparer.Ordinal);
         foreach (var (acc, o) in State()["datasets"]!.AsObject())
             if (StatusOf(o) == ProbedByWorkerStatus && (_notLeft.ContainsKey(acc) || WorkerPassProfile(acc) is not { } p || Search.DiaSearch.IsDia(p)
-                                                        || o![SearchHereKey] is not null || DownloadedBeyondProbe(acc))) skip.Add(acc);
+                                                        || o![SearchHereKey] is not null || DownloadedBeyondProbe(acc) || !RoomAtASearchWorker(EstimatedMs2(acc)))) skip.Add(acc);
         if (WorkerPassFirst(queue, skip, new HashSet<string>()) is not { } e) return false;
         await LeaveAsync(e, consumed, () => PrepareAsync(e, ct, searchHere: false)).ConfigureAwait(false);
         return true;
@@ -3729,7 +3780,8 @@ public sealed partial class BatchRunner
     {
         consumed.Add(e.Accession);
         await prepare().ConfigureAwait(false);
-        if (StatusOf(Entry(e.Accession)) == SearchAssignedStatus || _notLeft.ContainsKey(e.Accession)) consumed.Remove(e.Accession);
+        if (StatusOf(Entry(e.Accession)) is var now && now == SearchAssignedStatus || _notLeft.ContainsKey(e.Accession)
+            || now == ProbedByWorkerStatus && OnlyItsSizeKeepsIt(e.Accession)) consumed.Remove(e.Accession);
     }
 
     /// <summary>
@@ -3752,7 +3804,7 @@ public sealed partial class BatchRunner
     {
         string acc = e.Accession;
         if (File.Exists(StopFile)) return false;
-        if (SearcherWithRoom() is not { } share) return false;
+        if (SearcherWithRoom(EstimatedMs2(acc)) is not { } share) return false;
         string label = SearcherLabel(share.Name);
         var o = Entry(acc)!;
         if (o[SearchHereKey] is not null || DownloadedBeyondProbe(acc)) return false;
