@@ -15,7 +15,13 @@ A new version of the engine never changes a finished result. Methods live in ver
 
 ## Unreleased
 
-## Unreleased
+## 1.7.0 (2026-12-27)
+
+A question can queue a dataset that jPOST hosts and PRIDE has no record of.
+
+**MetaMorpheus:** no change. **Machine file:** no change. **Safe mid-batch?** Yes: stop, let the search under way finish, and start on 1.7.0. Searches and probes
+the other machines have under way for 1.6.1 are still taken in. Update every machine of the batch before you queue a jPOST dataset.
+**Adopting:** a swap only. The catalog format stays 22, and nothing is ingested again.
 
 - **The batch takes deposits jPOST hosts** ([decision 0159](docs/decisions/0159-the-batch-takes-deposits-jpost-hosts.md)). A queued deposit that PRIDE has no record of
   and jPOST hosts is screened, probed, fetched, searched and delivered as a MassIVE one is. It needs the question's own SDRF first (`waiting_jpost_sdrf` until then), and only
