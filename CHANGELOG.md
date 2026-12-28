@@ -15,6 +15,11 @@ A new version of the engine never changes a finished result. Methods live in ver
 
 ## Unreleased
 
+- **UniProt modifications keep their masses under MetaMorpheus 1.1.14 and later.** datarepo reads which modifications carry a formal charge from
+  `PSI-MOD.obo.xml`, which MetaMorpheus no longer ships since mzLib 1.0.597: it ships `PsiModFormalCharges.tsv`. Without the old file, every UniProt
+  modification that cites PSI-MOD was stored with no mass, and `ptmqtl.site_pairs` stopped on some datasets with "mzLib gives ... no mass". datarepo now reads the new
+  file, and the old one for older installs. Search results were not affected. **Adopting:** a swap only; a bundle gets its missing masses when it is ingested again.
+
 ## 1.7.0 (2026-12-27)
 
 A question can queue a dataset that jPOST hosts and PRIDE has no record of.
