@@ -582,7 +582,7 @@ public sealed class ModRegistry
     /// <remarks>
     /// <para>MetaMorpheus <c>GlobalVariables.LoadModifications</c> (at <c>6e152da70</c>), with this build's mzLib:
     /// every <c>Mods/*.txt</c> but <c>glyco.txt</c> and the RNA files (<c>ModificationLoader.ReadModsFromFile</c>), then
-    /// <c>Data/ptmlist.txt</c> (<c>Loaders.LoadUniprot</c>, with the formal charges of <c>Data/PSI-MOD.obo.xml</c>),
+    /// <c>Data/ptmlist.txt</c> (<c>Loaders.LoadUniprot</c>, with the formal charges of <c>Data/PsiModFormalCharges.tsv</c>, or of <c>Data/PSI-MOD.obo.xml</c> before mzLib 1.0.597),
     /// then <c>Data/unimod.xml</c> (<c>Loaders.LoadUnimod</c>). As <c>AddMods</c> keeps it, one modification per
     /// <c>IdWithMotif</c>: the first loaded. MetaMorpheus writes a modification into a full sequence as
     /// <c>[ModificationType:IdWithMotif]</c> of the one it kept, so <see cref="Lookup"/> answers that exact token and
@@ -637,14 +637,16 @@ public sealed class ModRegistry
         }
         var data = Path.Combine(installDir, "Data");
         var ptmlist = Path.Combine(data, "ptmlist.txt");
+        var chargeTable = Path.Combine(data, "PsiModFormalCharges.tsv");
         var psimod = Path.Combine(data, "PSI-MOD.obo.xml");
         if (File.Exists(ptmlist))
         {
-            // MetaMorpheus always ships PSI-MOD; an install without it cannot say which UniProt masses carry a formal
+            // MetaMorpheus always ships PSI-MOD's charges: the whole ontology, or since mzLib 1.0.597 (#1415; MetaMorpheus
+            // 1.1.14) a table of the charges alone. An install with neither cannot say which UniProt masses carry a formal
             // charge, so any entry citing a PSI-MOD term keeps its accession and loses its mass.
-            var hasPsiMod = File.Exists(psimod);
-            var charges = hasPsiMod
-                ? UsefulProteomicsDatabases.Loaders.GetFormalChargesDictionary(UsefulProteomicsDatabases.Loaders.LoadPsiMod(psimod))
+            var hasPsiMod = File.Exists(chargeTable) || File.Exists(psimod);
+            var charges = File.Exists(chargeTable) ? Omics.Modifications.IO.ModificationLoader.ReadFormalChargesDictionary(chargeTable)
+                : hasPsiMod ? UsefulProteomicsDatabases.Loaders.GetFormalChargesDictionary(UsefulProteomicsDatabases.Loaders.LoadPsiMod(psimod))
                 : new Dictionary<string, int>();
             var installMzLib = InstallMzLib(installDir);
             var signRead = installMzLib is not null && installMzLib >= FormalChargeSignFixed;
@@ -653,7 +655,7 @@ public sealed class ModRegistry
                 if (mod.DatabaseReference is null) return null;
                 if (!hasPsiMod)
                     return mod.DatabaseReference.TryGetValue("PSI-MOD", out var terms) && terms.Count > 0
-                        ? $"PSI-MOD; {terms[0]} may carry a formal charge, and the install has no Data/PSI-MOD.obo.xml to read it from"
+                        ? $"PSI-MOD; {terms[0]} may carry a formal charge, and the install has neither Data/PsiModFormalCharges.tsv nor Data/PSI-MOD.obo.xml to read it from"
                         : null;
                 if (signRead) return null;
                 var negative = mod.DatabaseReference.SelectMany(b => b.Value.Select(c => b.Key + "; " + c))

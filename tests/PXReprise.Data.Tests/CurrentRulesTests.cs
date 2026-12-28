@@ -995,13 +995,16 @@ public class CurrentRulesTests
 
     /// <summary>An install with a <c>ptmlist.txt</c> of two charged UniProt entries and the PSI-MOD terms naming their
     /// charges, in the real files' grammar; optionally its own mzLib assembly.</summary>
-    private static string ChargedInstall(bool withOwnMzLib)
+    /// <param name="chargeTable">The charges as mzLib ships them since 1.0.597, a table; else as PSI-MOD.obo.xml.</param>
+    private static string ChargedInstall(bool withOwnMzLib, bool chargeTable = false)
     {
         var dir = Path.Combine(Path.GetTempPath(), "datarepo-g26c-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(Path.Combine(dir, "Data"));
         string Term(string id, string charge) =>
             $"<term><id>{id}</id><name>{id}</name><xref_analog><acc></acc><dbname>FormalCharge</dbname><name>{charge}</name></xref_analog></term>";
-        File.WriteAllText(Path.Combine(dir, "Data", "PSI-MOD.obo.xml"),
+        if (chargeTable)
+            File.WriteAllText(Path.Combine(dir, "Data", "PsiModFormalCharges.tsv"), "# PSI-MOD accession <TAB> charge\nMOD:90001\t-1\nMOD:90002\t1\n");
+        else File.WriteAllText(Path.Combine(dir, "Data", "PSI-MOD.obo.xml"),
             "<?xml version=\"1.0\" encoding=\"UTF-8\"?><obo>" + Term("MOD:90001", "1-") + Term("MOD:90002", "1+") + "</obo>");
         string Entry(string id, string formula, string mass, string psimod, string extra = "") =>
             $"ID   {id}\nAC   PTM-9{psimod[^1]}\nFT   MOD_RES\nTG   Lysine.\nPA   Amino acid side chain.\nPP   Anywhere.\n"
@@ -1018,12 +1021,14 @@ public class CurrentRulesTests
 
     /// <summary>A charge mzLib's sign fix (#1299) did not change is applied as the search applied it; a negative one
     /// is applied only for an install whose own mzLib read its sign, and otherwise the mass is withheld.</summary>
-    [TestCase(true)]
-    [TestCase(false)]
-    public void AChargedMassIsTheOneTheSearchUsed(bool withOwnMzLib)
+    [TestCase(true, false)]
+    [TestCase(false, false)]
+    [TestCase(true, true)]
+    [TestCase(false, true)]
+    public void AChargedMassIsTheOneTheSearchUsed(bool withOwnMzLib, bool chargeTable)
     {
         const double proton = 1.007276466812;
-        var registry = ModRegistry.FromMzLib(ChargedInstall(withOwnMzLib));
+        var registry = ModRegistry.FromMzLib(ChargedInstall(withOwnMzLib, chargeTable));
         var plus = registry.Lookup("Plus thing on K", "K", IngestRules.Current, "UniProt");
         var minus = registry.Lookup("Minus thing on K", "K", IngestRules.Current, "UniProt");
         Assert.Multiple(() =>
