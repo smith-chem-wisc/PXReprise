@@ -157,10 +157,17 @@ public sealed record Machine(
             workers = new WorkersConfig(ws.RequiredString("share"), checked((int)(ws.OptionalInteger("window") ?? 6)),
                 ws.OptionalNumber("quiet_hours") ?? 2, ws.OptionalNumber("assignment_hours") ?? 24, checked((int)(ws.OptionalInteger("gap") ?? 5)),
                 checked((int)(ws.OptionalInteger("search_window") ?? 0)), ws.OptionalNumber("search_quiet_hours") ?? 2,
-                ws.OptionalNumber("search_assignment_hours") ?? 72, ws.Has("search_workers") ? ws.StringList("search_workers") : null);
+                ws.OptionalNumber("search_assignment_hours") ?? 72, ws.Has("search_workers") ? ws.StringList("search_workers") : null,
+                WorkersConfig.LoadLimits(ws.OptionalTable("search_max_est_ms2")), ws.OptionalInteger("here_max_est_ms2"));
             if (workers.SearchWorkers is { } names && (names.Count == 0 || names.Distinct(StringComparer.Ordinal).Count() < names.Count || !names.All(WorkerConfig.IsName)))
                 throw new ConfigException(file, $"'workers.search_workers' must name each search worker once, by {WorkerConfig.NameRule} (its own [worker] name); it says [{string.Join(", ", names)}]");
             ws.RefuseUnknownKeys();
+            // Decision 0160: a limit for a machine that is not named would hold nothing back, and say nothing.
+            if (workers.SearchMaxEstimatedMs2?.Keys.Where(n => workers.SearchWorkers?.Contains(n) != true).ToList() is { Count: > 0 } strangers)
+                throw new ConfigException(file, $"'workers.search_max_est_ms2' names {string.Join(", ", strangers)}, which 'workers.search_workers' does not");
+            if (workers.HereMaxEstimatedMs2 is < 1) throw new ConfigException(file, "'workers.here_max_est_ms2' must be 1 or more; leave it out for no limit");
+            if (workers.HereMaxEstimatedMs2 is not null && workers.SearchWindow == 0)
+                throw new ConfigException(file, "'workers.here_max_est_ms2' needs 'workers.search_window' above 0: a larger deposit waits for a search worker");
         }
         // v0.4.35 (the maintainer, 2026-11-02): a raw file is deleted as soon as MetaMorpheus has calibrated it (CalibratedRaws).
         bool deleteCalibrated = root.OptionalBool("delete_raw_after_calibration") ?? true;
@@ -245,10 +252,26 @@ public sealed record Machine(
 /// ahead (<c>window</c>); how long without a heartbeat before it probes for itself (<c>quiet_hours</c>); how long one
 /// assignment may wait for its probe before this machine takes it back (<c>assignment_hours</c>); and (v0.4.29) how many
 /// of the deposits it will probe next it keeps for itself, the worker's window being filled from the ones after them
-/// (<c>gap</c>).
+/// (<c>gap</c>). Decision 0160: the largest whole search, in estimated MS2, each search worker is given
+/// (<c>search_max_est_ms2</c>, by name) and this machine takes itself (<c>here_max_est_ms2</c>); no entry, no limit of its own.
 /// </summary>
 public sealed record WorkersConfig(string Share, int Window = 6, double QuietHours = 2, double AssignmentHours = 24, int Gap = 5,
-    int SearchWindow = 0, double SearchQuietHours = 2, double SearchAssignmentHours = 72, IReadOnlyList<string>? SearchWorkers = null);
+    int SearchWindow = 0, double SearchQuietHours = 2, double SearchAssignmentHours = 72, IReadOnlyList<string>? SearchWorkers = null,
+    IReadOnlyDictionary<string, long>? SearchMaxEstimatedMs2 = null, long? HereMaxEstimatedMs2 = null)
+{
+    internal static IReadOnlyDictionary<string, long>? LoadLimits(TomlSection? t)
+    {
+        if (t is null) return null;
+        var limits = t.Keys.ToList().ToDictionary(k => k, t.RequiredInteger, StringComparer.Ordinal);
+        if (limits.Where(l => l.Value < 1).Select(l => l.Key).ToList() is { Count: > 0 } bad)
+            throw new ConfigException(t.File, $"'workers.search_max_est_ms2.{bad[0]}' must be 1 or more; leave it out for no limit");
+        return limits;
+    }
+
+    /// <summary>Whether the search worker <paramref name="name"/> is given a search of <paramref name="ms2"/> estimated MS2. One never estimated passes.</summary>
+    public bool SearcherTakes(string? name, double? ms2) =>
+        ms2 is null || name is null || SearchMaxEstimatedMs2 is not { } limits || !limits.TryGetValue(name, out long most) || ms2 <= most;
+}
 
 /// <summary>
 /// The machine's <c>[worker]</c> (v0.4.26): the controller's share as this machine sees it, and this machine's own run

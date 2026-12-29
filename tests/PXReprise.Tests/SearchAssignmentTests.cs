@@ -708,4 +708,193 @@ public class SearchAssignmentTests
         await run;
         Assert.That(b.Log, Does.Not.Contain("ASSIGNED"));
     }
+
+    // ------------------------------------------------------------------ decision 0160: a size limit for each machine
+
+    /// <summary>beefyboy takes up to 5 M estimated MS2, labadmin any; beefyboy is named first, so it is offered a deposit first.</summary>
+    private static string Limits(string here = "") =>
+        "search_workers = ['beefyboy', 'labadmin']\n" + here + "[workers.search_max_est_ms2]\nbeefyboy = 5_000_000\n";
+
+    private const string HereFiveMillion = "here_max_est_ms2 = 5_000_000\n";
+
+    private static void Sized(Batch b, string acc, double ms2)
+    {
+        Passed(b, acc);
+        b.Runner.Record(acc, (BatchRunner.EstimatedMs2Key, ms2));
+    }
+
+    // PXD058684, 2026-12-28: about 6.75 M estimated MS2 went to the machine with 128 GB, since it had the most room.
+    [Test]
+    public async Task ADepositAboveAWorkersLimitGoesToAnotherThatTakesIt()
+    {
+        var b = Controller(window: 3, names: Limits());
+        var beefy = Alive(b, "beefyboy");
+        var lab = Alive(b, "labadmin");
+        Sized(b, "PXD000901", 6_750_000);
+        using var cts = Limit();
+        var run = b.Run(cts.Token, "PXD000901");
+        async Task Left(string acc)
+        {
+            await Until(() => Of(beefy).Concat(Of(lab)).Contains(acc), cts.Token);
+            b.Runner.Record(acc, ("search_worker_raws", new JsonObject { [$"{acc}.raw"] = 5 }));   // or the duplicate screen takes the next for it
+        }
+        await Left("PXD000901");
+        Sized(b, "PXD000902", 5_000_000);
+        await Left("PXD000902");
+        Passed(b, "PXD000903");   // passed under a release that recorded no estimate
+        await Left("PXD000903");
+        b.Stop();
+        await run;
+        Assert.Multiple(() =>
+        {
+            Assert.That(Of(lab), Is.EqualTo(new[] { "PXD000901" }), "beefyboy is named first and as empty, but does not take one this large");
+            Assert.That(Of(beefy), Is.EqualTo(new[] { "PXD000902", "PXD000903" }), "at the limit is within it, and one never estimated is held back by none");
+            Assert.That(b.Did, Is.Empty);
+            Assert.That(b.Log, Does.Contain("largest search, in estimated MS2: beefyboy 5.0M, here no limit"));
+        });
+    }
+
+    [Test]
+    public async Task ADepositTooLargeForThisMachineWaitsForTheWorkerThatTakesItWhileSmallerOnesGoOn()
+    {
+        var b = Controller(window: 1, names: Limits(HereFiveMillion));
+        var beefy = Alive(b, "beefyboy");
+        var lab = Alive(b, "labadmin");
+        foreach (var (acc, name) in new[] { ("PXD000991", "beefyboy"), ("PXD000992", "labadmin") })
+        {
+            Assigned(b, acc);
+            b.Runner.Record(acc, ("search_worker", name));
+        }
+        Sized(b, "PXD000901", 6_750_000);
+        Sized(b, "PXD000902", 1_000_000);
+        using var cts = Limit();
+        var run = b.Run(cts.Token, "PXD000901", "PXD000902");
+        await Until(() => b.Has("search PXD000902") && b.Log.Contains("1 deposit(s) too large to be searched here wait for a search worker that takes them (PXD000901)"), cts.Token);
+        // beefyboy gets room first: still not the one for it.
+        b.Runner.Record("PXD000991", ("status", "skipped_test"));
+        await Until(() => Of(beefy).Length == 0, cts.Token);
+        await Task.Delay(300, cts.Token);
+        string whileOnlyBeefyHasRoom = b.Entry("PXD000901")["status"]!.GetValue<string>();
+        b.Runner.Record("PXD000992", ("status", "skipped_test"));
+        await Until(() => Of(lab).Contains("PXD000901"), cts.Token);
+        b.Stop();
+        await run;
+        Assert.That(whileOnlyBeefyHasRoom, Is.EqualTo(BatchRunner.ProbedByWorkerStatus));
+        Assert.That(b.Did, Is.EqualTo(new[] { "fetch PXD000902", "search PXD000902" }), "the large one is never fetched here");
+        Assert.That(b.Log, Does.Contain("here 5.0M (a larger one waits for a search worker)"));
+    }
+
+    // With no limit here, one the worker with room does not take runs here, as one does when every worker is full.
+    [Test]
+    public async Task WithNoLimitHereALargeDepositIsSearchedHereWhenTheWorkerThatTakesItIsFull()
+    {
+        var b = Controller(window: 1, names: Limits());
+        var beefy = Alive(b, "beefyboy");
+        Alive(b, "labadmin");
+        Assigned(b, "PXD000992");
+        b.Runner.Record("PXD000992", ("search_worker", "labadmin"));
+        Sized(b, "PXD000901", 6_750_000);
+        using var cts = Limit();
+        var run = b.Run(cts.Token, "PXD000901");
+        await Until(() => b.Has("search PXD000901"), cts.Token);
+        b.Stop();
+        await run;
+        Assert.That(Of(beefy), Is.Empty);
+    }
+
+    // Probed for a worker while the slot here is taken: only its size kept it from the one with room, so another may still have it.
+    [Test]
+    public async Task OneOnlyItsSizeKeptFromAWorkerIsOfferedAgain()
+    {
+        var b = Controller(window: 1, names: Limits());
+        var beefy = Alive(b, "beefyboy");
+        var lab = Alive(b, "labadmin");
+        Assigned(b, "PXD000992");
+        b.Runner.Record("PXD000992", ("search_worker", "labadmin"));
+        foreach (string acc in new[] { "PXD000901", "PXD000902" }) b.Runner.Record(acc, (BatchRunner.SearchHereKey, "its assignment is older than 72 h"));
+        b.Runner.Record("PXD000903", (BatchRunner.NotProbedAwayKey, "so that it is probed here"));
+        var release = new TaskCompletionSource();
+        b.Runner.ProbeForTest = (e, ct) =>
+        {
+            b.Note($"probe {e.Accession}");
+            if (e.Accession == "PXD000903") b.Runner.Record(e.Accession, (BatchRunner.EstimatedMs2Key, 6_750_000.0));
+            return Task.FromResult<Profile?>(Dda);
+        };
+        b.Runner.SearchForTest = async (e, p, ct) =>
+        {
+            b.Note($"search {e.Accession}");
+            if (e.Accession == "PXD000901") await release.Task.WaitAsync(ct);
+            b.Runner.Record(e.Accession, ("status", "skipped_test"));
+        };
+        using var cts = Limit();
+        var run = b.Run(cts.Token, "PXD000901", "PXD000902", "PXD000903");
+        await Until(() => b.Has("probe PXD000903") && b.Entry("PXD000903")["status"]?.GetValue<string>() == BatchRunner.ProbedByWorkerStatus, cts.Token);
+        b.Runner.Record("PXD000992", ("status", "skipped_test"));   // labadmin has room now
+        await Until(() => Of(lab).Contains("PXD000903"), cts.Token);
+        release.SetResult();
+        b.Stop();
+        await run;
+        Assert.That(Of(lab), Is.EqualTo(new[] { "PXD000903" }));
+        Assert.That(Of(beefy), Is.Empty);
+        Assert.That(b.Did.Count(d => d == "probe PXD000903"), Is.EqualTo(1));
+    }
+
+    [Test]
+    public async Task ADepositNoMachineTakesIsDeferredAndOneAWorkerDidNotManageIsSearchedHereWhateverItsSize()
+    {
+        var b = Controller(window: 1, names: Limits(HereFiveMillion) + "labadmin = 10_000_000\n");
+        Alive(b, "beefyboy");
+        Alive(b, "labadmin");
+        Sized(b, "PXD000901", 12_000_000);
+        Sized(b, "PXD000902", 6_750_000);
+        b.Runner.Record("PXD000902", (BatchRunner.SearchHereKey, "its assignment is older than 72 h"));
+        using var cts = Limit();
+        await b.Run(cts.Token, "PXD000901", "PXD000902");
+        Assert.Multiple(() =>
+        {
+            Assert.That(b.Did, Is.EqualTo(new[] { "fetch PXD000902", "search PXD000902" }));
+            Assert.That(b.Entry("PXD000901")["status"]!.GetValue<string>(), Is.EqualTo("deferred_search_too_large"));
+            Assert.That(b.Log, Does.Contain("PXD000901 DEFERRED: estimated 12.00M MS2, above [workers] here_max_est_ms2 and every search worker's search_max_est_ms2"));
+        });
+    }
+
+    // One search worker needs no name, and so has no limit of its own: the limit here alone sends it the large ones.
+    [Test]
+    public async Task WithOneUnnamedSearchWorkerALimitHereSendsItTheLargeOnes()
+    {
+        var b = Controller(window: 1, names: HereFiveMillion);
+        Assigned(b, "PXD000991");
+        Sized(b, "PXD000901", 6_750_000);
+        using var cts = Limit();
+        var run = b.Run(cts.Token, "PXD000901");
+        await Until(() => b.Log.Contains("too large to be searched here wait for a search worker that takes them (PXD000901)"), cts.Token);
+        b.Runner.Record("PXD000991", ("status", "skipped_test"));
+        await Until(() => Of(b.Share).Contains("PXD000901"), cts.Token);
+        b.Stop();
+        await run;
+        Assert.That(b.Did, Is.Empty);
+        Assert.That(b.Log, Does.Contain("largest search, in estimated MS2: here 5.0M (a larger one waits for a search worker)"));
+    }
+
+    // Until now only a deposit put aside for its size had its estimate recorded, so no other could be sent by its size.
+    [TestCase(0, null)]
+    [TestCase(300, null)]
+    [TestCase(299, "estimated 0.00M MS2")]
+    public void TheEstimateIsRecordedWhetherOrNotTheDepositIsPutAside(long most, string? says)
+    {
+        var b = Controller();
+        Assert.That(b.Runner.TooManySpectra("PXD000901", [90, 110], 3, most), Is.EqualTo(says));
+        Assert.That(b.Entry("PXD000901")[BatchRunner.EstimatedMs2Key]!.GetValue<double>(), Is.EqualTo(300));
+        Assert.That(b.Entry("PXD000901")["status"]?.GetValue<string>(), Is.EqualTo(says is null ? null : "deferred_search_too_large"));
+        Assert.That(b.Runner.TooManySpectra("PXD000902", [], 3, 1), Is.Null, "a probe that read no MS2 estimates nothing");
+        Assert.That(b.Runner.State()["datasets"]!["PXD000902"], Is.Null);
+    }
+
+    [TestCase("search_window = 1\nsearch_workers = ['labadmin']\n[workers.search_max_est_ms2]\nbeefyboy = 5\n", "names beefyboy, which 'workers.search_workers' does not")]
+    [TestCase("search_window = 1\n[workers.search_max_est_ms2]\nlabadmin = 5\n", "names labadmin")]
+    [TestCase("search_window = 1\nsearch_workers = ['labadmin']\n[workers.search_max_est_ms2]\nlabadmin = 0\n", "'workers.search_max_est_ms2.labadmin' must be 1 or more")]
+    [TestCase("search_window = 1\nhere_max_est_ms2 = 0\n", "'workers.here_max_est_ms2' must be 1 or more")]
+    [TestCase("here_max_est_ms2 = 5\n", "needs 'workers.search_window' above 0")]
+    public void ALimitThatWouldHoldNothingBackIsRefused(string workers, string says) =>
+        Assert.That(Assert.Throws<ConfigException>(() => Controller(workers: "[workers]\nshare = 'T'\n" + workers))!.Message, Does.Contain(says));
 }
