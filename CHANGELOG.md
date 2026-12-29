@@ -15,13 +15,19 @@ A new version of the engine never changes a finished result. Methods live in ver
 
 ## Unreleased
 
+- **A dataset keeps its "no stated design" restriction while it is searched again.** `batch research` moves the old search folder aside, so the next start of the batch could not
+  read how a TMT dataset had been searched and removed its `quantitation` restriction, while the catalog still served the old values. The entry now keeps the restriction
+  until the new search is delivered. **Adopting:** a swap only.
+- **Correction to 1.8.0:** a dataset stored without some UniProt modification masses gets them from `datarepo ingest --overwrite`. A plain `datarepo ingest` finds the stored
+  bundle unchanged and writes nothing.
+
 ## 1.8.0 (2026-12-28)
 
 A batch can keep its largest datasets for its largest machine, and UniProt modifications keep their masses under newer MetaMorpheus versions.
 
 **MetaMorpheus:** no change. **Machine file:** no change needed; two optional settings in `[workers]`, on the delivering machine only. **Safe mid-batch?** Yes: stop, let the
 search under way finish, and start on 1.8.0. Searches and probes the other machines have under way for 1.7.0 are still taken in.
-**Adopting:** a swap only. The catalog format stays 22, and nothing is ingested again. A dataset stored without some UniProt modification masses gets them when it is next ingested.
+**Adopting:** a swap only. The catalog format stays 22, and nothing is ingested again. A dataset stored without some UniProt modification masses gets them from `datarepo ingest --overwrite`.
 
 - **A batch can keep its largest datasets for its largest machine** ([decision 0160](docs/decisions/0160-each-machine-has-its-own-size-limit.md)). `[workers.search_max_est_ms2]`
   gives a named search machine the largest search it is assigned, in estimated MS2 spectra, and `[workers] here_max_est_ms2` is the delivering machine's own: a larger dataset
@@ -30,7 +36,7 @@ search under way finish, and start on 1.8.0. Searches and probes the other machi
 - **UniProt modifications keep their masses under MetaMorpheus 1.1.14 and later.** datarepo reads which modifications carry a formal charge from
   `PSI-MOD.obo.xml`, which MetaMorpheus no longer ships since mzLib 1.0.597: it ships `PsiModFormalCharges.tsv`. Without the old file, every UniProt
   modification that cites PSI-MOD was stored with no mass, and `ptmqtl.site_pairs` stopped on some datasets with "mzLib gives ... no mass". datarepo now reads the new
-  file, and the old one for older installs. Search results were not affected. **Adopting:** a swap only; a bundle gets its missing masses when it is ingested again.
+  file, and the old one for older installs. Search results were not affected. **Adopting:** a swap only; a bundle gets its missing masses from `datarepo ingest --overwrite`.
 
 ## 1.7.0 (2026-12-27)
 

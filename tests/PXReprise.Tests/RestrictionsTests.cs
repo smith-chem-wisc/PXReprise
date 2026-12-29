@@ -124,6 +124,17 @@ public class RestrictionsTests
         var declared = new Dictionary<string, string> { ["quantitation"] = "re-searched with its SDRF on 2026-12-01: the question says so" };
         Assert.That(Restrictions.Of(new[] { "none" }, declared, noChannelDesign: true)["quantitation"], Does.StartWith("re-searched"), "the question's reason wins, as for occupancy");
         Assert.That(Restrictions.SyncText(synced, null, keys).Result.Changed, Is.Empty, "a second sync changes nothing");
+
+        // A re-search moves the search folder aside while the old bundle is still served (PXD048895, 2026-12-29).
+        Directory.Move(Path.Combine(work, "run_1", "PXD034564"), Path.Combine(work, "run_1", "PXD034564.superseded-20261229T053529Z"));
+        TestSupport.WriteFile(Path.Combine(work, "run_1", "PXD000002", "04_search"), "provenance.json", "{");   // a damaged file
+        string more = synced + Entry("PXD000005", "    quant_method: TMT\n    enrichment: [none]\n\n");          // no run folder named
+        var during = Restrictions.NoChannelDesignKeys(more, work, out var unreadNow);
+        Assert.That(unreadNow, Is.EqualTo(new[] { "PXD034564", "PXD000002", "PXD000004", "PXD000005" }));
+        Assert.That(during, Is.EqualTo(new[] { "PXD034564" }), "it keeps the restriction it has; the others had none and are given none");
+        var question = new Dictionary<string, IReadOnlyDictionary<string, string>> { ["PXD034564"] = new Dictionary<string, string> { ["protein_statistics"] = "one block of channels a group" } };
+        Assert.That(Restrictions.SyncText(synced, question, during).Result.Changed["PXD034564"].Keys, Is.EqualTo(new[] { "protein_statistics", "quantitation" }),
+            "a new line from the question joins it");
     }
 
     [Test]

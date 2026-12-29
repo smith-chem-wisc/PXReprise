@@ -70,12 +70,13 @@ public static class Restrictions
     /// v0.4.46 (G69): the keys of the isobaric entries (<c>quant_method</c> TMT or iTRAQ) of <paramref name="textLf"/> whose
     /// search ran on the default design, read from each one's <c>04_search/provenance.json</c> under
     /// <paramref name="workRoot"/> (an entry's <c>run</c> is relative to it). <paramref name="unread"/> names the isobaric
-    /// entries whose provenance could not be read: they are not restricted for it, and the caller says so.
+    /// entries whose provenance could not be read, and the caller says so: such an entry keeps the restriction it has, and
+    /// is given none. <c>batch research</c> moves the search folder aside while the catalog still serves its bundle.
     /// </summary>
     public static HashSet<string> NoChannelDesignKeys(string textLf, string workRoot, out List<string> unread)
     {
         var keys = new HashSet<string>(StringComparer.Ordinal);
-        unread = [];
+        var unreadKeys = new List<string>();
         foreach (Match m in Regex.Matches(textLf, @"(?m)^[ \t]*- accession: (\S+)$"))
         {
             string key = m.Groups[1].Value;
@@ -86,16 +87,23 @@ public static class Restrictions
             string? provenance = run is null ? null : Path.Combine(workRoot, run, "04_search", "provenance.json");
             try
             {
-                if (provenance is null || !File.Exists(provenance)) { unread.Add(key); continue; }
+                if (provenance is null || !File.Exists(provenance)) { Unread(key, block); continue; }
                 var flag = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(provenance))?["experimental_design"]?["flag"]?.GetValue<string>();
                 if (flag == Search.DesignStage.NoChannelDesign) keys.Add(key);
             }
             catch (Exception ex) when (ex is IOException or JsonException or InvalidOperationException or UnauthorizedAccessException)
             {
-                unread.Add(key);
+                Unread(key, block);
             }
         }
+        unread = unreadKeys;
         return keys;
+
+        void Unread(string key, string block)
+        {
+            unreadKeys.Add(key);
+            if (Regex.IsMatch(block, @"(?m)^[ \t]+quantitation:[ \t]+""no stated design: ")) keys.Add(key);
+        }
     }
 
     /// <summary>What a sync changed: each rewritten entry's restrictions after it (empty: removed), and the question's keys
