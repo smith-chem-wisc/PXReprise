@@ -15,6 +15,14 @@ A new version of the engine never changes a finished result. Methods live in ver
 
 ## Unreleased
 
+## 1.8.0 (2026-12-28)
+
+A batch can keep its largest datasets for its largest machine, and UniProt modifications keep their masses under newer MetaMorpheus versions.
+
+**MetaMorpheus:** no change. **Machine file:** no change needed; two optional settings in `[workers]`, on the delivering machine only. **Safe mid-batch?** Yes: stop, let the
+search under way finish, and start on 1.8.0. Searches and probes the other machines have under way for 1.7.0 are still taken in.
+**Adopting:** a swap only. The catalog format stays 22, and nothing is ingested again. A dataset stored without some UniProt modification masses gets them when it is next ingested.
+
 - **A batch can keep its largest datasets for its largest machine** ([decision 0160](docs/decisions/0160-each-machine-has-its-own-size-limit.md)). `[workers.search_max_est_ms2]`
   gives a named search machine the largest search it is assigned, in estimated MS2 spectra, and `[workers] here_max_est_ms2` is the delivering machine's own: a larger dataset
   waits for a machine that takes it. Until now a dataset went to whichever search machine had the most room, so one limit had to suit the smallest. Leave both out and
