@@ -22,9 +22,10 @@ public static class QcStage
     /// keeps its row of the earlier <c>qc_report.json</c> in <paramref name="outDir"/>, which read the raw before it was deleted.</param>
     /// <param name="gates">The deposit's own gates, when the question's exception gives it some (<c>DepositException.Apply</c>,
     /// <c>min_ms2</c>); the profile's otherwise. The provenance records the gates used, and says when they are the deposit's.</param>
+    /// <param name="progress">Called with the files checked so far and how many there are, before each file.</param>
     public static (JsonObject Report, bool AllPass) Run(string spectraDir, string outDir, Profile profile, Machine machine,
         string paramsFile, string? runDate, IReadOnlySet<string>? only = null, bool probe = false, IReadOnlyCollection<string>? kept = null,
-        QcGates? gates = null)
+        QcGates? gates = null, Action<int, int>? progress = null)
     {
         Directory.CreateDirectory(outDir);
         var g = gates ?? profile.Qc;
@@ -48,9 +49,12 @@ public static class QcStage
         bool lowCid = IonTrapHcdAsLowCid(profile, probe);
         if (lowCid && !profile.IonTrapHcdLowCid)
             prov.Note("HCD read in the ion trap is decided as LowCID for the probe search only (ion_trap_hcd_probe_lowcid); the full search's QC decides it as HCD at the low-res tolerance");
-        foreach (string f in Directory.EnumerateFiles(spectraDir, "*.raw").Where(f => only is null || only.Contains(Path.GetFileName(f)))
-                     .OrderBy(f => Path.GetFileName(f), StringComparer.Ordinal))
+        var toCheck = Directory.EnumerateFiles(spectraDir, "*.raw").Where(f => only is null || only.Contains(Path.GetFileName(f)))
+            .OrderBy(f => Path.GetFileName(f), StringComparer.Ordinal).ToList();
+        int checkedSoFar = 0;
+        foreach (string f in toCheck)
         {
+            progress?.Invoke(checkedSoFar++, toCheck.Count);
             prov.Command(new[] { "mzLib.MsDataFileReader.GetDataFile", Path.GetFileName(f), "LoadAllStaticData" });
             var r = SpectraQc.Check(f, g, refuseIsobaric, isobaric);
             report[Path.GetFileName(f)] = r.FailReasons.Contains(SpectraQc.Unreadable)

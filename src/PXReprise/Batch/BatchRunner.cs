@@ -2031,7 +2031,7 @@ public sealed partial class BatchRunner
         JsonObject manifest;
         try
         {
-            manifest = await FetchAsync(FetchRequestFor(acc, Pick.All, DepositFor(acc, profile)) with { Calibrated = calibrated },
+            manifest = await FetchAsync(FetchRequestFor(acc, Pick.All, DepositFor(acc, profile)) with { Calibrated = calibrated, OnProgress = (n, of) => NowDoing(acc, "fetching", n, of) },
                 ct, m => Log($"{acc} FETCH {m}")).ConfigureAwait(false);
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
@@ -2076,7 +2076,8 @@ public sealed partial class BatchRunner
         // v0.4.45: a raw that is gone and has a calibrated stand-in keeps the verdict the last full QC gave it.
         var keptVerdicts = Search.CalibratedStandIns.In(spectraDir).Select(s => s.RawName).Where(n => !File.Exists(Path.Combine(spectraDir, n))).ToList();
         var (report, allPass) = QcStage.Run(spectraDir, Path.Combine(d, "02b_qc"), profile, _m, ParamsFile(acc, profile), _runDate, kept: keptVerdicts,
-            gates: QcFor(acc, profile));
+            gates: QcFor(acc, profile), progress: (n, of) => NowDoing(acc, "checking files", n, of));
+        NowDoing(acc, "searching");
         if (RoutedByReporters(acc, report, "QC(full)")) return;
         var excl = new List<string>();
         if (!allPass)
@@ -4461,8 +4462,24 @@ public sealed partial class BatchRunner
 
     // ------------------------------------------------------------------ v0.4.26: the probe worker
 
-    private sealed record WorkerDoing(string Accession, string Stage);
+    private sealed record WorkerDoing(string Accession, string Stage, int Done = 0, int Of = 0);
     private volatile WorkerDoing? _doing;
+    private readonly object _doingGate = new();
+
+    /// <summary>
+    /// The stage a worker's deposit is in and how many of its files that stage is through, for the heartbeat: a count that moves
+    /// tells slow work from stuck work. Parallel downloads can report out of order, so a count never goes back. Nothing on the
+    /// delivering machine, which writes no heartbeat.
+    /// </summary>
+    internal void NowDoing(string acc, string stage, int done = 0, int of = 0)
+    {
+        lock (_doingGate)
+        {
+            if (_doing is not { } now || now.Accession != acc || (now.Stage == stage && now.Of == of && done < now.Done)) return;
+            _doing = new WorkerDoing(acc, stage, done, of);
+        }
+    }
+
     private int _workerGeneration;
     private bool _heartbeatFailed;
 
@@ -4889,6 +4906,8 @@ public sealed partial class BatchRunner
             ["state"] = state ?? (doing is null ? "waiting for assignments" : "working"),
             ["accession"] = doing?.Accession,
             ["stage"] = doing?.Stage,
+            ["files_done"] = doing is { Of: > 0 } ? doing.Done : null,
+            ["files"] = doing is { Of: > 0 } ? doing.Of : null,
             ["free_gb"] = Math.Round(FreeGb(), 1),
             ["handed_off"] = State()["datasets"]!.AsObject().Count(kv => kv.Value?["handed_off_attempt"] is not null),
         };
