@@ -134,6 +134,51 @@ public sealed class WorkerShare(string root, string role = WorkerConfig.ProbeRol
         return File.Exists(path) ? JsonNode.Parse(File.ReadAllText(path))!.AsObject() : null;
     }
 
+    // ------------------------------------------------------------------ decision 0167: files a search worker keeps for a person
+
+    /// <summary>A deposit's folder a search worker kept because its whole search did not end well. <see cref="Utc"/>, when it was kept, tells one keeping
+    /// from the next: a release names it, so an old release never deletes what a later failure kept.</summary>
+    public sealed record KeptFolder(string Accession, string Utc, string Why, int Files, double Gb, string Machine, string Path);
+
+    private string KeptFile => Path.Combine(SearchDir, "kept.json");
+    private string ReleasedFile => Path.Combine(SearchDir, "released.tsv");
+
+    /// <summary>The worker's list of what it keeps, written when it changed.</summary>
+    public void WriteKept(IReadOnlyList<KeptFolder> kept)
+    {
+        if (kept.Count == 0 && !File.Exists(KeptFile)) return;
+        WriteIfChanged(KeptFile, JsonSerializer.Serialize(kept, KeptJson) + "\n");
+    }
+
+    private static readonly JsonSerializerOptions KeptJson = new(Envelope.Json) { WriteIndented = true };
+
+    /// <summary>What the worker keeps; nothing when it lists nothing or the list does not read now.</summary>
+    public IReadOnlyList<KeptFolder> ReadKept()
+    {
+        try { return File.Exists(KeptFile) ? JsonSerializer.Deserialize<List<KeptFolder>>(File.ReadAllText(KeptFile), KeptJson) ?? [] : []; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException) { return []; }
+    }
+
+    /// <summary>Lets the worker delete one kept folder. False when it was released already.</summary>
+    public bool Release(KeptFolder kept, string why)
+    {
+        if (Released().ContainsKey((kept.Accession, kept.Utc))) return false;
+        if (!File.Exists(ReleasedFile)) File.WriteAllText(ReleasedFile, "accession\tkept_utc\treleased_utc\twhy\n");
+        File.AppendAllText(ReleasedFile, string.Join('\t', kept.Accession, kept.Utc, DateTime.UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture), Clean(why)) + "\n");
+        return true;
+    }
+
+    /// <summary>Every release, by the deposit and when its folder was kept, with its reason. A half-written last line is no release.</summary>
+    public Dictionary<(string Accession, string KeptUtc), string> Released()
+    {
+        var released = new Dictionary<(string, string), string>();
+        if (!File.Exists(ReleasedFile)) return released;
+        string text = File.ReadAllText(ReleasedFile).ReplaceLineEndings("\n");
+        foreach (string line in text[..(text.LastIndexOf('\n') + 1)].Split('\n').Skip(1))
+            if (line.Split('\t') is { Length: 4 } c) released[(c[0], c[1])] = c[3];
+        return released;
+    }
+
     // ------------------------------------------------------------------ heartbeat
 
     /// <summary>The worker's heartbeat: <paramref name="status"/> with the time it was written.</summary>
@@ -394,6 +439,10 @@ public sealed class WorkerShare(string root, string role = WorkerConfig.ProbeRol
             if (rel.Contains(".partial", StringComparison.OrdinalIgnoreCase) || rel.StartsWith("02_fetch/" + BatchRunner.NotSelectedFolder + "/", StringComparison.Ordinal))
                 continue;
             if (rel.EndsWith(".raw", StringComparison.OrdinalIgnoreCase) && !(withRaw && Path.GetDirectoryName(rel)!.Replace('\\', '/') == "02_fetch/spectra"))
+                continue;
+            // Decision 0167: a failed search's spectra stay with the worker, which keeps its folder; so does an earlier failure's output.
+            if (IsSearch && !probe && (rel.StartsWith("04_search.failed-", StringComparison.Ordinal)
+                                       || meta["outcome"]?.GetValue<string>() != "searched" && Investigation.IsSpectra(rel)))
                 continue;
             files.Add(CopyListed(src, dest, rel));
         }

@@ -467,7 +467,7 @@ public class BatchRunnerTests
         Assert.That(runner.Settled(acc), Is.EqualTo("skipped_acquisition_full"));
         var row = File.ReadAllLines(Path.Combine(dir, "runs", DecisionsNeeded.FileName)).Skip(1).Single().Split('\t');
         Assert.That((row[1], row[2]), Is.EqualTo((acc, "skipped_acquisition_full")));
-        Assert.That(row[4], Is.EqualTo("b.raw: unreadable (RAW file still being acquired!); c.raw: too_few_ms2"), "which files, and in the reader's own words");
+        Assert.That(row[4], Does.StartWith("b.raw: unreadable (RAW file still being acquired!); c.raw: too_few_ms2 [kept on "), "which files, and in the reader's own words");
         Assert.That(row[5], Does.Contain("exclude_files").And.Contain("batch retry"), "the way back: an exception alone does not reopen this one");
         Assert.That(File.ReadAllText(Path.Combine(dir, "state", "batch.log")), Does.Contain($"{acc} DECISION NEEDED (skipped_acquisition_full)"));
     }

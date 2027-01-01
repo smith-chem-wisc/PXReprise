@@ -390,6 +390,7 @@ public sealed partial class BatchRunner
         e["status"] = "requeued_user";
         e.Remove("detail");
         e.Remove("unavailable_passes");
+        e.Remove(InvestigationKey);
         e.Remove(ProbePassedKey);  // a person asked for it again: it is probed again
         e["updated_utc"] = now;
         string tmp = stateFile + ".tmp";
@@ -818,6 +819,7 @@ public sealed partial class BatchRunner
         {
             Log($"{acc} {what} failed: {why}");
             Record(acc, ("status", settled), ("detail", why));
+            if (!probe) Investigate(acc, settled, why);
             return;
         }
         int used = (Entry(acc)?["unavailable_passes"]?.GetValue<int>() ?? 0) + 1;
@@ -825,6 +827,7 @@ public sealed partial class BatchRunner
         {
             Log($"{acc} {what} failed on availability, pass {used} of {_m.FetchPasses}: settled. {why}");
             Record(acc, ("status", settled), ("detail", why), ("unavailable_passes", used));
+            if (!probe) Investigate(acc, settled, why);
             return;
         }
         Log($"{acc} {what} failed on availability, pass {used} of {_m.FetchPasses}: retry next pass. {why}");
@@ -2061,7 +2064,32 @@ public sealed partial class BatchRunner
         if (listed > 0 && got == listed) { Record(acc, ("status", "fetched"), ("n_raw", got), ("n_listed", listed)); return true; }
         Log($"{acc} FETCH INCOMPLETE: {got} of {listed} raw files -- not searched (whole deposits only)");
         Record(acc, ("status", "fetch_failed"), ("n_raw", got), ("n_listed", listed));
+        Investigate(acc, Investigation.FetchFailed, $"only {got} of {listed} raw files arrived");
         return false;
+    }
+
+    /// <summary>
+    /// The search stage threw: before MetaMorpheus ran (setup) or after it (a bug in our own bookkeeping). The message alone
+    /// does not say which, so keep the type and where the output stands.
+    /// </summary>
+    internal void SearchStageThrew(string acc, Exception ex)
+    {
+        bool ran = Directory.Exists(Path.Combine(Run(acc), "04_search", "mm"));
+        Log($"{acc} SEARCH STAGE FAILED ({ex.GetType().Name}, MetaMorpheus {(ran ? "HAD run" : "had not run")}): {ex.Message}");
+        Record(acc, ("status", "search_failed"), ("detail", $"{ex.GetType().Name}: {ex.Message}"), ("metamorpheus_ran", ran));
+        Investigate(acc, Investigation.SearchFailed, $"{ex.GetType().Name}: {ex.Message} (MetaMorpheus {(ran ? "had run" : "had not run")})");
+    }
+
+    /// <summary>Records how a search ended, from its own provenance, and returns its library block. One that failed is for a person to look into.</summary>
+    internal JsonNode? RecordSearchEnd(string acc, SearchOutcome outcome)
+    {
+        var prov = JsonNode.Parse(File.ReadAllText(outcome.ProvenanceFile))!;
+        var lib = prov["spectral_library"];
+        Log($"{acc} SEARCH rc={outcome.ExitCode} success={outcome.Success} psms={outcome.Psms1Pct} rate={prov["id_rate"]?["rate"]} lib={lib?["mode"]}/v{lib?["written"]?["version"]}");
+        Record(acc, ("status", outcome.Success ? "searched" : "search_failed"), ("search_rc", outcome.ExitCode),
+            ("psms_1pct", outcome.Psms1Pct), ("id_rate", prov["id_rate"]?["rate"]?.DeepClone()), ("spectral_library", lib?.DeepClone()));
+        if (!outcome.Success) Investigate(acc, Investigation.SearchFailed, outcome.TimedOut ? "the search ran out of its time" : $"MetaMorpheus ended with exit code {outcome.ExitCode}");
+        return lib;
     }
 
     /// <summary>
@@ -2154,19 +2182,11 @@ public sealed partial class BatchRunner
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             if (InterruptedByRuntime(acc, runtimesBefore, runtimeRoot)) return;
-            // The stage threw: before MetaMorpheus ran (setup) or after it (a bug in our own bookkeeping). Say which
-            // could not be told apart from the message alone, so keep the type and where the output stands.
-            bool ran = Directory.Exists(Path.Combine(d, "04_search", "mm"));
-            Log($"{acc} SEARCH STAGE FAILED ({ex.GetType().Name}, MetaMorpheus {(ran ? "HAD run" : "had not run")}): {ex.Message}");
-            Record(acc, ("status", "search_failed"), ("detail", $"{ex.GetType().Name}: {ex.Message}"), ("metamorpheus_ran", ran));
+            SearchStageThrew(acc, ex);
             return;
         }
         if (!outcome.Success && InterruptedByRuntime(acc, runtimesBefore, runtimeRoot)) return;
-        var prov = JsonNode.Parse(File.ReadAllText(outcome.ProvenanceFile))!;
-        var lib = prov["spectral_library"];
-        Log($"{acc} SEARCH rc={outcome.ExitCode} success={outcome.Success} psms={outcome.Psms1Pct} rate={prov["id_rate"]?["rate"]} lib={lib?["mode"]}/v{lib?["written"]?["version"]}");
-        Record(acc, ("status", outcome.Success ? "searched" : "search_failed"), ("search_rc", outcome.ExitCode),
-            ("psms_1pct", outcome.Psms1Pct), ("id_rate", prov["id_rate"]?["rate"]?.DeepClone()), ("spectral_library", lib?.DeepClone()));
+        var lib = RecordSearchEnd(acc, outcome);
         if (IsSearchWorker) { TidyForHandOff(acc, outcome.Success); return; }
         if (outcome.Success)
         {
@@ -3076,6 +3096,7 @@ public sealed partial class BatchRunner
         {
             Log($"{acc} SEARCH failed while the .NET runtimes changed again ({change}); interrupted {n - 1} time(s) already: settled");
             Record(acc, ("status", "search_failed"), ("detail", $"runtime changed during the search: {change}"), ("search_interruptions", n));
+            Investigate(acc, Investigation.SearchFailed, $"the .NET runtimes changed during the search, {n} times: {change}");
             return true;
         }
         string d = Path.Combine(Run(acc), "04_search"), aside = Aside(d);
@@ -3164,6 +3185,7 @@ public sealed partial class BatchRunner
                 {
                     Log($"{acc} SEARCH FAILED (recorded now: the previous driver could not write it to state.json); `batch retry` moves the output aside and searches it again");
                     Record(acc, ("status", "search_failed"), ("detail", "MetaMorpheus failed, and the driver could not record it (see 04_search/metamorpheus.log)"));
+                    Investigate(acc, Investigation.SearchFailed, "MetaMorpheus failed, and the driver could not record it then");
                 }
                 continue;
             }
@@ -3173,6 +3195,7 @@ public sealed partial class BatchRunner
             {
                 Log($"{acc} SEARCH INTERRUPTED again: {why}; interrupted {n - 1} time(s) already: settled");
                 Record(acc, ("status", "search_failed"), ("detail", $"{why}, {n} times"), ("driver_interruptions", n));
+                Investigate(acc, Investigation.SearchFailed, $"{why}, {n} times");
                 continue;
             }
             string aside = Aside(d);
@@ -3403,8 +3426,35 @@ public sealed partial class BatchRunner
         string evidence = string.Join("; ", report.Where(kv => kv.Value!["pass"]!.GetValue<bool>() != true).Select(kv =>
             $"{kv.Key}: {string.Join("/", kv.Value!["fail_reasons"]?.AsArray().Select(r => r!.GetValue<string>()) ?? [])}"
             + (kv.Value!["error"]?.GetValue<string>() is { } error ? $" ({error})" : "")));
-        if (DecisionsNeeded.Announce(_runRoot, acc, "skipped_acquisition_full", evidence) is { } d)
-            Log($"{acc} DECISION NEEDED (skipped_acquisition_full): {d.Question} Listed in {DecisionsNeeded.FileName}.");
+        Investigate(acc, Investigation.QcRefused, evidence, report);
+    }
+
+    // ------------------------------------------------------------------ decision 0167: a failure is looked into before anything goes
+
+    /// <summary>A failed deposit's state key: the investigation file its failure left, the status and reason it is about, and when.</summary>
+    internal const string InvestigationKey = "investigation";
+
+    /// <summary>
+    /// A whole deposit failed. Writes the file that asks for the cause to be found (<see cref="Investigation"/>) and lists the
+    /// deposit for a person, naming it. Once per failure: a <c>batch retry</c>, or a new assignment, makes the next one a new failure.
+    /// </summary>
+    internal void Investigate(string acc, string status, string reason, JsonObject? qcReport = null)
+    {
+        var known = Entry(acc)?[InvestigationKey];
+        if (known?["status"]?.GetValue<string>() == status && known["reason"]?.GetValue<string>() == reason) return;
+        string? file = null;
+        var now = DateTime.UtcNow;
+        try { file = Investigation.Write(Run(acc), acc, status, reason, Entry(acc)?["profile"]?.GetValue<string>(), IsSearchWorker, qcReport, now); }
+        // The full disk that failed the search refuses this file too: the row still tells a person.
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Log($"{acc} investigation file not written: {ex.Message}"); }
+        Record(acc, (InvestigationKey, new JsonObject
+        {
+            ["file"] = file, ["status"] = status, ["reason"] = reason, ["machine"] = Environment.MachineName,
+            ["utc"] = now.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture),
+        }));
+        string evidence = $"{reason} [kept on {Environment.MachineName}: {Investigation.HeldIn(Run(acc))}{(file is null ? "" : $"; investigate first: {acc}/{file}")}]";
+        if (DecisionsNeeded.Announce(_runRoot, acc, status, evidence) is { } d)
+            Log($"{acc} DECISION NEEDED ({status}): {d.Question} Listed in {DecisionsNeeded.FileName}." + (file is null ? "" : $" INVESTIGATE FIRST: {acc}/{file}"));
     }
 
     private static string Reasons(JsonObject report) => string.Join("; ", report.Where(kv => kv.Value!["pass"]!.GetValue<bool>() != true)
@@ -3429,7 +3479,7 @@ public sealed partial class BatchRunner
     {
         "status", "updated_utc", "earlier_detail", "worker_attempt", "assigned_utc", "handed_off_attempt", "handed_off_utc",
         "probe_outcome", "probe_attempt", "probe_files_deleted", "probe_files_deleted_gb", "local_deleted", "local_deleted_why",
-        "probe_assigned_utc", "handed_off_assigned_utc", "worker_organism", "worker_assigned_utc",
+        "probe_assigned_utc", "handed_off_assigned_utc", "worker_organism", "worker_assigned_utc", KeptKey,
     };
 
     /// <summary>At the driver's start: the limits for the worker's probes, and a loud line when the worker's release is
@@ -3599,6 +3649,7 @@ public sealed partial class BatchRunner
         foreach (var w in _searchers)
         {
             TakeInSearches(w, ct);
+            ReleaseDelivered(w.Share);
             string label = SearcherLabel(w.Share.Name), off = !open ? "this machine's file assigns no whole searches" : SearcherQuiet(w) ? $"{label} is quiet" : "";
             if (open && off != w.Off)
                 Log(off == "" ? $"{label} is alive ({LastSeen(w.Share)}): whole searches are left to it"
@@ -3630,6 +3681,22 @@ public sealed partial class BatchRunner
             if (late) Record(acc, (SearchHereKey, why));
         }
         TryWriteSearchAssignments();
+    }
+
+    /// <summary>Decision 0167: a deposit delivered since needs the files of its failed or taken-back search no more.</summary>
+    private void ReleaseDelivered(WorkerShare share)
+    {
+        try
+        {
+            foreach (var k in share.ReadKept().Where(k => StatusOf(Entry(k.Accession)) == "searched"
+                         && (_q.Publish?.Manifest is null || Entry(k.Accession)!["ingest_rc"]?.GetValue<int>() == 0)))
+                if (share.Release(k, "the deposit is delivered"))
+                    Log($"{k.Accession} kept files released on {SearcherLabel(share.Name)} (the deposit is delivered): {k.Gb:0.00} GB");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Log($"workers: kept files not released ({ex.Message}); tried again at the next look");
+        }
     }
 
     private void TryWriteSearchAssignments()
@@ -3687,13 +3754,14 @@ public sealed partial class BatchRunner
 
     /// <summary>The search worker with the most room in <c>search_window</c> (the first named, when equal), or null when none that is alive has any.</summary>
     /// <param name="ms2">The deposit's estimated MS2: only a worker that takes a search this large (decision 0160). Null for any worker.</param>
-    private WorkerShare? SearcherWithRoom(double? ms2 = null)
+    /// <param name="acc">The deposit: a worker with room that kept its files goes first (decision 0167).</param>
+    private WorkerShare? SearcherWithRoom(double? ms2 = null, string? acc = null)
     {
         if (_searchWindow <= 0) return null;
         // A probe takes no place of a whole search's: a pass goes to a worker that probes too, though to one with nothing first.
         var left = LeftToSearchers();
         return _searchers.Select(w => (Worker: w, Has: left.Where(x => x.Worker == w.Share.Name).ToList())).Where(x => x.Has.Count(h => !h.Probe) < _searchWindow && _m.Workers!.SearcherTakes(x.Worker.Share.Name, ms2) && !SearcherQuiet(x.Worker))
-            .OrderBy(x => x.Has.Count).Select(x => x.Worker.Share).FirstOrDefault();
+            .OrderBy(x => acc is not null && x.Worker.Share.ReadKept().Any(k => k.Accession == acc) ? 0 : 1).ThenBy(x => x.Has.Count).Select(x => x.Worker.Share).FirstOrDefault();
     }
 
     /// <summary>False when the share names another build or question: a worker on it is about to be switched, and its search would come back refused, hours later.</summary>
@@ -3805,7 +3873,7 @@ public sealed partial class BatchRunner
     {
         string acc = e.Accession;
         if (File.Exists(StopFile)) return false;
-        if (SearcherWithRoom(EstimatedMs2(acc)) is not { } share) return false;
+        if (SearcherWithRoom(EstimatedMs2(acc), acc) is not { } share) return false;
         string label = SearcherLabel(share.Name);
         var o = Entry(acc)!;
         if (o[SearchHereKey] is not null || DownloadedBeyondProbe(acc)) return false;
@@ -4583,7 +4651,13 @@ public sealed partial class BatchRunner
                 Log($"STOP file present: the {WorkerName} finishes (no {(IsSearchWorker ? "search" : "probe")} under way)");
                 return "STOP";
             }
-            if (FreeGb() < _m.MinFreeGb) { Log($"free space {FreeGb():0} GB below {_m.MinFreeGb:0} GB floor: stopping"); return "disk floor"; }
+            if (FreeGb() < _m.MinFreeGb)
+            {
+                var kept = Kept();
+                Log($"free space {FreeGb():0} GB below {_m.MinFreeGb:0} GB floor: stopping"
+                    + (kept.Count == 0 ? "" : $"; {kept.Sum(k => k.Gb):0.00} GB is kept for a person's decision ({string.Join(", ", kept.Select(k => k.Accession))}): `batch release` frees it"));
+                return "disk floor";
+            }
             List<WorkerShare.Assignment> rows;
             try
             {
@@ -4661,7 +4735,8 @@ public sealed partial class BatchRunner
                 Record(acc, ("probe_outcome", profile is not null ? "passed" : status), ("probe_attempt", a.Attempt), ("probe_assigned_utc", a.AssignedUtc));
             }
             string outcome = Entry(acc)!["probe_outcome"]!.GetValue<string>();
-            if (HandOff(a, PackageMeta(outcome, a, current, dbIdentity), withRaw: outcome == "passed" && !IsSearchWorker, retryAfter))
+            // The probe of a retried deposit read files its failed search left here: they stay for the whole search (decision 0167).
+            if (HandOff(a, PackageMeta(outcome, a, current, dbIdentity), withRaw: outcome == "passed" && !IsSearchWorker, retryAfter) && Entry(acc)![KeptKey] is null)
                 DeleteProbeFiles(acc, "handed off");
         }
         finally { _doing = null; }
@@ -4673,7 +4748,9 @@ public sealed partial class BatchRunner
         lock (_gate)
         {
             var st = State();
-            st["datasets"]![acc] = new JsonObject { ["handed_off_attempt"] = st["datasets"]![acc]?["handed_off_attempt"]?.DeepClone(), ["worker_assigned_utc"] = assignedUtc };
+            var fresh = new JsonObject { ["handed_off_attempt"] = st["datasets"]![acc]?["handed_off_attempt"]?.DeepClone(), ["worker_assigned_utc"] = assignedUtc };
+            if (st["datasets"]![acc]?[KeptKey] is { } kept) fresh[KeptKey] = kept.DeepClone();
+            st["datasets"]![acc] = fresh;
             Save(st);
         }
     }
@@ -4759,9 +4836,10 @@ public sealed partial class BatchRunner
                     var fields = new List<(string, JsonNode?)>
                     {
                         ("status", AssignedForSearchStatus), ("title", a.Title), ("organism", a.Organism.ToLowerInvariant()), ("profile", facts["profile"]),
-                        ("worker_attempt", a.Attempt), ("worker_assigned_utc", a.AssignedUtc), ("local_deleted", false),
+                        ("worker_attempt", a.Attempt), ("worker_assigned_utc", a.AssignedUtc), ("local_deleted", false), (KeptKey, null), (InvestigationKey, null),
                     };
                     fields.AddRange(SearchFactKeys.Select(k => (k, facts[k])));
+                    SetFailedSearchAside(acc);
                     Record(acc, fields.ToArray());
                 }
                 await FetchAndSearchAsync(a, ct).ConfigureAwait(false);
@@ -4854,20 +4932,44 @@ public sealed partial class BatchRunner
         Record(acc, ("probe_files_deleted", n), ("probe_files_deleted_gb", Math.Round(bytes / 1e9, 2)));
     }
 
+    /// <summary>A search worker's state key for a deposit whose folder waits for a person (decision 0167): since when, why, and how much.</summary>
+    internal const string KeptKey = "kept";
+
+    /// <summary>A failed search's output goes aside when the deposit is assigned here again, as <c>batch retry</c> does on the
+    /// delivering machine: MetaMorpheus starts in an empty folder, and the failure stays readable.</summary>
+    private void SetFailedSearchAside(string acc)
+    {
+        string d = Path.Combine(Run(acc), "04_search");
+        if (!Directory.Exists(d)) return;
+        string aside = SetAsideName(d, "failed");
+        Directory.Move(d, aside);
+        Log($"{acc} assigned again: the output of its last search here moved to {Path.GetFileName(aside)}");
+    }
+
     /// <summary>
-    /// The worker keeps nothing the controller has, and nothing it was not asked for. A handed-off deposit whose package
-    /// left the share (taken in, or set aside) has its local folder deleted; so has a deposit the controller took back (no
-    /// longer assigned, never handed off). The state entry stays as the record.
+    /// A worker deletes what the controller has: the folder of a deposit whose probe, or whose successful search, was taken in
+    /// (the package left the share), and of a probe the controller took back. Decision 0167: it keeps the folder of a whole search that
+    /// ended any other way, or was taken back, until the controller releases it (the deposit was delivered, or a person ran
+    /// <c>batch release</c>), and lists it in <c>kept.json</c>. One refused file of 228 once cost the other 227 (PXD023823,
+    /// 2026-12-30: 63 GB, 1 h 45 min to fetch again). The state entry stays as the record.
     /// </summary>
     private void ForgetReceived(IReadOnlyList<WorkerShare.Assignment> rows)
     {
         var assigned = rows.Select(r => r.Accession).ToHashSet(StringComparer.Ordinal);
+        var released = IsSearchWorker ? _share!.Released() : new Dictionary<(string, string), string>();
         foreach (var (acc, node) in State()["datasets"]!.AsObject())
         {
             if (node is not JsonObject o || o["local_deleted"]?.GetValue<bool>() == true || !Directory.Exists(Run(acc))) continue;
-            bool handedOff = o["status"]?.GetValue<string>() == HandedOffStatus;
-            string? why = handedOff && !Directory.Exists(Path.Combine(_share!.Deposits, acc)) ? "the controller has its package"
-                : !handedOff && !assigned.Contains(acc) ? "no longer assigned: the controller took it back" : null;
+            string? why;
+            if (o[KeptKey]?["utc"]?.GetValue<string>() is { } since)
+                why = !assigned.Contains(acc) && released.TryGetValue((acc, since), out string? said) ? $"released: {said}" : null;
+            else
+            {
+                bool handedOff = o["status"]?.GetValue<string>() == HandedOffStatus;
+                why = handedOff && !Directory.Exists(Path.Combine(_share!.Deposits, acc)) ? "the controller has its package"
+                    : !handedOff && !assigned.Contains(acc) ? "no longer assigned: the controller took it back" : null;
+                if (why is not null && Keep(acc, o, handedOff)) continue;
+            }
             if (why is null) continue;
             string d = Run(acc);
             if (!Path.GetFullPath(d).StartsWith(Path.GetFullPath(_runRoot).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
@@ -4877,10 +4979,56 @@ public sealed partial class BatchRunner
                 long bytes = Directory.EnumerateFiles(d, "*", SearchOption.AllDirectories).Sum(f => new FileInfo(f).Length);
                 WorkerShare.DeleteTree(d);
                 Log($"{acc} local folder deleted ({why}): {bytes / 1e9:0.00} GB");
-                Record(acc, ("local_deleted", true), ("local_deleted_why", why));
+                Record(acc, ("local_deleted", true), ("local_deleted_why", why), (KeptKey, null));
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Log($"{acc} local folder not deleted ({why}): {ex.Message}"); }
         }
+        if (IsSearchWorker) _share!.WriteKept(Kept());
+    }
+
+    /// <summary>Keeps the folder of a whole search that did not end in a package the controller uses, when it holds what took hours. True when kept.</summary>
+    private bool Keep(string acc, JsonObject o, bool handedOff)
+    {
+        string? Text(string key) => o[key]?.GetValue<string>();
+        string? ended = Text("search_outcome") is { } outcome && Text("search_assigned_utc") == Text(handedOff ? "handed_off_assigned_utc" : "worker_assigned_utc") ? outcome : null;
+        string? why = handedOff ? (ended is null or "searched" ? null : $"its whole search ended as {ended}")
+            : ended is not null || UnfinishedSearchStatuses.Contains(Text("status") ?? "") ? $"the controller took it back while it was {ended ?? Text("status")}" : null;
+        if (!IsSearchWorker || why is null) return false;
+        var held = Investigation.HeldIn(Run(acc));
+        if (held.Files == 0 && ended != "searched") return false;
+        Record(acc, (KeptKey, new JsonObject
+        {
+            ["utc"] = DateTime.UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", CultureInfo.InvariantCulture), ["why"] = why, ["files"] = held.Files, ["gb"] = held.Gb,
+        }));
+        Log($"{acc} local folder KEPT ({why}): {held}. It goes when the deposit is delivered, or a person runs `batch release`");
+        return true;
+    }
+
+    /// <summary>The folders this search worker keeps, as its share lists them.</summary>
+    private List<WorkerShare.KeptFolder> Kept() => State()["datasets"]!.AsObject()
+        .Where(kv => kv.Value?[KeptKey] is JsonObject && Directory.Exists(Run(kv.Key)))
+        .Select(kv => (Acc: kv.Key, K: kv.Value![KeptKey]!))
+        .Select(x => new WorkerShare.KeptFolder(x.Acc, x.K["utc"]!.GetValue<string>(), x.K["why"]!.GetValue<string>(), x.K["files"]!.GetValue<int>(), x.K["gb"]!.GetValue<double>(),
+            Environment.MachineName, Run(x.Acc))).ToList();
+
+    /// <summary>The failures still standing, each with its investigation (<c>batch status</c>).</summary>
+    public static IReadOnlyDictionary<string, JsonNode> ToInvestigate(JsonObject datasets) => datasets
+        .Where(kv => kv.Value?[InvestigationKey]?["status"]?.GetValue<string>() is { } about && about == StatusOf(kv.Value))
+        .ToDictionary(kv => kv.Key, kv => kv.Value![InvestigationKey]!);
+
+    /// <summary>
+    /// <c>batch release</c> (decision 0167): a person lets a search worker delete the files it kept of a deposit. It may run beside a
+    /// driver: it writes only to the share, and the worker deletes at its next look between deposits.
+    /// </summary>
+    public static object ReleaseKept(string shareRoot, string stateDir, string acc, string reason)
+    {
+        if (string.IsNullOrWhiteSpace(reason)) throw new UsageException("--reason must say what was decided about the deposit");
+        var found = WorkerShare.SearchersSeen(shareRoot).SelectMany(s => s.ReadKept().Where(k => k.Accession == acc).Select(k => (Share: s, Kept: k))).ToList();
+        if (found.Count == 0) throw new UsageException($"no search worker on {shareRoot} lists files kept for {acc} (batch status --machine shows what is kept)");
+        foreach (var (share, kept) in found) share.Release(kept, $"{Environment.UserName}: {reason}");
+        File.AppendAllText(Path.Combine(stateDir, "batch.log"), $"{DateTime.UtcNow:yyyy-MM-dd'T'HH:mm:ss'+00:00'}  {acc} kept files RELEASED by {Environment.UserName} on "
+            + $"{string.Join(", ", found.Select(f => f.Kept.Machine))}: {reason}\n");
+        return new { accession = acc, released = found.Select(f => f.Kept).ToList() };
     }
 
     private async Task HeartbeatLoopAsync(CancellationToken ct)

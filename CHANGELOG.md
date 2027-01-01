@@ -29,6 +29,13 @@ A new version of the engine never changes a finished result. Methods live in ver
 - **A worker's heartbeat says how far it is.** `files_done` and `files` count the files fetched or checked, and the full quality check before a search is its own stage,
   `checking files`; it used to be reported as `searching`. **Adopting** (all three): a swap only.
 
+- **A failed dataset keeps its files, and asks for the cause to be found before anything is deleted** ([decision 0167](docs/decisions/0167-a-failed-deposit-is-investigated-before-its-files-go.md)).
+  A second search machine deleted a dataset's whole download as soon as it reported back, even when only one file was bad. It now deletes only after a successful search.
+  A failed download, quality check or search leaves `00_investigation/<time>-<status>.md` in the dataset's folder: what happened, what to find out, the ways out with what each costs, and
+  what to tell the person who decides. `decisions_needed.tsv` names the file, and now lists failed searches and downloads too, which were only a line in the log.
+  `batch status` shows the failures still open and, with `--machine`, the files each search machine keeps. `batch release` frees them, and so does the dataset's delivery.
+  A retry goes to the machine that already has the files when it has room. **Disk:** kept files stay until somebody decides. **Adopting:** a swap only; each search machine needs this release.
+
 ## 1.8.0 (2026-12-28)
 
 A batch can keep its largest datasets for its largest machine, and UniProt modifications keep their masses under newer MetaMorpheus versions.

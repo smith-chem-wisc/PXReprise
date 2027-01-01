@@ -53,8 +53,13 @@ public static class DecisionsNeeded
         ["unsupported_fragmentation"] =new("Some files' MS2 fragmentation cannot be searched per file (an unsupported type, no header, or ion-trap and Orbitrap MS2 mixed).",
             "exclude those files ([exceptions]); or exclude the deposit until a profile supports them"),
         // v0.4.41: PXD005035, 2026-11-07, 280 GB waiting on one raw file. An exception does not reopen this status (Settled), hence the retry.
-        ["skipped_acquisition_full"] = new("QC refused some of the raw files of a whole downloaded deposit, so nothing was searched. Its raw files are still on disk, waiting.",
-            "leave those files out ([exceptions] exclude_files), then batch retry at the next driver start; or exclude the deposit, and free its disk"),
+        ["skipped_acquisition_full"] = new("QC refused some of the raw files of a whole downloaded deposit, so nothing was searched. Its raw files are kept. What is wrong with those files, and is the rest searched without them?",
+            "read the investigation file first; then leave those files out ([exceptions] exclude_files) and batch retry at the next driver start; fetch or ask for a whole copy; or exclude the deposit, and free its disk"),
+        // Decision 0167: these two only logged a line, so a failed deposit was not looked at until someone asked.
+        [Batch.Investigation.SearchFailed] = new("The full search failed, so nothing was delivered. Its files are kept. What went wrong, and is it searched again?",
+            "read the investigation file first; then remove the cause and batch retry at the next driver start; or exclude the deposit, and free its disk"),
+        [Batch.Investigation.FetchFailed] = new("The whole deposit could not be downloaded, so nothing was searched. The files that arrived are kept. What stopped it, and is it tried again?",
+            "read the investigation file first; then batch retry at the next driver start; leave out a file that cannot be had ([exceptions] exclude_files) and batch retry; or exclude the deposit, and free its disk"),
         // v0.4.39 (the maintainer, 2026-11-04): the disk-floor stop is the machine's call, not the question's, and it stops the whole
         // batch. Unannounced, it left the batch idle for about 13 hours (PXD005035, 2026-11-03/04) until someone asked.
         ["fetch_paused_disk"] = new("The deposit's download needs more free disk than the machine has above its floor (min_free_gb), so the batch starts no new deposit until space is freed. This is the machine operator's call, not the question's.",
@@ -69,14 +74,17 @@ public static class DecisionsNeeded
 
     /// <summary>
     /// Appends the row for <paramref name="park"/> unless the same deposit and park are already listed (a deposit is
-    /// announced once per park, not once per pass). Returns the decision, or null when nothing needed announcing.
+    /// announced once per park, not once per pass). A failure that is investigated (decision 0167) is announced each time, since its evidence
+    /// names that failure's own file. Returns the decision, or null when nothing needed announcing.
     /// </summary>
     public static Decision? Announce(string runRoot, string accession, string park, string? evidence)
     {
         if (For(park) is not { } d) return null;
         Directory.CreateDirectory(runRoot);
         string path = Path.Combine(runRoot, FileName);
-        if (File.Exists(path) && File.ReadLines(path).Skip(1).Any(l => l.Split('\t') is { Length: > 2 } c && c[1] == accession && c[2] == park))
+        bool eachTime = park is Batch.Investigation.QcRefused or Batch.Investigation.SearchFailed or Batch.Investigation.FetchFailed;
+        if (File.Exists(path) && File.ReadLines(path).Skip(1).Any(l => l.Split('\t') is { Length: > 2 } c && c[1] == accession && c[2] == park
+                                                                       && (!eachTime || c.Length > 4 && c[4] == Clean(evidence))))
             return d;
         if (!File.Exists(path)) File.WriteAllText(path, Header + "\n");
         File.AppendAllText(path, string.Join('\t', DateTime.UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'"), accession, park,
