@@ -97,7 +97,8 @@ public sealed class AgingProvenance
         ((JsonArray)Record["inputs"]!).Add(e);
         return e;
     }
-    public void Output(string path) => ((JsonArray)Record["outputs"]!).Add(Entry(path, useRoot: true, reuse: false));
+    /// <param name="sha256">The file's SHA-256 when the caller has just read it; null reads the file here.</param>
+    public void Output(string path, string? sha256 = null) => ((JsonArray)Record["outputs"]!).Add(Entry(path, useRoot: true, reuse: false, sha256));
     public void Note(string text) => ((JsonArray)Record["notes"]!).Add(text);
     /// <summary>Sets a top-level block. A node that already belongs to another tree is copied (a JsonNode has one parent).</summary>
     public void Set(string key, JsonNode? value) => Record[key] = value?.Parent is null ? value : value.DeepClone();
@@ -111,7 +112,7 @@ public sealed class AgingProvenance
         return file;
     }
 
-    private JsonObject Entry(string path, bool useRoot, bool reuse = true)
+    private JsonObject Entry(string path, bool useRoot, bool reuse = true, string? sha256 = null)
     {
         string full = Path.GetFullPath(path);
         long size = new FileInfo(full).Length;
@@ -124,7 +125,8 @@ public sealed class AgingProvenance
         }
         else e["path"] = full;
         e["size_bytes"] = size;
-        if (reuse && (_known.TryGetValue(("path", full, size), out var hit) || (size >= 100_000_000 && _known.TryGetValue(("name", Path.GetFileName(full), size), out hit))))
+        if (sha256 is not null) e["sha256"] = sha256;
+        else if (reuse && (_known.TryGetValue(("path", full, size), out var hit) || (size >= 100_000_000 && _known.TryGetValue(("name", Path.GetFileName(full), size), out hit))))
         {
             e["sha256"] = hit.Sha;
             e["sha256_from"] = hit.Stage;

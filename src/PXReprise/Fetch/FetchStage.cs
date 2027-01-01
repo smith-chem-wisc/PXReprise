@@ -72,6 +72,7 @@ public enum Pick { All, ProbeSpread, MedianSize, FirstByName }
 /// answers its cancellation (a first-run on 2026-10-03 sat 6 h on two frozen <c>.partial</c> files).</param>
 /// <param name="Select">The question's own choice of raw files (an <c>[exceptions]</c> entry, D28), with its reason; null
 /// takes every raw file. It is applied before any other rule and is always recorded.</param>
+/// <param name="OnProgress">Called with the raw files in place so far and how many there are, as each is done.</param>
 public sealed record FetchRequest(string Accession, string OutDir, Pick Pick, int MaxFiles, int MaxFileMb, string Extension,
     int ParallelDownloads, int MaxAttempts, TimeSpan Backoff, TimeSpan ListingBackoff, string WorkRoot,
     TimeSpan StallAfter = default, FileSelection? Select = null,
@@ -81,7 +82,8 @@ public sealed record FetchRequest(string Accession, string OutDir, Pick Pick, in
     IReadOnlyDictionary<string, PXReprise.Config.FileReplacement>? Replace = null,
     [property: System.Text.Json.Serialization.JsonIgnore] Func<string, CancellationToken, Task<IReadOnlyDictionary<string, string>>>? PrideSha1Source = null,
     [property: System.Text.Json.Serialization.JsonIgnore] IReadOnlyDictionary<string, JsonObject>? Calibrated = null,
-    [property: System.Text.Json.Serialization.JsonIgnore] Action<string>? OnFileReady = null);
+    [property: System.Text.Json.Serialization.JsonIgnore] Action<string>? OnFileReady = null,
+    [property: System.Text.Json.Serialization.JsonIgnore] Action<int, int>? OnProgress = null);
 
 /// <summary>Which raw files of a deposit a question searches, and why (<c>[exceptions]</c>).</summary>
 public sealed record FileSelection([property: System.Text.Json.Serialization.JsonIgnore] Func<string, bool> Keeps, string Reason);
@@ -289,6 +291,7 @@ public static class FetchStage
         var replace = chosen.Where(f => r.Replace?.ContainsKey(f.FileName) == true).ToDictionary(f => f.FileName, f => r.Replace![f.FileName], StringComparer.Ordinal);
         var prideSha1 = replace.Count == 0 ? new Dictionary<string, string>()
             : await (r.PrideSha1Source ?? Integrity.PrideSha1sAsync)(deposit, ct).ConfigureAwait(false);
+        var reads = new System.Collections.Concurrent.ConcurrentDictionary<string, FileRead>(StringComparer.OrdinalIgnoreCase);
         using (var gate = new SemaphoreSlim(Math.Max(1, r.ParallelDownloads)))
         {
             await Task.WhenAll(chosen.Select(async (f, i) =>
@@ -310,15 +313,19 @@ public static class FetchStage
                         r.OnFileReady?.Invoke(results[i].Path);
                         return;
                     }
-                    results[i] = await DownloadWithRetry(pride, f, spectraDir, r.MaxAttempts, r.Backoff, ct, r.StallAfter, log,
-                        expectedChecksum: sha1.GetValueOrDefault(f.FileName), verify: true, aspera: r.Aspera, https: r.Https).ConfigureAwait(false);
+                    results[i] = await DownloadWithRetry(pride, f, spectraDir, r.MaxAttempts, r.Backoff, ct, r.StallAfter, log, poll: null, abandonGrace: null,
+                        sha1.GetValueOrDefault(f.FileName), verify: true, r.Aspera, r.Https, asperaDownload: null, onRead: (p, x) => reads[p] = x).ConfigureAwait(false);
                     // G143: a file is ready once it is verified, so the probe can search it while the next one downloads.
                     r.OnFileReady?.Invoke(results[i].Path);
                     var (_, s, a) = results[i];
                     log?.Invoke($"{Interlocked.Increment(ref done)} of {chosen.Count} done: {f.FileName} {f.FileSizeBytes / 1e6:0} MB in {s:0} s"
                                 + (a > 1 ? $", attempt {a}" : ""));
                 }
-                finally { gate.Release(); }
+                finally
+                {
+                    if (results[i].Path is not null) r.OnProgress?.Invoke(results.Count(x => x.Path is not null), chosen.Count);
+                    gate.Release();
+                }
             })).ConfigureAwait(false);
         }
         var seconds = new JsonObject();
@@ -340,6 +347,7 @@ public static class FetchStage
                 gotSdrf.Add((await DownloadWithRetry(pride, s, metaDir, r.MaxAttempts, r.Backoff, ct, r.StallAfter, log).ConfigureAwait(false)).Path);
         }
 
+        var sha256 = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var files = new JsonArray();
         for (int i = 0; i < chosen.Count; i++)
         {
@@ -356,7 +364,7 @@ public static class FetchStage
                 ["file"] = results[i].Path, ["name"] = f.FileName, ["pride_size_bytes"] = f.FileSizeBytes,
                 ["local_size_bytes"] = new FileInfo(results[i].Path).Length,
                 ["pride_checksum"] = string.IsNullOrEmpty(f.Checksum) ? null : f.Checksum,
-                ["sha256"] = Sha(results[i].Path), ["category"] = f.FileCategory?.Value ?? f.FileCategory?.Name,
+                ["sha256"] = sha256[results[i].Path] = Sha256Of(results[i].Path, reads), ["category"] = f.FileCategory?.Value ?? f.FileCategory?.Name,
                 ["replaced"] = replace.TryGetValue(f.FileName, out var rp) ? new JsonObject
                 {
                     ["source"] = rp.Path, ["pride_sha1"] = rp.PrideSha1, ["sha256"] = rp.Sha256, ["note"] = rp.Note,
@@ -390,7 +398,7 @@ public static class FetchStage
             prov.Note("pride_checksum is null because PRIDE's REST file list leaves it empty (pride 007, PXR-S6), not because PRIDE "
                       + "has none: its MD5s are served only by /files/checksum (mzLib #1427, released in 1.0.595, not yet used here). Integrity rests on the "
                       + "local SHA-256 and PRIDE's listed size.");
-        foreach (var (p, _, _) in results.Where(x => !standIn.Contains(Path.GetFileName(x.Path)))) prov.Output(p);
+        foreach (var (p, _, _) in results.Where(x => !standIn.Contains(Path.GetFileName(x.Path)))) prov.Output(p, sha256[p]);
         foreach (string s in gotSdrf) prov.Output(s);
         prov.Output(manifestFile);
         if (flags.Count > 0) prov.Set("flags", new JsonArray(flags.Select(x => (JsonNode?)x).ToArray()));
@@ -433,7 +441,26 @@ public static class FetchStage
         TimeSpan? poll = null, TimeSpan? abandonGrace = null, string? expectedChecksum = null, bool verify = false,
         AsperaClient? aspera = null, PrideHttps https = PrideHttps.Ftp,
         Func<AsperaClient, PrideArchiveFile, string, CancellationToken, Task<string>>? asperaDownload = null)
+        => await DownloadWithRetry(pride, f, dir, attempts, backoff, ct, stallAfter, log, poll, abandonGrace, expectedChecksum, verify, aspera, https,
+            asperaDownload, onRead: null).ConfigureAwait(false);
+
+    /// <param name="onRead">Given each whole read this made of the file it returns, so its SHA-256 is not read for again.</param>
+    /// <param name="read">Tests only: replaces <see cref="Integrity.Read"/>.</param>
+    internal static async Task<(string Path, double Seconds, int Attempts)> DownloadWithRetry(IPrideFiles pride, PrideArchiveFile f,
+        string dir, int attempts, TimeSpan backoff, CancellationToken ct, TimeSpan stallAfter, Action<string>? log,
+        TimeSpan? poll, TimeSpan? abandonGrace, string? expectedChecksum, bool verify, AsperaClient? aspera, PrideHttps https,
+        Func<AsperaClient, PrideArchiveFile, string, CancellationToken, Task<string>>? asperaDownload,
+        Action<string, FileRead>? onRead, Func<string, Action<long>, CancellationToken, FileRead>? read = null)
     {
+        // A read of a file on disk, watched as a download is: by the bytes it has got through, never by how long it takes.
+        async Task<FileRead> ReadWatched(string path)
+        {
+            long at = 0;
+            return await Watched(t => Task.Run(() => (read ?? Integrity.Read)(path, n => Interlocked.Exchange(ref at, n), t), t), () => Interlocked.Read(ref at),
+                (quiet, n) => $"{f.FileName}: the check of the file on disk read nothing for {quiet.TotalMinutes:0.#} min ({n:N0} bytes read)",
+                stallAfter, poll ?? TimeSpan.FromSeconds(15), abandonGrace ?? TimeSpan.FromSeconds(30), ct).ConfigureAwait(false);
+        }
+
         var sw = Stopwatch.StartNew();
         Exception? last = null;
         string target = Path.Combine(dir, f.FileName);
@@ -452,9 +479,9 @@ public static class FetchStage
             string route = overAspera ? "Aspera" : viaGlobus is not null ? "Globus HTTPS" : "ftp.pride HTTPS";
             skipGlobus = false;
             bool damaged = false;
-            // v0.4.34: over HTTPS, a file PRIDE lists an MD5 for is checked by mzLib as it arrives (and a
-            // copy already on disk is checked before it is kept), so it is not read again here. Aspera copies and files
-            // with only a SHA-1 keep this engine's own check (Integrity).
+            // v0.4.34: over HTTPS, a file PRIDE lists an MD5 for is checked by mzLib as it arrives, so it is not read again
+            // here. Aspera copies, files with only a SHA-1, and a copy already on disk have this engine's own check (Integrity):
+            // mzLib does not say how far it has read, so its check of a large file on disk looked like a stalled download.
             bool mzLibChecks = !overAspera && expectedChecksum is { Length: 32 } && f.FileSizeBytes > 0;
             var https1 = viaGlobus ?? f;
             Func<CancellationToken, Task<string>> httpsDownload = mzLibChecks
@@ -472,6 +499,20 @@ public static class FetchStage
             var transfer = Stopwatch.StartNew();
             try
             {
+                if (onDisk && mzLibChecks)
+                {
+                    var found = await ReadWatched(target).ConfigureAwait(false);
+                    // A matching MD5 proves the file is PRIDE's, as in mzLib: the error text need not be looked for.
+                    if (found.Md5.Equals(expectedChecksum, StringComparison.OrdinalIgnoreCase))
+                    {
+                        onRead?.Invoke(target, found);
+                        return (target, Math.Round(sw.Elapsed.TotalSeconds, 1), a);
+                    }
+                    log?.Invoke($"{f.FileName} on disk is not PRIDE's file (md5 {found.Md5}, PRIDE lists {expectedChecksum!.ToLowerInvariant()}): deleted, downloading again");
+                    File.Delete(target);
+                    onDisk = false;
+                    transfer.Restart();
+                }
                 string path = overAspera
                     ? await (asperaDownload ?? Aspera.DownloadAsync)(aspera!, f, dir, ct).ConfigureAwait(false)
                     : await Watched(httpsDownload, https1.FileName, Path.Combine(dir, https1.FileName + ".partial"), stallAfter, poll ?? TimeSpan.FromSeconds(15), abandonGrace ?? TimeSpan.FromSeconds(30), ct).ConfigureAwait(false);
@@ -485,12 +526,17 @@ public static class FetchStage
                 }
                 // The right size is not the right file: EBI can write its own error response into the data (Integrity).
                 // A file already on disk from an earlier fetch is checked the same way.
-                if (verify && !mzLibChecks && Integrity.Problem(path, expectedChecksum) is { } bad)
+                if (verify && !mzLibChecks)
                 {
-                    damaged = true;
-                    log?.Invoke($"{f.FileName} is not PRIDE's file ({bad}): deleted, downloading again");
-                    File.Delete(path);
-                    throw new HttpIOException(HttpRequestError.InvalidResponse, $"{f.FileName}: {bad}");
+                    var whole = await ReadWatched(path).ConfigureAwait(false);
+                    if (Integrity.Problem(whole, expectedChecksum) is { } bad)
+                    {
+                        damaged = true;
+                        log?.Invoke($"{f.FileName} is not PRIDE's file ({bad}): deleted, downloading again");
+                        File.Delete(path);
+                        throw new HttpIOException(HttpRequestError.InvalidResponse, $"{f.FileName}: {bad}");
+                    }
+                    onRead?.Invoke(path, whole);
                 }
                 return (path, Math.Round(sw.Elapsed.TotalSeconds, 1), a);
             }
@@ -516,8 +562,16 @@ public static class FetchStage
     /// left behind, so a read that ignores cancellation can no longer hang the batch. Either way it is a
     /// <see cref="TimeoutException"/>: unavailability.
     /// </summary>
-    internal static async Task<string> Watched(Func<CancellationToken, Task<string>> start, string fileName, string partial, TimeSpan stall, TimeSpan poll,
-        TimeSpan grace, CancellationToken ct)
+    internal static Task<string> Watched(Func<CancellationToken, Task<string>> start, string fileName, string partial, TimeSpan stall, TimeSpan poll,
+        TimeSpan grace, CancellationToken ct) =>
+        Watched(start, () => PartialLength(partial), (quiet, n) => $"{fileName}: no data for {quiet.TotalMinutes:0.#} min ({n:N0} bytes received)", stall, poll, grace, ct);
+
+    /// <summary>
+    /// Any work on one file, abandoned only when <paramref name="progress"/> (its bytes so far) has not moved for
+    /// <paramref name="stall"/>. How long the work takes in all does not matter, so one limit suits every file size.
+    /// </summary>
+    internal static async Task<T> Watched<T>(Func<CancellationToken, Task<T>> start, Func<long> progress, Func<TimeSpan, long, string> stalled,
+        TimeSpan stall, TimeSpan poll, TimeSpan grace, CancellationToken ct)
     {
         if (stall <= TimeSpan.Zero) return await start(ct).ConfigureAwait(false);
         using var attempt = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -529,7 +583,7 @@ public static class FetchStage
             if (await Task.WhenAny(download, Task.Delay(poll, ct)).ConfigureAwait(false) == download)
                 return await download.ConfigureAwait(false);
             ct.ThrowIfCancellationRequested();
-            long len = PartialLength(partial);
+            long len = progress();
             if (len != seen) { seen = len; quiet.Restart(); continue; }
             if (quiet.Elapsed < stall) continue;
             attempt.Cancel();
@@ -537,7 +591,7 @@ public static class FetchStage
                 _ = download.ContinueWith(t => _ = t.Exception, TaskScheduler.Default);   // left behind; observe its fault
             else if (download.IsCompletedSuccessfully)
                 return download.Result;   // it finished as we cancelled
-            throw new TimeoutException($"{fileName}: no data for {stall.TotalMinutes:0.#} min ({Math.Max(seen, 0):N0} bytes received)");
+            throw new TimeoutException(stalled(stall, Math.Max(seen, 0)));
         }
     }
 
@@ -548,6 +602,10 @@ public static class FetchStage
     }
 
     internal static string Snake(Pick p) => Config.ProfileLoader.Snake(p.ToString());
+
+    /// <summary>The file's SHA-256: the one its check took, when the file is still as it was then; else read now.</summary>
+    internal static string Sha256Of(string path, IReadOnlyDictionary<string, FileRead> reads) =>
+        reads.TryGetValue(path, out var known) && known.StillDescribes(path) ? known.Sha256 : Sha(path);
 
     internal static string Sha(string path)
     {

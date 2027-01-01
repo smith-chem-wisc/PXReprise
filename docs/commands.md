@@ -213,7 +213,7 @@ publishes, runs the differential stage or builds a library.
 **Several machines can run whole searches for one delivering machine.** Give each a name: `name = "labadmin"` in its `[worker]`
 table, and `search_workers = ["labadmin", "beefyboy"]` in the delivering machine's `[workers]`. A name is lower-case letters, digits
 and inner hyphens, and no two machines may share one. A named worker has its own `assigned.tsv`, `assignments\` and `out\` in
-`search\workers\<name>\` and its own heartbeat, `status\search-<name>.json`. The release, databases, library sets, question and
+`search\workers\<name>\` and its own heartbeat, `status\search-<name>.json` (its stage, and how many files that stage is through). The release, databases, library sets, question and
 `control\STOP` are shared. A single search worker needs no name and uses `search\` itself.
 
 The delivering machine leaves it deposits when `[workers] search_window` is above 0 (the default, 0, leaves it none):

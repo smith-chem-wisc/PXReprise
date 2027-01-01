@@ -111,6 +111,44 @@ public class SearchWorkerTests
     private static string Log(string dir) => File.ReadAllText(Path.Combine(dir, "state", "batch.log"));
 
     [Test]
+    public async Task TheHeartbeatSaysHowManyFilesTheStageIsThrough()
+    {
+        var (runner, dir, share) = SearchWorker();
+        share.WriteAssignments(new[] { Assign(share, "PXD000801") });
+        var beats = new List<(string? Stage, int? Done, int? Of)>();
+        async Task Beat()
+        {
+            await Task.Delay(300);
+            var o = JsonNode.Parse(File.ReadAllText(share.HeartbeatFile))!;
+            beats.Add((o["stage"]?.GetValue<string>(), o["files_done"]?.GetValue<int>(), o["files"]?.GetValue<int>()));
+        }
+        var fetch = Fetch(runner, dir, new List<string>());
+        runner.FetchWholeForTest = async (e, p, ct) =>
+        {
+            runner.NowDoing(e.Accession, "fetching", 140, 216);
+            runner.NowDoing(e.Accession, "fetching", 139, 216);   // a parallel download reporting late
+            runner.NowDoing("PXD000999", "fetching", 1, 2);       // not the deposit under way
+            await Beat();
+            return await fetch(e, p, ct);
+        };
+        var search = Search(runner, dir, new List<string>());
+        runner.SearchForTest = async (e, p, ct) =>
+        {
+            runner.NowDoing(e.Accession, "checking files", 3, 216);
+            await Beat();
+            runner.NowDoing(e.Accession, "searching");
+            await Beat();
+            await search(e, p, ct);
+        };
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var run = runner.RunAsync(Array.Empty<QueueEntry>(), cts.Token);
+        while (beats.Count < 3 && !cts.IsCancellationRequested) await Task.Delay(50);
+        cts.Cancel();
+        try { await run; } catch (OperationCanceledException) { }
+        Assert.That(beats, Is.EqualTo(new (string?, int?, int?)[] { ("fetching", 140, 216), ("checking files", 3, 216), ("searching", null, null) }));
+    }
+
+    [Test]
     public async Task AnAssignmentIsFetchedWholeSearchedAndHandedBackAsAVerifiedPackageWithoutRaws()
     {
         var (runner, dir, share) = SearchWorker();

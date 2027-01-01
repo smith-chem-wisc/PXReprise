@@ -173,7 +173,11 @@ public static class MassiveFetch
                     var (_, s, a) = results[i];
                     log?.Invoke($"{Interlocked.Increment(ref done)} of {chosen.Count} done: {f.FileName} {f.SizeBytes / 1e6:0} MB in {s:0} s" + (a > 1 ? $", attempt {a}" : ""));
                 }
-                finally { gate.Release(); }
+                finally
+                {
+                    if (results[i].Path is not null) r.OnProgress?.Invoke(results.Count(x => x.Path is not null), chosen.Count);
+                    gate.Release();
+                }
             })).ConfigureAwait(false);
         }
         var seconds = new JsonObject();
@@ -194,6 +198,7 @@ public static class MassiveFetch
         if (Directory.Exists(staging) && !Directory.EnumerateFiles(staging, "*", SearchOption.AllDirectories).Any())
             Directory.Delete(staging, recursive: true);
 
+        var sha256 = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var files = new JsonArray();
         for (int i = 0; i < chosen.Count; i++)
         {
@@ -208,7 +213,7 @@ public static class MassiveFetch
             files.Add(new JsonObject
             {
                 ["file"] = results[i].Path, ["name"] = f.FileName, [host.Key + "_path"] = f.Path, [host.Key + "_size_bytes"] = f.SizeBytes,
-                ["local_size_bytes"] = new FileInfo(results[i].Path).Length, ["sha256"] = FetchStage.Sha(results[i].Path),
+                ["local_size_bytes"] = new FileInfo(results[i].Path).Length, ["sha256"] = sha256[results[i].Path] = FetchStage.Sha(results[i].Path),
                 // datarepo keeps a manifest entry only when its category is RAW; a null drops it, and its SHA-256 with it.
                 ["category"] = "RAW",
             });
@@ -226,7 +231,7 @@ public static class MassiveFetch
             prov.Set("calibrated_stand_ins", new JsonArray(standIn.Order(StringComparer.Ordinal).Select(n => (JsonNode?)n).ToArray()));
         prov.Note($"{host.Name} gives no checksum for its files. {host.SizeCheck}; the sha256 of each file is this fetch's own, taken after the "
                   + "download. No repository checksum is claimed, so the manifest has no pride_checksum.");
-        foreach (var (p, _, _) in results.Where(x => !standIn.Contains(Path.GetFileName(x.Path)))) prov.Output(p);
+        foreach (var (p, _, _) in results.Where(x => !standIn.Contains(Path.GetFileName(x.Path)))) prov.Output(p, sha256[p]);
         foreach (string s in gotSdrf) prov.Output(s);
         prov.Output(manifestFile);
         if (flags.Count > 0) prov.Set("flags", new JsonArray(flags.Select(x => (JsonNode?)x).ToArray()));

@@ -20,6 +20,14 @@ A new version of the engine never changes a finished result. Methods live in ver
   until the new search is delivered. **Adopting:** a swap only.
 - **Correction to 1.8.0:** a dataset stored without some UniProt modification masses gets them from `datarepo ingest --overwrite`. A plain `datarepo ingest` finds the stored
   bundle unchanged and writes nothing.
+- **A large file already on disk is no longer mistaken for a stalled download.** `fetch_stall_minutes` watched only a download's `.partial` file grow. Checking a file that is
+  already there writes no `.partial`, so a check longer than the limit (large files, or a busy disk) was cut off and started again, and a dataset downloaded ahead of its search
+  could fail its fetch with every file in place. The check now counts the bytes it reads, so the limit means what it says for any size of file: that long with no data moving.
+  A check that reads nothing for that long is tried again, and the file is kept. **If you raised `fetch_stall_minutes` to get round this, put it back to 5.**
+- **A fetch reads each file once after it arrives, not twice, and a file already on disk once, not three times.** The SHA-256 in the manifest and the one in the provenance
+  are the same read, and the check of a file on disk supplies it. The values recorded are unchanged.
+- **A worker's heartbeat says how far it is.** `files_done` and `files` count the files fetched or checked, and the full quality check before a search is its own stage,
+  `checking files`; it used to be reported as `searching`. **Adopting** (all three): a swap only.
 
 ## 1.8.0 (2026-12-28)
 
