@@ -490,8 +490,9 @@ public static class Program
                 var rest = args.Words.Skip(1).ToList();
                 // pxreprise batch research <question.toml> <PXD> --reason "..." [--profile key@n]
                 // pxreprise batch restrictions <question.toml> [--manifest copy.yaml] [--write]
-                if (!(rest.Count == 2 && rest[0] is ("run" or "status" or "stop" or "restrictions")) && !(rest.Count == 3 && rest[0] is ("retry" or "research")))
-                    throw new UsageException("usage: pxreprise batch run|status|stop <question.toml> --machine m.toml, batch retry <question.toml> <PXD> --reason \"...\", batch research <question.toml> <PXD> --reason \"...\" [--profile key@n], or batch restrictions <question.toml> [--manifest file] [--write]");
+                // pxreprise batch release <question.toml> <PXD> --machine m.toml --reason "..."   (decision 0167)
+                if (!(rest.Count == 2 && rest[0] is ("run" or "status" or "stop" or "restrictions")) && !(rest.Count == 3 && rest[0] is ("retry" or "research" or "release")))
+                    throw new UsageException("usage: pxreprise batch run|status|stop <question.toml> --machine m.toml, batch retry <question.toml> <PXD> --reason \"...\", batch research <question.toml> <PXD> --reason \"...\" [--profile key@n], batch release <question.toml> <PXD> --machine m.toml --reason \"...\", or batch restrictions <question.toml> [--manifest file] [--write]");
                 args.AllowOnly("machine", "profiles", "run-date", "reason", "profile", "manifest", "write");
                 if ((args.Has("manifest") || args.Has("write")) && rest[0] != "restrictions") throw new UsageException("--manifest and --write are for batch restrictions only");
                 if (args.Option("profile") is not null && rest[0] != "research") throw new UsageException("--profile is for batch research only");
@@ -508,6 +509,9 @@ public static class Program
                 {
                     case "retry":
                         return Batch.BatchRunner.Requeue(b.StateDir, b.RunRoot, rest[2], args.Required("reason"), b.Queue);
+                    case "release":
+                        return Batch.BatchRunner.ReleaseKept(given?.Workers?.Share ?? throw new UsageException("batch release needs --machine: the delivering machine's file, whose [workers] share lists what is kept"),
+                            b.StateDir, rest[2], args.Required("reason"));
                     case "research":
                     {
                         // The profile must be one the question names: a question is data, and the batch searches only its profiles.
@@ -569,6 +573,10 @@ public static class Program
                             datarepo = datarepoVersion,
                             datasets = ds.Count,
                             by_status = ds.GroupBy(kv => kv.Value?["status"]?.GetValue<string>() ?? "?").OrderByDescending(g => g.Count()).ToDictionary(g => g.Key, g => g.Count()),
+                            // Decision 0167: failures nobody has dealt with yet, each with the file that asks for its cause.
+                            to_investigate = Batch.BatchRunner.ToInvestigate(ds) is { Count: > 0 } open ? open : null,
+                            kept_on_workers = given?.Workers is { } sharing
+                                && Batch.WorkerShare.SearchersSeen(sharing.Share).SelectMany(s => s.ReadKept()).ToList() is { Count: > 0 } kept ? kept : null,
                             // The question's profiles that take no new searches (status "deprecated"), if any.
                             deprecated_profiles = PXReprise.Discovery.Router.DeprecatedProfiles(q, ProfileLoader.LoadDirectory(ProfilesDir(args))) is { Count: > 0 } dp ? dp : null,
                         };

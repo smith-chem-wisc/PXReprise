@@ -117,6 +117,7 @@ pxreprise batch status question.toml [--machine my-machine.toml]
 pxreprise batch stop   question.toml
 pxreprise batch retry  question.toml PXD000000 --reason "why"
 pxreprise batch research question.toml PXD000000 --reason "why" [--profile label-free-dda@14]
+pxreprise batch release question.toml PXD000000 --machine my-machine.toml --reason "what was decided"
 pxreprise batch restrictions question.toml [--manifest copy.yaml] [--write]
 ```
 
@@ -127,7 +128,11 @@ pxreprise batch restrictions question.toml [--manifest copy.yaml] [--write]
   holds both programs, under one version.
 - `status` counts the deposits by status (see [Reading the results](results.md)) and shows whether a batch is running.
   With `--machine` it also makes the start's datarepo check, and refuses as the start would, so a new install can be
-  checked before a running batch is stopped.
+  checked before a running batch is stopped. `to_investigate` lists the failed deposits nobody has dealt with, each with the
+  file that asks for its cause ([decision 0167](decisions/0167-a-failed-deposit-is-investigated-before-its-files-go.md)). With
+  `--machine`, `kept_on_workers` lists the files the search workers keep for them, with their sizes.
+- `release` lets a search worker delete the files it kept of a failed or taken-back deposit. Run it on the delivering machine, once
+  a person has chosen and no retry will use the files. It may run beside a batch. A delivered deposit's files are released by themselves.
 - `stop` asks a running batch to start no new search, finish the searches under way, then exit. Meanwhile it keeps
   downloading the next deposits; the next `run` checks those files instead of downloading them again, and searches
   them first. A download still under way when the last search ends is cut and taken up again by the next `run`.
@@ -262,6 +267,10 @@ The delivering machine leaves it deposits when `[workers] search_window` is abov
 - **Layout the worker needs:** its `database_dir` and its `run_root` under its `work_root`, at the delivering machine's
   relative paths, so that a path below the work root names the same file on both machines.
 - While only assigned deposits are left, the batch waits for them.
+- **Files kept after a failure** ([decision 0167](decisions/0167-a-failed-deposit-is-investigated-before-its-files-go.md)): a search worker deletes a deposit's folder only after a
+  successful search. It keeps one whose search or download failed, whose files the quality check refused, or that was taken back, and lists it in
+  `kept.json` beside its `assigned.tsv`. The folder goes when the deposit is delivered, or at `batch release` (`released.tsv`). A retry is left to
+  the worker that has the files, when it has room, and downloads only what is missing.
 
 ```
 pxreprise worker sums    <folder>

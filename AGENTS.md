@@ -234,6 +234,9 @@ downloads the next deposit while the current one is searching.
 - Decisions: read `decisions_needed.tsv` in the question's `run_root`. Each row is a deposit waiting on a person, with the
   evidence and the choices. Show the person every new row. Their answer goes in the question file, and the batch reads
   that file only when it starts.
+- **A row that says `investigate first` is work for you.** A download, a quality check or a search failed, and nothing was deleted. Open the
+  file it names (under `run_root`), find the cause, and take the person the choices, what each costs, and the one you recommend. **Delete nothing
+  and retry nothing until they have chosen.** `pxreprise batch status` lists the ones still open under `to_investigate`.
 - Stop cleanly: `pxreprise batch stop <question.toml>` (the searches under way finish first, which can take hours). Never
   kill a batch.
 - Restart: run `batch run` again. It skips everything already settled and resumes where it stopped.
@@ -307,6 +310,7 @@ delivered: only `INGEST rc=0` in `batch.log` does.
 | `failed on availability, pass 3 of 3: settled` | PRIDE failed the deposit on every pass; it is settled as `fetch_failed`. Report it; do not edit `state.json` by hand. To try it again, **ask the person**, stop the batch, then `pxreprise batch retry <question.toml> <PXD> --reason "..."`. |
 | `FETCH retry <file> attempt 2 of 8: ...` | One download dropped or stalled and is being retried; nothing to do. A file with no new data for `fetch_stall_minutes` (default 5) is abandoned and retried; the check of a file already on disk counts as data while it reads. |
 | A deposit you expected is missing | Look it up in the census's `census.tsv`: the `route` and `route_reason` columns say why. |
+| log says `INVESTIGATE FIRST: <file>` | A deposit failed and its files are kept. Work through that file before anything else (step 8, Decisions). |
 | A search fails and `04_search/metamorpheus.log` mentions the Thermo licence | `accept_thermo_licence` is not `true` (step 4). |
 
 When reporting a problem to the developers, include the command, its JSON output, the last 50 lines of `batch.log`,

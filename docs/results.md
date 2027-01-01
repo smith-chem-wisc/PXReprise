@@ -103,11 +103,15 @@ spend time on them again.
 | `waiting_*` | The deposit needs a capability no available profile has, named after the underscore: `waiting_dia`, `waiting_tmt_dda_1`, `waiting_crosslinking`, `waiting_o18_labelling`, `waiting_nonspecific_cleavage` (immunopeptidomes and peptidomes, whose peptides no protease made, and deposits digested with pepsin or proteinase K, which cut almost anywhere), `waiting_top_down` (intact proteins), `waiting_dileu_labelling`, `waiting_iodotmt_labelling` (since 0.4.44: iodoTMT, a TMT that tags cysteines instead of lysines and N-termini, named anywhere in the deposit's text even where PRIDE says plain TMT), and so on. Under a profile that reads each deposit's chemistry: `waiting_multi_protease` (several proteases, and the files cannot be told apart), `waiting_unknown_protease`, `waiting_unknown_modification`, `waiting_unknown_alkylant`, `waiting_unknown_label`, `waiting_<label>_labelling` (e.g. `waiting_tmt_labelling`, when PRIDE or the SDRF says the deposit is labelled and the question names no isobaric profile that takes it). `waiting_isobaric_enriched`: an enriched TMT deposit under `tmt-dda@2`. `waiting_isobaric_design` (since 0.4.46): an isobaric deposit whose files no SDRF assigns to plexes, fractions and technical replicates; it gets one more look when the question's design SDRF for it is added or changed. | until that profile exists |
 | `fetch_unavailable`, `probe_fetch_unavailable` | PRIDE kept dropping the downloads through every retry. Tried again on a later pass, `fetch_passes` times in all (default 3). | no |
 | `fetch_paused_disk` | Downloading the deposit would have taken the disk below `min_free_gb`. The driver stopped taking new deposits, and since 0.4.39 says so in `decisions_needed.tsv`. The next `batch run` checks the files already on disk and downloads the rest. | no |
-| `fetch_failed`, `probe_fetch_failed` | The downloads failed on every pass, or failed in a way a retry cannot fix (for example a checksum mismatch). | yes |
+| `fetch_failed`, `probe_fetch_failed` | The downloads failed on every pass, or failed in a way a retry cannot fix (for example a checksum mismatch). A whole deposit's (`fetch_failed`) is listed in `decisions_needed.tsv`, with a file to investigate it by (below). | yes |
 | `probe_search_failed` | The probe search failed or ran out of time. The next `batch run` takes the deposit up again. | no |
-| `search_failed` | MetaMorpheus failed; see `04_search/metamorpheus.log`. | yes |
+| `search_failed` | MetaMorpheus failed; see `04_search/metamorpheus.log`. Listed in `decisions_needed.tsv`, with a file to investigate it by (below). | yes |
 | `on_hold_user` | Held by the question's `[holds]`. | until removed |
 | `requeued_user` | Put back in the queue by `pxreprise batch retry`; the entry's `requeued` list says who, when, why, and what it was before. | no |
+
+**After a failure,** nothing of the deposit is deleted. `00_investigation/<time>-<status>.md` in its folder says what the batch knows, what to find
+out, what could be done and what each way costs. Work through it, or give it to an AI agent, before you retry or delete anything.
+`pxreprise batch status` lists the failures still open.
 
 **After a reboot or a crash,** run the same `batch run` command again. It finishes what was cut off: a search is redone,
 and a deposit whose delivery to the repository did not finish is delivered again. The state directory's `driver.last.json`

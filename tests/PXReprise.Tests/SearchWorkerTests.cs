@@ -434,6 +434,9 @@ public class SearchWorkerTests
         {
             Assert.That(pkg.Outcome, Is.EqualTo("skipped_acquisition_full"));
             Assert.That(pkg.DecisionLines.Single(), Does.Contain("PXD000851\tskipped_acquisition_full"));
+            Assert.That(pkg.DecisionLines.Single(), Does.Contain("investigate first: PXD000851/" + pkg.Entry[BatchRunner.InvestigationKey]!["file"]!.GetValue<string>()));
+            Assert.That(File.ReadAllText(Path.Combine(pkg.Dir, pkg.Entry[BatchRunner.InvestigationKey]!["file"]!.GetValue<string>())), Does.Contain("(a search worker)").And.Contain("| r1.raw |")
+                .And.Contain("pxreprise batch release"), "the question to look into travels with it");
             Assert.That(Directory.Exists(Path.Combine(pkg.Dir, "02b_qc")), Is.True, "the QC report travels");
         });
     }
@@ -536,5 +539,117 @@ public class SearchWorkerTests
         await run;
         Assert.That(calls, Is.EqualTo(new[] { $"fetch {acc}", $"search {acc}" }));
         Assert.That(WorkerShare.IsProbe(Path.Combine(share.Deposits, acc)), Is.False);
+    }
+
+    // ------------------------------------------------------------------ decision 0167: a failure keeps its files until someone has looked
+
+    /// <summary>Two raws and a calibrated one: what a failed whole search leaves behind.</summary>
+    private static void TwoMoreSpectra(string dir, string acc)
+    {
+        File.WriteAllText(Runs(dir, acc, "02_fetch", "spectra", "r2.raw"), "good bytes");
+        Directory.CreateDirectory(Runs(dir, acc, "04_search", "mm", "Task1CalibrationTask"));
+        File.WriteAllText(Runs(dir, acc, "04_search", "mm", "Task1CalibrationTask", "r2-calib.mzML"), "calibrated");
+    }
+
+    // PXD023823, 2026-12-30: one unreadable file of 228, and the other 227 were deleted a minute after the hand-off.
+    [Test]
+    public async Task AFailedDepositsFilesStayThroughARetrysProbeAndGoOnlyWhenThatFailureIsReleased()
+    {
+        const string acc = "PXD000861";
+        var (runner, dir, share) = SearchWorker();
+        share.WriteAssignments(new[] { Assign(share, acc) });
+        var calls = new List<string>();
+        runner.FetchWholeForTest = Fetch(runner, dir, calls);
+        runner.SearchForTest = Search(runner, dir, calls, status: "search_failed", during: e => TwoMoreSpectra(dir, acc));
+        runner.ProbeForTest = (e, ct) => { runner.Record(acc, ("profile", "label-free-dda@1")); return Task.FromResult<Profile?>(Profiles["label-free-dda@1"]); };
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        int Raws() => Directory.Exists(Runs(dir, acc)) ? Directory.EnumerateFiles(Runs(dir, acc), "*.raw", SearchOption.AllDirectories).Count() : 0;
+        void TakeIn() => WorkerShare.DeleteTree(Path.Combine(share.Deposits, acc));
+
+        var run = runner.RunAsync(Array.Empty<QueueEntry>(), cts.Token);
+        await Until(() => share.ReadyPackages().Count == 1, cts.Token);
+        Assert.That(Directory.EnumerateFiles(share.Deposits, "*.mzML", SearchOption.AllDirectories), Is.Empty, "a failed search's spectra stay with the worker");
+        TakeIn();
+        share.WriteAssignments(Array.Empty<WorkerShare.Assignment>());
+        await Until(() => share.ReadKept().Count == 1, cts.Token);
+        var first = share.ReadKept().Single();
+        Assert.That((first.Accession, first.Files, first.Why, first.Path), Is.EqualTo((acc, 3, "its whole search ended as search_failed", Runs(dir, acc))));
+        Assert.That(Raws(), Is.EqualTo(2));
+
+        // A person retries it: it is probed again, and by this very worker.
+        share.WriteAssignments(new[] { new WorkerShare.Assignment(acc, "Human", 2, "2026-12-14T05:00:00Z", "t", Probe: true) });
+        await Until(() => share.ReadyPackages().Count == 1 && Log(dir).Contains($"{acc} HANDED OFF (passed"), cts.Token);
+        TakeIn();
+        Assert.That((Raws(), share.ReadKept().Count), Is.EqualTo((2, 1)), "the probe's hand-off deletes nothing that was kept");
+
+        // And left here whole again: the last output goes aside, and it fails once more.
+        share.WriteAssignments(new[] { Assign(share, acc, utc: "2026-12-14T09:00:00Z") });
+        await Until(() => share.ReadyPackages().Count == 1, cts.Token);
+        Assert.That(Directory.EnumerateDirectories(Runs(dir, acc), "04_search.failed-*").Count(), Is.EqualTo(1));
+        Assert.That(Directory.EnumerateDirectories(Path.Combine(share.Deposits, acc), "04_search.failed-*"), Is.Empty, "an earlier failure does not travel again");
+        TakeIn();
+        share.WriteAssignments(Array.Empty<WorkerShare.Assignment>());
+        await Until(() => share.ReadKept().SingleOrDefault() is { } k && k.Utc != first.Utc, cts.Token);
+
+        Assert.That(share.Release(first, "the first failure"), Is.True);
+        await Task.Delay(300, cts.Token);
+        Assert.That(Raws(), Is.EqualTo(2), "a release is for one failure, not for a later one");
+        var second = share.ReadKept().Single();
+        Assert.That((share.Release(second, "excluded"), share.Release(second, "again")), Is.EqualTo((true, false)));
+        await Until(() => !Directory.Exists(Runs(dir, acc)), cts.Token);
+        await Until(() => share.ReadKept().Count == 0, cts.Token);
+        File.WriteAllText(share.StopFile, "test");
+        await run;
+        Assert.That(Log(dir), Does.Contain($"{acc} local folder KEPT (its whole search ended as search_failed): 3 spectra file(s)")
+            .And.Contain($"{acc} local folder deleted (released: excluded)"));
+    }
+
+    // Two hours without a heartbeat take a deposit back; what the worker had downloaded was deleted when it came back.
+    [TestCase("fetched", true)]
+    [TestCase("fetched", false)]
+    [TestCase("probing", true)]
+    public async Task ATakenBackSearchKeepsItsDownloadAndATakenBackProbeDoesNot(string status, bool downloaded)
+    {
+        const string acc = "PXD000862";
+        var (runner, dir, share) = SearchWorker();
+        runner.Record(acc, ("status", status), ("worker_assigned_utc", "2026-12-14T00:00:00Z"));
+        Directory.CreateDirectory(Runs(dir, acc, "02_fetch", "spectra"));
+        if (downloaded) File.WriteAllText(Runs(dir, acc, "02_fetch", "spectra", "r1.raw"), "raw bytes");
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var run = runner.RunAsync(Array.Empty<QueueEntry>(), cts.Token);
+        bool keeps = status == "fetched" && downloaded;
+        await Until(() => keeps ? share.ReadKept().Count == 1 : !Directory.Exists(Runs(dir, acc)), cts.Token);
+        File.WriteAllText(share.StopFile, "test");
+        await run;
+        Assert.That(Directory.Exists(Runs(dir, acc)), Is.EqualTo(keeps));
+        if (keeps) Assert.That(share.ReadKept().Single().Why, Is.EqualTo("the controller took it back while it was fetched"));
+    }
+
+    [Test]
+    public async Task AWorkerThatStopsAtTheDiskFloorSaysWhatItKeeps()
+    {
+        const string acc = "PXD000863";
+        var (_, dir, share) = SearchWorker();
+        string file = Path.Combine(dir, "machine.toml");
+        File.WriteAllText(file, File.ReadAllText(file).Replace("min_free_gb = 0", "min_free_gb = 999999999"));
+        var runner = new BatchRunner(QuestionLoader.Load(share.QuestionFile), Profiles, Machine.Load(file), new Files(), new FakeSearch(), "2026-12-14");
+        Directory.CreateDirectory(Runs(dir, acc));
+        runner.Record(acc, (BatchRunner.KeptKey, new JsonObject { ["utc"] = "u", ["why"] = "w", ["files"] = 227, ["gb"] = 63.0 }));
+        await runner.RunAsync(Array.Empty<QueueEntry>(), CancellationToken.None);
+        Assert.That(Log(dir), Does.Contain($"floor: stopping; 63.00 GB is kept for a person's decision ({acc})"));
+    }
+
+    [Test]
+    public void AKeptListOrAReleaseThatDoesNotReadFreesNothing()
+    {
+        var (_, _, share) = SearchWorker();
+        Assert.That((share.ReadKept().Count, share.Released().Count), Is.EqualTo((0, 0)));
+        share.WriteKept(Array.Empty<WorkerShare.KeptFolder>());
+        Assert.That(File.Exists(Path.Combine(share.SearchDir, "kept.json")), Is.False, "a worker that keeps nothing writes no list");
+        Directory.CreateDirectory(share.SearchDir);
+        File.WriteAllText(Path.Combine(share.SearchDir, "kept.json"), "[{");
+        File.WriteAllText(Path.Combine(share.SearchDir, "released.tsv"), "accession\tkept_utc\treleased_utc\twhy\r\nPXD1\tu\tr\tdone\r\nnot a row\nPXD2\tu\tr\thalf writ");
+        Assert.That(share.ReadKept(), Is.Empty);
+        Assert.That(share.Released().Keys, Is.EqualTo(new[] { ("PXD1", "u") }));
     }
 }

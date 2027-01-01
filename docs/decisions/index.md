@@ -102,3 +102,4 @@ Records marked *provisional* are good guesses, made fast on purpose. Each says w
 | [0158](0158-a-corrected-sdrf-names-a-label-free-searchs-groups.md) | A corrected SDRF may name a label-free search's groups, and change nothing else | accepted | 2026-12-25 |
 | [0159](0159-the-batch-takes-deposits-jpost-hosts.md) | The batch takes deposits jPOST hosts | accepted | 2026-12-26 |
 | [0160](0160-each-machine-has-its-own-size-limit.md) | Each machine has its own size limit | accepted | 2026-12-28 |
+| [0167](0167-a-failed-deposit-is-investigated-before-its-files-go.md) | A failed deposit keeps its files, and asks for its cause to be found | accepted | 2027-01-01 |

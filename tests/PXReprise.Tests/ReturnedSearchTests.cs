@@ -556,4 +556,72 @@ public class ReturnedSearchTests
             Assert.That(File.ReadAllText(Path.Combine(c.Box.Root, "manifest.yaml")), Does.Contain($"accession: {Acc}"));
         });
     }
+
+    // ------------------------------------------------------------------ decision 0167: the files a search worker kept
+
+    private static WorkerShare.KeptFolder Keeps(WorkerShare share, string utc = "2026-12-30T14:59:00.000Z")
+    {
+        Directory.CreateDirectory(share.SearchDir);
+        if (!File.Exists(share.AssignmentsFile)) share.WriteAssignments(Array.Empty<WorkerShare.Assignment>());
+        var kept = new WorkerShare.KeptFolder(Acc, utc, "its whole search ended as skipped_acquisition_full", 228, 63.3, "BEEFY", @"W:\pxr\runs\" + Acc);
+        share.WriteKept(new[] { kept });
+        return kept;
+    }
+
+    [TestCase("searched", 0, true)]
+    [TestCase("searched", 1, false)]
+    [TestCase("searched", null, false)]
+    [TestCase("skipped_acquisition_full", null, false)]
+    public void ADeliveredDepositsKeptFilesAreReleasedAndNoOthers(string status, int? ingest, bool released)
+    {
+        var c = MakeController();
+        var kept = Keeps(c.Share);
+        c.Runner.Record(Acc, ("status", status), ("ingest_rc", ingest));
+        c.Runner.TendSearchWorker();
+        c.Runner.TendSearchWorker();
+        Assert.That(c.Share.Released().ContainsKey((Acc, kept.Utc)), Is.EqualTo(released));
+        Assert.That(File.Exists(Path.Combine(c.Box.Root, "state", "batch.log")) && c.Box.Log.Contains("kept files released on the search worker (the deposit is delivered): 63.30 GB"), Is.EqualTo(released));
+    }
+
+    // The retry of a deposit one worker still has on disk goes there, though the worker named first has as much room.
+    [TestCase(false, "labadmin")]
+    [TestCase(true, "beefyboy")]
+    public async Task ARetryGoesToTheWorkerThatKeptTheFiles(bool kept, string to)
+    {
+        var c = MakeController(name: "labadmin");
+        var beefy = new WorkerShare(c.Share.Root, WorkerConfig.SearchRole, "beefyboy");
+        beefy.WriteHeartbeat(new JsonObject { ["state"] = "waiting for assignments" });
+        if (kept) Keeps(beefy);
+        await Run(c, () => c.Share.ReadAssignments().Count + beefy.ReadAssignments().Count == 1);
+        Assert.That(c.Box.Log, Does.Contain($"{Acc} ASSIGNED to the search worker {to}"));
+    }
+
+    [Test]
+    public async Task APersonReleasesWhatIsKeptAndStatusShowsWhatWaits()
+    {
+        var c = MakeController();
+        string question = Path.Combine(c.Box.Root, "question.toml"), machine = Path.Combine(c.Box.Root, "machine.toml");
+        async Task<(int Rc, JsonNode Json)> Cli(params string[] args)
+        {
+            var sw = new StringWriter();
+            int rc = await Program.RunAsync([.. args, "--profiles", TestSupport.ProfilesDir], sw, CancellationToken.None);
+            return (rc, JsonNode.Parse(sw.ToString())!);
+        }
+        string[] release = ["batch", "release", question, Acc, "--machine", machine, "--reason", "excluded: the plex is lost"];
+        Assert.That((await Cli(release)).Json["error"]!["message"]!.GetValue<string>(), Does.Contain("lists files kept for"), "nothing kept");
+        var kept = Keeps(c.Share);
+        c.Runner.Record(Acc, ("status", "search_failed"));
+        c.Runner.Investigate(Acc, "search_failed", "boom");
+        c.Runner.Record("PXD000982", ("status", "searched"), (BatchRunner.InvestigationKey, new JsonObject { ["status"] = "search_failed" }));
+
+        var status = (await Cli("batch", "status", question, "--machine", machine)).Json["data"]!;
+        Assert.That(status["to_investigate"]!.AsObject().Select(kv => kv.Key), Is.EqualTo(new[] { Acc }), "one delivered since is done with");
+        Assert.That(status["kept_on_workers"]!.AsArray().Single()!["files"]!.GetValue<int>(), Is.EqualTo(228));
+
+        Assert.That((await Cli("batch", "release", question, Acc, "--reason", "x")).Rc, Is.EqualTo(2), "it needs the machine file");
+        Assert.That((await Cli([.. release[..6], "--reason", " "])).Rc, Is.EqualTo(2), "and a reason");
+        Assert.That((await Cli(release)).Rc, Is.Zero);
+        Assert.That(c.Share.Released()[(Acc, kept.Utc)], Does.EndWith(": excluded: the plex is lost"));
+        Assert.That(c.Box.Log, Does.Contain($"{Acc} kept files RELEASED by").And.Contain("on BEEFY: excluded: the plex is lost"));
+    }
 }
